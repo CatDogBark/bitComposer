@@ -11,6 +11,7 @@
   they write alone."""
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -27,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LOCK = os.path.join(HERE, "bit_voices_lock.json")
 FIELDS = {"tone": {"kind", "rate", "period", "periods", "frames", "rms", "steady", "onset", "attack", "env", "chorus", "breath", "strike", "off",
-                   "struck_as_kit"},
+                   "struck_as_kit", "under", "bend", "turn"},
           "hit": {"kind", "rate", "frames", "peak", "env", "partials", "noise", "note", "moments", "rms", "delay"}}
 
 
@@ -64,16 +65,31 @@ class BitVoices(unittest.TestCase):
             r = v["recipe"]
             self.assertIn(r["kind"], FIELDS, name)
             self.assertLessEqual(set(r), FIELDS[r["kind"]], name)
-            levels = [*r.get("steady", ()), *r.get("onset", ()), *(db for row in r.get("noise", ()) for db in row),
+            levels = [*r.get("steady", ()), *r.get("onset", ()), *(db for row in r.get("turn", ()) for db in row), *(db for row in r.get("noise", ()) for db in row),
                       *(db for p in r.get("partials", ()) for db in p["db"]), *(pt[1] for pt in r.get("env", ()))]
             self.assertTrue(all(isinstance(x, int) and -80 <= x <= 20 for x in levels), name)     # levels in whole decibels
             self.assertTrue(all(len(pt) == 2 and isinstance(pt[0], int) for pt in r.get("env", ())), name)   # times in whole ms
             self.assertLessEqual(len(r.get("steady", ())), 128, name)                                   # a harmonic a level, no more
             self.assertLessEqual(len(r.get("onset", ())), 128, name)
+            self.assertTrue(len(r.get("turn", ())) <= 12 and all(len(row) <= 64 for row in r.get("turn", ())), name)   # its harmonics at a few steps round the loop
+            bend = r.get("bend")
+            if bend:                                                                        # a pitch curve over the loop: a few points, whole ms and whole cents
+                self.assertTrue(2 <= len(bend) <= 32 and all(len(pt) == 2 and all(isinstance(x, int) for x in pt) for pt in bend), name)
+                self.assertTrue([pt[0] for pt in bend] == sorted({pt[0] for pt in bend}) and bend[0][0] >= 0, name)
+                self.assertLess(bend[-1][0], 1000.0 * r["period"] * r["periods"] / r["rate"], name)   # inside the loop
+                self.assertEqual(r["periods"], round(r["periods"], 2), name)                  # its loop's length, to a hundredth of a period
+                self.assertTrue(all(-1200 <= pt[1] <= 1200 for pt in bend), name)
+                self.assertNotIn("chorus", r, name)                                         # one voice whose pitch moves, not several a little apart
+            else:
+                self.assertNotIn("turn", r, name)
+                self.assertIsInstance(r.get("periods", 1), int, name)                        # whole periods, where the pitch does not move
+            self.assertIn(r.get("under", 1), (1, 2, 3, 4), name)
             self.assertLessEqual(len(r.get("partials", ())), 24, name)
             for p in r.get("partials", ()):
-                self.assertEqual(set(p), {"hz", "db"}, name)
+                self.assertLessEqual({"hz", "db"}, set(p), name)
+                self.assertLessEqual(set(p), {"hz", "db", "wide"}, name)
                 self.assertEqual(len(p["hz"]), 2, name)                                            # where it starts and ends
+                self.assertTrue(isinstance(p.get("wide", 1), int) and 0 < p.get("wide", 1) <= r["rate"] // 4, name)   # a width in whole Hz
             self.assertTrue(all(len(row) <= len(recipe.BAND_EDGES) for row in r.get("noise", ())), name)
             at = r.get("moments")
             if at:                                                                          # moments in whole ms, rising, a level a moment
@@ -88,6 +104,81 @@ class BitVoices(unittest.TestCase):
                 self.assertTrue(all(isinstance(x, (int, float)) for x in (r.get(k) or {}).values()), name)
             self.assertLessEqual(len(json.dumps(r)), 4096, name)
             self.assertIsInstance(v["seed"], int, name)
+
+    def test_a_wide_partial_is_a_band_of_noise_on_its_pitch(self):
+        line = {"kind": "hit", "rate": 16000, "frames": 8000, "peak": 0.5, "env": [], "noise": [],
+                "partials": [{"hz": [2000.0, 2000.0], "db": [0, 0, 0, 0]}]}
+        band = dict(line, partials=[dict(line["partials"][0], wide=80)])
+
+        def rises(x):                                           # upward crossings of nothing: a pitch's count
+            return sum(1 for a, b in zip(x, x[1:]) if a < 0 <= b)
+
+        def shimmer(x):                                         # how far the level moves, 10 ms to 10 ms (dB), away from the ends
+            levels = [10 * math.log10(sum(v * v for v in x[i:i + 160]) / 160 + 1e-12) for i in range(1600, 6400, 160)]
+            mean = sum(levels) / len(levels)
+            return math.sqrt(sum((v - mean) ** 2 for v in levels) / len(levels))
+
+        steady, moving = recipe.render(line, 7)[0], recipe.render(band, 7)[0]
+        self.assertAlmostEqual(rises(steady) / 0.5, 2000, delta=4)
+        self.assertAlmostEqual(rises(moving) / 0.5, 2000, delta=40)   # on the same pitch
+        self.assertLess(shimmer(steady), 0.2)
+        self.assertGreater(shimmer(moving), 2.0)                # and its level moves of itself, as a band of noise's does
+        self.assertEqual(moving, recipe.render(band, 7)[0])     # the same sound from the same seed
+        self.assertNotEqual(moving, recipe.render(band, 8)[0])
+
+    def test_a_hit_with_moments_meets_its_level_curve_in_the_mean(self):
+        quiet = [-70] * 14
+        row = lambda db: [db if b == 10 else -70 for b in range(14)]     # noqa: E731  one band of noise, 2400 to 3394 Hz
+        r = {"kind": "hit", "rate": 16000, "frames": 4800, "peak": 0.5, "rms": 0.1, "moments": [0, 5, 15, 35, 75, 150, 300], "delay": 3,
+             "env": [[4, -3], [8, 0], [25, -6], [60, -12], [120, -20], [200, -30]],
+             "partials": [{"hz": [1500.0, 1500.0], "db": [-6, -3, -8, -14, -22, -32], "wide": 60}],
+             "noise": [row(-9), row(-8), row(-12), row(-16), row(-25), row(-36)]}
+        self.assertEqual(len(quiet), len(r["noise"][0]))
+        sounds = [recipe.render(r, seed)[0] for seed in range(8)]
+        self.assertTrue(all(max(abs(v) for v in x[:48]) == 0.0 for x in sounds))            # silent until it strikes
+        at = lambda ms: 10 * math.log10(sum(sum(v * v for v in x[int(16 * ms) - 80: int(16 * ms) + 80]) for x in sounds) + 1e-12)   # noqa: E731
+        for (a, da), (b, db) in zip(r["env"][1:], r["env"][2:]):
+            self.assertAlmostEqual(at(b) - at(a), db - da, delta=2.5, msg=(a, b))             # the curve's falls, in the seeds' mean
+        one = lambda x, ms: 10 * math.log10(sum(v * v for v in x[int(16 * ms) - 80: int(16 * ms) + 80]) + 1e-12)   # noqa: E731
+        self.assertGreater(max(one(x, 60) for x in sounds) - min(one(x, 60) for x in sounds), 1.0)   # and each seed keeps its own grain
+
+    def test_a_bent_tone_is_one_voice_whose_pitch_moves_and_its_loop_closes(self):
+        bend = [[0, 20], [40, 30], [80, -60], [120, -120], [160, -40]]                    # sung mostly under its note, as a singer may
+        r = {"kind": "tone", "rate": 32000, "period": 20, "periods": 320, "frames": 9600, "rms": 0.2, "attack": 3200, "steady": [0], "bend": bend}
+        x, (start, end), note = recipe.render(r, 5)
+        self.assertEqual((start, end), (3200, 3200 + 20 * 320))
+        self.assertAlmostEqual(note, 69.0 + 12.0 * math.log2(32000 / 20 / 440.0), places=9)   # the pitch it is played by is its period's
+
+        def turns(x, a, b):                                     # the wave's turns between two moments of the loop (ms)
+            seg = x[start + int(32 * a): start + int(32 * b) + 1]
+            return sum(1 for u, v in zip(seg, seg[1:]) if u < 0 <= v)
+        self.assertGreater(turns(x, 5, 45) / turns(x, 100, 140), 2 ** (60 / 1200))         # higher where the bend is high than where it is low
+        self.assertTrue(300 <= turns(x, 0, 200) < 320)                                     # under its note on the whole: fewer turns than periods
+        steps = [abs(q - p) for p, q in zip(x[start:end], x[start + 1:end])]
+        self.assertLess(abs(x[start] - x[end - 1]), 1.5 * max(steps))                      # the loop's end runs into its start: no step
+        again = x[start:end] + x[start:end]
+        self.assertEqual(sum(1 for u, v in zip(again, again[1:]) if u < 0 <= v), 2 * turns(x, 0, 200))   # and on a whole number of turns
+        self.assertEqual(x, recipe.render(r, 5)[0])
+        # the loop may be as long as the voice's own turn of its bend, not a whole number of its pitch's periods
+        odd = recipe.render(dict(r, periods=317.37), 5)
+        self.assertEqual(odd[1], (3200, 3200 + round(20 * 317.37)))
+        self.assertLess(abs(odd[0][odd[1][0]] - odd[0][odd[1][1] - 1]), 1.5 * max(steps))
+        # its harmonics at even steps round the loop: the fundamental alone through the first half, the fourth harmonic alone at the middle
+        two = dict(r, steady=[0, -60, -60, 0], turn=[[0], [0], [-60, -60, -60, 0], [0]])
+        y = recipe.render(two, 5)[0]
+        self.assertGreater(turns(y, 90, 110) / turns(y, 15, 35), 3.0)
+        # a wave whose own period is twice its pitch's: half the turns, the same pitch to play it by
+        half = recipe.render(dict(r, under=2), 5)
+        self.assertEqual(half[2], note)
+        self.assertAlmostEqual(turns(half[0], 0, 200) / turns(x, 0, 200), 0.5, delta=0.01)
+
+    def test_the_last_noise_band_a_recipe_gives_runs_to_the_top(self):
+        def rises(rows):
+            x = recipe.render({"kind": "hit", "rate": 32000, "frames": 3200, "peak": 0.5, "env": [], "partials": [], "noise": rows}, 3)[0]
+            return sum(1 for a, b in zip(x, x[1:]) if a < 0 <= b)
+        to_the_top = rises([[-70] * 14 + [0]] * 4)              # fifteen bands: the fifteenth is 9600 Hz to half the rate
+        held_under = rises([[-70] * 14 + [0, -70]] * 4)         # sixteen: the fifteenth stops where the sixteenth starts
+        self.assertGreater(to_the_top, held_under * 1.05)
 
     def test_every_sample_of_the_game_has_one_voice(self):
         g = data.GAMES["ffvi"]
