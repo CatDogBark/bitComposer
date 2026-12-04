@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LOCK = os.path.join(HERE, "bit_voices_lock.json")
 FIELDS = {"tone": {"kind", "rate", "period", "periods", "frames", "rms", "steady", "onset", "attack", "env", "chorus", "breath", "strike", "off",
-                   "struck_as_kit", "under", "bend", "top", "bottom"},
+                   "struck_as_kit", "under", "bend", "turn"},
           "hit": {"kind", "rate", "frames", "peak", "env", "partials", "noise", "note", "moments", "rms", "delay"}}
 
 
@@ -65,22 +65,24 @@ class BitVoices(unittest.TestCase):
             r = v["recipe"]
             self.assertIn(r["kind"], FIELDS, name)
             self.assertLessEqual(set(r), FIELDS[r["kind"]], name)
-            levels = [*r.get("steady", ()), *r.get("onset", ()), *r.get("top", ()), *r.get("bottom", ()), *(db for row in r.get("noise", ()) for db in row),
+            levels = [*r.get("steady", ()), *r.get("onset", ()), *(db for row in r.get("turn", ()) for db in row), *(db for row in r.get("noise", ()) for db in row),
                       *(db for p in r.get("partials", ()) for db in p["db"]), *(pt[1] for pt in r.get("env", ()))]
             self.assertTrue(all(isinstance(x, int) and -80 <= x <= 20 for x in levels), name)     # levels in whole decibels
             self.assertTrue(all(len(pt) == 2 and isinstance(pt[0], int) for pt in r.get("env", ())), name)   # times in whole ms
             self.assertLessEqual(len(r.get("steady", ())), 128, name)                                   # a harmonic a level, no more
             self.assertLessEqual(len(r.get("onset", ())), 128, name)
-            self.assertLessEqual(max(len(r.get("top", ())), len(r.get("bottom", ()))), 128, name)
+            self.assertTrue(len(r.get("turn", ())) <= 12 and all(len(row) <= 64 for row in r.get("turn", ())), name)   # its harmonics at a few steps round the loop
             bend = r.get("bend")
             if bend:                                                                        # a pitch curve over the loop: a few points, whole ms and whole cents
                 self.assertTrue(2 <= len(bend) <= 32 and all(len(pt) == 2 and all(isinstance(x, int) for x in pt) for pt in bend), name)
                 self.assertTrue([pt[0] for pt in bend] == sorted({pt[0] for pt in bend}) and bend[0][0] >= 0, name)
                 self.assertLess(bend[-1][0], 1000.0 * r["period"] * r["periods"] / r["rate"], name)   # inside the loop
+                self.assertEqual(r["periods"], round(r["periods"], 2), name)                  # its loop's length, to a hundredth of a period
                 self.assertTrue(all(-1200 <= pt[1] <= 1200 for pt in bend), name)
                 self.assertNotIn("chorus", r, name)                                         # one voice whose pitch moves, not several a little apart
             else:
-                self.assertFalse({"top", "bottom"} & set(r), name)
+                self.assertNotIn("turn", r, name)
+                self.assertIsInstance(r.get("periods", 1), int, name)                        # whole periods, where the pitch does not move
             self.assertIn(r.get("under", 1), (1, 2, 3, 4), name)
             self.assertLessEqual(len(r.get("partials", ())), 24, name)
             for p in r.get("partials", ()):
@@ -157,10 +159,14 @@ class BitVoices(unittest.TestCase):
         again = x[start:end] + x[start:end]
         self.assertEqual(sum(1 for u, v in zip(again, again[1:]) if u < 0 <= v), 2 * turns(x, 0, 200))   # and on a whole number of turns
         self.assertEqual(x, recipe.render(r, 5)[0])
-        # its harmonics at the top and at the bottom of the bend: the fundamental alone up there, the fourth harmonic alone down here
-        two = dict(r, steady=[0, -60, -60, 0], top=[0], bottom=[-60, -60, -60, 0])
+        # the loop may be as long as the voice's own turn of its bend, not a whole number of its pitch's periods
+        odd = recipe.render(dict(r, periods=317.37), 5)
+        self.assertEqual(odd[1], (3200, 3200 + round(20 * 317.37)))
+        self.assertLess(abs(odd[0][odd[1][0]] - odd[0][odd[1][1] - 1]), 1.5 * max(steps))
+        # its harmonics at even steps round the loop: the fundamental alone through the first half, the fourth harmonic alone at the middle
+        two = dict(r, steady=[0, -60, -60, 0], turn=[[0], [0], [-60, -60, -60, 0], [0]])
         y = recipe.render(two, 5)[0]
-        self.assertGreater(turns(y, 105, 135) / turns(y, 25, 55), 3.0)
+        self.assertGreater(turns(y, 90, 110) / turns(y, 15, 35), 3.0)
         # a wave whose own period is twice its pitch's: half the turns, the same pitch to play it by
         half = recipe.render(dict(r, under=2), 5)
         self.assertEqual(half[2], note)

@@ -218,21 +218,22 @@ def _layers(recipe: dict) -> list:
     return [(0, dry), (step, (1.0 - dry) / 2.0), (-(step + 1), (1.0 - dry) / 2.0)]
 
 
-def _bent(recipe: dict, rnd: random.Random) -> list:
+def _bent(recipe: dict, rnd: random.Random) -> tuple:
     """A tone whose pitch moves over its loop (`bend`: [ms from the loop's start, cents about its pitch], straight
     lines between, the last point joined to the first across the loop's end): one voice with a vibrato, where a
     chorus is several voices a little apart. The pitch the voice is played by stays its period's (a singer's
     vibrato need not be centred on the note). The attack carries the same movement, timed so the loop takes it up
     where the attack leaves it. The steps are scaled, by a hair, so the loop closes on a whole number of the wave's
-    cycles. A sung vowel's bright places stay where they are while its harmonics move under them: where the recipe
-    gives its harmonics at the top and at the bottom of the bend (`top`, `bottom`), the wave crosses towards each
-    as the pitch nears it. The loop at unit RMS is left to the caller."""
+    cycles. A sung vowel's bright places stay where they are while its harmonics move under them, so each harmonic
+    swells and falls as the pitch turns: where the recipe gives its harmonics at even steps round the loop (`turn`,
+    a list of them, the first at the loop's start), the wave crosses from each to the next. The loop at unit RMS is
+    left to the caller."""
     rate, periods = recipe["rate"], recipe["periods"]
     under = recipe.get("under", 1)                          # the wave's own period is this many of the pitch's: harmonics on a
     period = recipe["period"] * under                       # fundamental that far under the pitch it is played by
     attack = int(recipe.get("attack", 0))
-    loop = recipe["period"] * periods
-    points = sorted(recipe["bend"])
+    loop = int(round(recipe["period"] * periods))           # `periods` need not be whole here: the loop is as long as the voice's
+    points = sorted(recipe["bend"])                         # own turn of its bend, and closes on the wave's cycles, not the pitch's
     span = 1000.0 * loop / rate
 
     def cents(i: int) -> float:                             # the bend at a frame, counted from the loop's start, round and round
@@ -246,33 +247,29 @@ def _bent(recipe: dict, rnd: random.Random) -> list:
 
     bends = [cents(i) for i in range(loop)]
     ratios = [2.0 ** (c / 1200.0) for c in bends]
+    first = [bends[(i - attack) % loop] for i in range(attack)]   # the attack carries the loop's movement, ending where the loop begins
     size = period * OVERSAMPLE
     cycles = max(1, int(round(sum(ratios) / period)))       # the wave's cycles over the loop as the bend gives them, to the nearest whole one
     norm = cycles * size / sum(ratios)                      # table points a frame at no bend: the loop closes on `cycles` of the wave
-    high, low = max(bends), min(bends)
-    middle = (high + low) / 2.0                             # `steady` is the voice at the middle of its bend
-    spectra = [recipe["steady"], recipe.get("top"), recipe.get("bottom")]
-    widest = max((s for s in spectra if s), key=len)
-    phases = _phases(widest, period, rnd)                   # one set of phases for every table: the wave crosses between spectra,
-    mid, top, bottom = [_period_table(s, period, phases, OVERSAMPLE) if s else None for s in spectra]   # never between waves out of step
-    steps = [norm * r for r in ratios]
-    pos = (-sum(steps[(i - attack) % loop] for i in range(attack))) % size   # so the loop starts on the table's first point
+    spectra = recipe.get("turn") or [recipe["steady"]]
+    phases = _phases(max(spectra, key=len), period, rnd)    # one set of phases for every table: the wave crosses between spectra,
+    tables = [_period_table(s, period, phases, OVERSAMPLE) for s in spectra]   # never between waves out of step
+    steps = [norm * 2.0 ** (c / 1200.0) for c in first] + [norm * r for r in ratios]
+    pos = (-sum(steps[:attack])) % size                     # so the loop starts on the table's first point
     out = []
     for i in range(attack + loop):
-        at = (i - attack) % loop
         j = int(pos)
         frac = pos - j
         k = j + 1 if j + 1 < size else 0
-        v = mid[j] + (mid[k] - mid[j]) * frac
-        c = bends[at]
-        other, w = (top, (c - middle) / (high - middle)) if c > middle and top else (bottom, (middle - c) / (middle - low)) if c < middle and bottom else (None, 0.0)
-        if other is not None:
-            v = v * (1.0 - w) + (other[j] + (other[k] - other[j]) * frac) * w
-        out.append(v)
-        pos += steps[at]
+        u = ((i - attack) % loop) * len(tables) / loop      # where it is in the loop's turn, in spectra
+        a = int(u)
+        one, two = tables[a], tables[a + 1 if a + 1 < len(tables) else 0]
+        w = u - a
+        out.append((one[j] + (one[k] - one[j]) * frac) * (1.0 - w) + (two[j] + (two[k] - two[j]) * frac) * w)
+        pos += steps[i]
         if pos >= size:
             pos -= size
-    return out
+    return out, loop
 
 
 def _tone(recipe: dict, rnd: random.Random) -> tuple:
@@ -280,7 +277,7 @@ def _tone(recipe: dict, rnd: random.Random) -> tuple:
     attack = int(recipe.get("attack", 0))
     breath, strike = recipe.get("breath"), recipe.get("strike")
     if recipe.get("bend"):
-        return _finish_tone(recipe, rnd, _bent(recipe, rnd), attack, period * periods)
+        return _finish_tone(recipe, rnd, *_bent(recipe, rnd), attack)
     layers = _layers(recipe)
     if len(layers) == 1 and not breath:
         periods = 1                                         # nothing moves over the loop: one period is the whole of it
@@ -310,10 +307,10 @@ def _tone(recipe: dict, rnd: random.Random) -> tuple:
             pos += step
             if pos >= size:
                 pos -= size
-    return _finish_tone(recipe, rnd, out, attack, loop)
+    return _finish_tone(recipe, rnd, out, loop, attack)
 
 
-def _finish_tone(recipe: dict, rnd: random.Random, out: list, attack: int, loop: int) -> tuple:
+def _finish_tone(recipe: dict, rnd: random.Random, out: list, loop: int, attack: int) -> tuple:
     """A tone's wave made a voice: the loop at unit RMS, its breath and its strike, its attack's level curve, its
     loudness, and where it loops and what pitch it sounds."""
     rate, period = recipe["rate"], recipe["period"]
