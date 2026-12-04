@@ -32,6 +32,14 @@ A recipe is a short description, measured once from a recording and kept in plac
   at a few moments of its attack (`env`, whole milliseconds and decibels) and how long the attack is (`attack`); and,
   where it has them, how wide its chorus is (`chorus`), how much breath noise it carries (`breath`) and the noise of
   its strike (`strike`).
+  A tone may be one voice whose pitch moves, in place of a chorus: its pitch over the loop (`bend`, a few points in
+  whole milliseconds from the loop's start and whole cents about its pitch, the last joined to the first), which the
+  attack carries too. A singer's vibrato need not be centred on the note, so the pitch the voice is played by stays
+  its period's. Its wave's own period may be a few of its pitch's (`under`): a voice that carries a series on half
+  its pitch. And its harmonics may be given at the top and at the bottom of the bend (`top`, `bottom`), for a sung
+  vowel, whose bright places stay where they are while the harmonics move under them. A chorus is several voices a
+  little apart, and its copies beat against each other, faster the higher the harmonic: a singer's vibrato made as a
+  chorus is rough where the voice is bright.
 - **hit**, a sound that plays once: a few partials, each with where its pitch starts and ends and its level at four
   moments (`partials`); noise in half-octave bands at four moments (`noise`); its level curve (`env`). A hit may give
   its own moments in place of the four quarters (`moments`, the bounds in whole milliseconds, spaced as a strike decays:
