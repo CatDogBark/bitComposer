@@ -26,6 +26,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      # The runner's package lists are as old as its image: a package whose
+      # version has moved on since is asked for by its old name and is not
+      # found (404), so the lists are read again before anything is installed.
+      - name: The package lists, read again
+        run: sudo apt-get update -q > /dev/null
       - name: libopenmpt for the player's tests
         run: sudo apt-get install -y -q libopenmpt0 > /dev/null || sudo apt-get install -y -q libopenmpt0t64 > /dev/null
       - name: Qt for the window's tests (offscreen), D-Bus for the MPRIS test
