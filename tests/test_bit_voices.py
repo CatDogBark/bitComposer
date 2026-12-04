@@ -11,6 +11,7 @@
   they write alone."""
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -72,8 +73,10 @@ class BitVoices(unittest.TestCase):
             self.assertLessEqual(len(r.get("onset", ())), 128, name)
             self.assertLessEqual(len(r.get("partials", ())), 24, name)
             for p in r.get("partials", ()):
-                self.assertEqual(set(p), {"hz", "db"}, name)
+                self.assertLessEqual({"hz", "db"}, set(p), name)
+                self.assertLessEqual(set(p), {"hz", "db", "wide"}, name)
                 self.assertEqual(len(p["hz"]), 2, name)                                            # where it starts and ends
+                self.assertTrue(isinstance(p.get("wide", 1), int) and 0 < p.get("wide", 1) <= r["rate"] // 4, name)   # a width in whole Hz
             self.assertTrue(all(len(row) <= len(recipe.BAND_EDGES) for row in r.get("noise", ())), name)
             at = r.get("moments")
             if at:                                                                          # moments in whole ms, rising, a level a moment
@@ -88,6 +91,51 @@ class BitVoices(unittest.TestCase):
                 self.assertTrue(all(isinstance(x, (int, float)) for x in (r.get(k) or {}).values()), name)
             self.assertLessEqual(len(json.dumps(r)), 4096, name)
             self.assertIsInstance(v["seed"], int, name)
+
+    def test_a_wide_partial_is_a_band_of_noise_on_its_pitch(self):
+        line = {"kind": "hit", "rate": 16000, "frames": 8000, "peak": 0.5, "env": [], "noise": [],
+                "partials": [{"hz": [2000.0, 2000.0], "db": [0, 0, 0, 0]}]}
+        band = dict(line, partials=[dict(line["partials"][0], wide=80)])
+
+        def rises(x):                                           # upward crossings of nothing: a pitch's count
+            return sum(1 for a, b in zip(x, x[1:]) if a < 0 <= b)
+
+        def shimmer(x):                                         # how far the level moves, 10 ms to 10 ms (dB), away from the ends
+            levels = [10 * math.log10(sum(v * v for v in x[i:i + 160]) / 160 + 1e-12) for i in range(1600, 6400, 160)]
+            mean = sum(levels) / len(levels)
+            return math.sqrt(sum((v - mean) ** 2 for v in levels) / len(levels))
+
+        steady, moving = recipe.render(line, 7)[0], recipe.render(band, 7)[0]
+        self.assertAlmostEqual(rises(steady) / 0.5, 2000, delta=4)
+        self.assertAlmostEqual(rises(moving) / 0.5, 2000, delta=40)   # on the same pitch
+        self.assertLess(shimmer(steady), 0.2)
+        self.assertGreater(shimmer(moving), 2.0)                # and its level moves of itself, as a band of noise's does
+        self.assertEqual(moving, recipe.render(band, 7)[0])     # the same sound from the same seed
+        self.assertNotEqual(moving, recipe.render(band, 8)[0])
+
+    def test_a_hit_with_moments_meets_its_level_curve_in_the_mean(self):
+        quiet = [-70] * 14
+        row = lambda db: [db if b == 10 else -70 for b in range(14)]     # noqa: E731  one band of noise, 2400 to 3394 Hz
+        r = {"kind": "hit", "rate": 16000, "frames": 4800, "peak": 0.5, "rms": 0.1, "moments": [0, 5, 15, 35, 75, 150, 300], "delay": 3,
+             "env": [[4, -3], [8, 0], [25, -6], [60, -12], [120, -20], [200, -30]],
+             "partials": [{"hz": [1500.0, 1500.0], "db": [-6, -3, -8, -14, -22, -32], "wide": 60}],
+             "noise": [row(-9), row(-8), row(-12), row(-16), row(-25), row(-36)]}
+        self.assertEqual(len(quiet), len(r["noise"][0]))
+        sounds = [recipe.render(r, seed)[0] for seed in range(8)]
+        self.assertTrue(all(max(abs(v) for v in x[:48]) == 0.0 for x in sounds))            # silent until it strikes
+        at = lambda ms: 10 * math.log10(sum(sum(v * v for v in x[int(16 * ms) - 80: int(16 * ms) + 80]) for x in sounds) + 1e-12)   # noqa: E731
+        for (a, da), (b, db) in zip(r["env"][1:], r["env"][2:]):
+            self.assertAlmostEqual(at(b) - at(a), db - da, delta=2.5, msg=(a, b))             # the curve's falls, in the seeds' mean
+        one = lambda x, ms: 10 * math.log10(sum(v * v for v in x[int(16 * ms) - 80: int(16 * ms) + 80]) + 1e-12)   # noqa: E731
+        self.assertGreater(max(one(x, 60) for x in sounds) - min(one(x, 60) for x in sounds), 1.0)   # and each seed keeps its own grain
+
+    def test_the_last_noise_band_a_recipe_gives_runs_to_the_top(self):
+        def rises(rows):
+            x = recipe.render({"kind": "hit", "rate": 32000, "frames": 3200, "peak": 0.5, "env": [], "partials": [], "noise": rows}, 3)[0]
+            return sum(1 for a, b in zip(x, x[1:]) if a < 0 <= b)
+        to_the_top = rises([[-70] * 14 + [0]] * 4)              # fifteen bands: the fifteenth is 9600 Hz to half the rate
+        held_under = rises([[-70] * 14 + [0, -70]] * 4)         # sixteen: the fifteenth stops where the sixteenth starts
+        self.assertGreater(to_the_top, held_under * 1.05)
 
     def test_every_sample_of_the_game_has_one_voice(self):
         g = data.GAMES["ffvi"]

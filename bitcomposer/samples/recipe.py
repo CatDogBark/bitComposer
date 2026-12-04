@@ -19,6 +19,9 @@ Two kinds:
           noise, under the measured level curve; the partials' and the
           noise's levels given at four equal quarters of the sound, or at
           the recipe's own moments (`moments`, spaced as a strike decays).
+          A partial is a sine, or where it says how wide it is (`wide`) a
+          band of noise on its pitch. With its own moments a hit's level
+          curve is met in the mean, and its noise keeps its own grain.
 
 render() returns the samples as floats with the loop and the pitch; voice()
 returns what the sample registry takes.
@@ -27,7 +30,7 @@ import math
 import random
 import struct
 
-BAND_EDGES = (0, 106, 150, 212, 300, 424, 600, 849, 1200, 1697, 2400, 3394, 4800, 6788, 9600)   # the noise bands' lower edges, Hz (half octaves); the last runs to half the rate
+BAND_EDGES = (0, 106, 150, 212, 300, 424, 600, 849, 1200, 1697, 2400, 3394, 4800, 6788, 9600, 13576)   # the noise bands' lower edges, Hz (half octaves); the last a recipe gives runs to half the rate
 OVERSAMPLE = 8                                             # a period's table is drawn this much finer than its frames, for a detuned layer's read
 TRIES = 4                                                  # phase sets tried for a period; the one with the lowest peak is kept
 FLOOR_DB = -66
@@ -102,6 +105,40 @@ def _set_levels(out: list, rate: int, points: list, win: int, end: int) -> None:
             k = k0 + (k1 - k0) * (i - x0) / (x1 - x0) if x1 > x0 else k1
         out[i] *= k
     rise = min(end // 4, max(4, int(rate * 0.0005)))        # half a millisecond up from nothing: a sample must not start on a step
+    for x in range(rise):
+        out[x] *= (x + 1) / (rise + 1)
+
+
+def _mean_levels(out: list, rate: int, points: list, gains: list, start: int) -> None:
+    """Put a level curve ([ms, dB] points) over a sound in the mean: at each point the gain is the point's level over
+    the level the sound's parts are given there (`gains`, each part's own level at a frame; their powers add), with
+    straight lines of gain between the points. What was drawn is not read, so the noise keeps its own grain: a band
+    of noise that dips of itself is left to dip, and the quiet parts are not lifted while it does. Points before
+    `start` (the frame the sound strikes at) are passed over."""
+    marks = []
+    for ms, db in points:
+        at = int(rate * ms / 1000.0)
+        if at >= len(out):
+            break
+        if at < start:
+            continue
+        power = sum(g(at) ** 2 for g in gains)
+        marks.append((at, max(0.003, min(8.0, _amp(db) / math.sqrt(power))) if power > 0 else 1.0))
+    if not marks:
+        return
+    m = 0
+    for i in range(len(out)):
+        while m + 1 < len(marks) and i > marks[m + 1][0]:
+            m += 1
+        if i <= marks[0][0]:
+            k = marks[0][1]
+        elif m + 1 >= len(marks):
+            k = marks[-1][1]
+        else:
+            (x0, k0), (x1, k1) = marks[m], marks[m + 1]
+            k = k0 + (k1 - k0) * (i - x0) / (x1 - x0) if x1 > x0 else k1
+        out[i] *= k
+    rise = min(len(out) // 4, max(4, int(rate * 0.0005)))   # half a millisecond up from nothing: a sample must not start on a step
     for x in range(rise):
         out[x] *= (x + 1) / (rise + 1)
 
@@ -266,6 +303,15 @@ def _at_moments(levels: list, centres: list):
     return gain
 
 
+def _slow(count: int, rate: int, wide: float, rnd: random.Random) -> list:
+    """`count` frames of noise that holds nothing over wide/2 Hz, at unit RMS: what a band of noise `wide` Hz across
+    is when its middle is taken away. The filter is run in before the first frame, so the sound's first moments are
+    as full as the rest."""
+    lead = min(4 * rate, int(3.0 * rate / max(1.0, wide)))
+    white = [rnd.uniform(-1.0, 1.0) for _ in range(lead + count)]
+    return _unit(_pass(white, rate, min(wide / 2.0, rate * 0.2), False)[lead:])
+
+
 def level_window(rate: int, partials) -> int:
     """The frames a hit's level is read over: four milliseconds, or a period and a half of its lowest partial where
     that is longer (a kick's level read over less than a period follows the wave, not the sound)."""
@@ -282,10 +328,19 @@ def _hit(recipe: dict, rnd: random.Random) -> tuple:
         levels_of = lambda levels: _at_moments(levels, centres)   # noqa: E731
     else:
         levels_of = lambda levels: _quarters(levels, count)       # noqa: E731
+    gains = []                                              # each part's level through the sound: their powers add to the level it is given
     for partial in recipe.get("partials", ()):
         f0, f1 = partial["hz"]
         gain = levels_of(partial["db"])
+        gains.append(gain)
         phase = rnd.uniform(0.0, 2.0 * math.pi)
+        wide = partial.get("wide")
+        if wide:                                            # a partial that is not one steady line (a cymbal's mode, a drum's
+            a, b = _slow(count, rate, wide, rnd), _slow(count, rate, wide, rnd)   # noisy body): a band of noise `wide` Hz across, its
+            for i in range(count):                          # middle on the partial's pitch
+                out[i] += gain(i) * (a[i] * math.sin(phase) + b[i] * math.cos(phase))
+                phase += 2.0 * math.pi * (f0 + (f1 - f0) * i / count) / rate
+            continue
         for i in range(count):
             out[i] += math.sqrt(2.0) * gain(i) * math.sin(phase)
             phase += 2.0 * math.pi * (f0 + (f1 - f0) * i / count) / rate
@@ -296,18 +351,22 @@ def _hit(recipe: dict, rnd: random.Random) -> tuple:
             if max(levels) <= -60:
                 continue
             lo = BAND_EDGES[b]
-            hi = BAND_EDGES[b + 1] if b + 1 < len(BAND_EDGES) else rate / 2.0
+            hi = BAND_EDGES[b + 1] if b + 1 < len(rows[0]) else rate / 2.0
             white = [rnd.uniform(-1.0, 1.0) for _ in range(count)]   # noise of its own for each band: one noise through every filter
             band = _unit(_band(white, rate, lo, min(hi, rate / 2.0)))   # cancels where two bands meet, the filters turning its phase apart
             gain = levels_of(levels)
+            gains.append(gain)
             for i in range(count):
                 out[i] += gain(i) * band[i]
-    _set_levels(out, rate, recipe.get("env") or [], level_window(rate, recipe.get("partials")), count)
     wait = int(rate * recipe.get("delay", 0) / 1000.0)      # where given, how long the sound waits before it strikes (ms): silent until
     if wait:                                                # then, opening over half a millisecond (a level curve read over a window
-        rise = max(4, int(rate * 0.0005))                   # cannot open that sharply of itself)
-        for i in range(min(count, wait + rise)):
+        rise = max(4, int(rate * 0.0005))                   # cannot open that sharply of itself). Before the levels are set, so the
+        for i in range(min(count, wait + rise)):            # curve's first points are met by the sound that is left
             out[i] *= 0.0 if i < wait else (i - wait + 1) / (rise + 1)
+    if at:                                                  # with its own moments, the curve is the level the sound has in the mean
+        _mean_levels(out, rate, recipe.get("env") or [], gains, max(wait, 0))
+    else:
+        _set_levels(out, rate, recipe.get("env") or [], level_window(rate, recipe.get("partials")), count)
     fade = min(count // 4, max(8, int(rate * 0.002)))       # the last two milliseconds to nothing: an unlooped sample must not end on a step
     for x in range(fade):
         out[count - fade + x] *= 1.0 - (x + 1) / fade
