@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LOCK = os.path.join(HERE, "bit_voices_lock.json")
 FIELDS = {"tone": {"kind", "rate", "period", "periods", "frames", "rms", "steady", "onset", "attack", "env", "chorus", "breath", "strike", "off",
-                   "struck_as_kit"},
+                   "struck_as_kit", "under", "bend", "top", "bottom"},
           "hit": {"kind", "rate", "frames", "peak", "env", "partials", "noise", "note", "moments", "rms", "delay"}}
 
 
@@ -65,12 +65,23 @@ class BitVoices(unittest.TestCase):
             r = v["recipe"]
             self.assertIn(r["kind"], FIELDS, name)
             self.assertLessEqual(set(r), FIELDS[r["kind"]], name)
-            levels = [*r.get("steady", ()), *r.get("onset", ()), *(db for row in r.get("noise", ()) for db in row),
+            levels = [*r.get("steady", ()), *r.get("onset", ()), *r.get("top", ()), *r.get("bottom", ()), *(db for row in r.get("noise", ()) for db in row),
                       *(db for p in r.get("partials", ()) for db in p["db"]), *(pt[1] for pt in r.get("env", ()))]
             self.assertTrue(all(isinstance(x, int) and -80 <= x <= 20 for x in levels), name)     # levels in whole decibels
             self.assertTrue(all(len(pt) == 2 and isinstance(pt[0], int) for pt in r.get("env", ())), name)   # times in whole ms
             self.assertLessEqual(len(r.get("steady", ())), 128, name)                                   # a harmonic a level, no more
             self.assertLessEqual(len(r.get("onset", ())), 128, name)
+            self.assertLessEqual(max(len(r.get("top", ())), len(r.get("bottom", ()))), 128, name)
+            bend = r.get("bend")
+            if bend:                                                                        # a pitch curve over the loop: a few points, whole ms and whole cents
+                self.assertTrue(2 <= len(bend) <= 32 and all(len(pt) == 2 and all(isinstance(x, int) for x in pt) for pt in bend), name)
+                self.assertTrue([pt[0] for pt in bend] == sorted({pt[0] for pt in bend}) and bend[0][0] >= 0, name)
+                self.assertLess(bend[-1][0], 1000.0 * r["period"] * r["periods"] / r["rate"], name)   # inside the loop
+                self.assertTrue(all(-1200 <= pt[1] <= 1200 for pt in bend), name)
+                self.assertNotIn("chorus", r, name)                                         # one voice whose pitch moves, not several a little apart
+            else:
+                self.assertFalse({"top", "bottom"} & set(r), name)
+            self.assertIn(r.get("under", 1), (1, 2, 3, 4), name)
             self.assertLessEqual(len(r.get("partials", ())), 24, name)
             for p in r.get("partials", ()):
                 self.assertLessEqual({"hz", "db"}, set(p), name)
@@ -128,6 +139,32 @@ class BitVoices(unittest.TestCase):
             self.assertAlmostEqual(at(b) - at(a), db - da, delta=2.5, msg=(a, b))             # the curve's falls, in the seeds' mean
         one = lambda x, ms: 10 * math.log10(sum(v * v for v in x[int(16 * ms) - 80: int(16 * ms) + 80]) + 1e-12)   # noqa: E731
         self.assertGreater(max(one(x, 60) for x in sounds) - min(one(x, 60) for x in sounds), 1.0)   # and each seed keeps its own grain
+
+    def test_a_bent_tone_is_one_voice_whose_pitch_moves_and_its_loop_closes(self):
+        bend = [[0, 20], [40, 30], [80, -60], [120, -120], [160, -40]]                    # sung mostly under its note, as a singer may
+        r = {"kind": "tone", "rate": 32000, "period": 20, "periods": 320, "frames": 9600, "rms": 0.2, "attack": 3200, "steady": [0], "bend": bend}
+        x, (start, end), note = recipe.render(r, 5)
+        self.assertEqual((start, end), (3200, 3200 + 20 * 320))
+        self.assertAlmostEqual(note, 69.0 + 12.0 * math.log2(32000 / 20 / 440.0), places=9)   # the pitch it is played by is its period's
+
+        def turns(x, a, b):                                     # the wave's turns between two moments of the loop (ms)
+            seg = x[start + int(32 * a): start + int(32 * b) + 1]
+            return sum(1 for u, v in zip(seg, seg[1:]) if u < 0 <= v)
+        self.assertGreater(turns(x, 5, 45) / turns(x, 100, 140), 2 ** (60 / 1200))         # higher where the bend is high than where it is low
+        self.assertTrue(300 <= turns(x, 0, 200) < 320)                                     # under its note on the whole: fewer turns than periods
+        steps = [abs(q - p) for p, q in zip(x[start:end], x[start + 1:end])]
+        self.assertLess(abs(x[start] - x[end - 1]), 1.5 * max(steps))                      # the loop's end runs into its start: no step
+        again = x[start:end] + x[start:end]
+        self.assertEqual(sum(1 for u, v in zip(again, again[1:]) if u < 0 <= v), 2 * turns(x, 0, 200))   # and on a whole number of turns
+        self.assertEqual(x, recipe.render(r, 5)[0])
+        # its harmonics at the top and at the bottom of the bend: the fundamental alone up there, the fourth harmonic alone down here
+        two = dict(r, steady=[0, -60, -60, 0], top=[0], bottom=[-60, -60, -60, 0])
+        y = recipe.render(two, 5)[0]
+        self.assertGreater(turns(y, 105, 135) / turns(y, 25, 55), 3.0)
+        # a wave whose own period is twice its pitch's: half the turns, the same pitch to play it by
+        half = recipe.render(dict(r, under=2), 5)
+        self.assertEqual(half[2], note)
+        self.assertAlmostEqual(turns(half[0], 0, 200) / turns(x, 0, 200), 0.5, delta=0.01)
 
     def test_the_last_noise_band_a_recipe_gives_runs_to_the_top(self):
         def rises(rows):

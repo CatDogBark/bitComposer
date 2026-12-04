@@ -14,7 +14,9 @@ Two kinds:
   "tone"  a pitched voice that loops: an attack that crosses from the onset's
           harmonics to the steady ones under the measured level curve, then
           a loop of whole periods (one period, or many where the voice has a
-          chorus or breath to carry).
+          chorus or breath to carry). A tone may be one voice whose pitch
+          moves over its loop (`bend`: a singer's vibrato), on a wave whose
+          own period is a few of its pitch's (`under`).
   "hit"   a voice that plays once: partials that may glide, and banded
           noise, under the measured level curve; the partials' and the
           noise's levels given at four equal quarters of the sound, or at
@@ -216,10 +218,69 @@ def _layers(recipe: dict) -> list:
     return [(0, dry), (step, (1.0 - dry) / 2.0), (-(step + 1), (1.0 - dry) / 2.0)]
 
 
+def _bent(recipe: dict, rnd: random.Random) -> list:
+    """A tone whose pitch moves over its loop (`bend`: [ms from the loop's start, cents about its pitch], straight
+    lines between, the last point joined to the first across the loop's end): one voice with a vibrato, where a
+    chorus is several voices a little apart. The pitch the voice is played by stays its period's (a singer's
+    vibrato need not be centred on the note). The attack carries the same movement, timed so the loop takes it up
+    where the attack leaves it. The steps are scaled, by a hair, so the loop closes on a whole number of the wave's
+    cycles. A sung vowel's bright places stay where they are while its harmonics move under them: where the recipe
+    gives its harmonics at the top and at the bottom of the bend (`top`, `bottom`), the wave crosses towards each
+    as the pitch nears it. The loop at unit RMS is left to the caller."""
+    rate, periods = recipe["rate"], recipe["periods"]
+    under = recipe.get("under", 1)                          # the wave's own period is this many of the pitch's: harmonics on a
+    period = recipe["period"] * under                       # fundamental that far under the pitch it is played by
+    attack = int(recipe.get("attack", 0))
+    loop = recipe["period"] * periods
+    points = sorted(recipe["bend"])
+    span = 1000.0 * loop / rate
+
+    def cents(i: int) -> float:                             # the bend at a frame, counted from the loop's start, round and round
+        t = (1000.0 * i / rate) % span
+        if t <= points[0][0] or t >= points[-1][0]:
+            (t0, c0), (t1, c1) = points[-1], (points[0][0] + span, points[0][1])
+            t = t if t >= points[-1][0] else t + span
+        else:
+            (t0, c0), (t1, c1) = next((a, b) for a, b in zip(points, points[1:]) if t <= b[0])
+        return c0 + (c1 - c0) * (t - t0) / (t1 - t0) if t1 > t0 else c1
+
+    bends = [cents(i) for i in range(loop)]
+    ratios = [2.0 ** (c / 1200.0) for c in bends]
+    size = period * OVERSAMPLE
+    cycles = max(1, int(round(sum(ratios) / period)))       # the wave's cycles over the loop as the bend gives them, to the nearest whole one
+    norm = cycles * size / sum(ratios)                      # table points a frame at no bend: the loop closes on `cycles` of the wave
+    high, low = max(bends), min(bends)
+    middle = (high + low) / 2.0                             # `steady` is the voice at the middle of its bend
+    spectra = [recipe["steady"], recipe.get("top"), recipe.get("bottom")]
+    widest = max((s for s in spectra if s), key=len)
+    phases = _phases(widest, period, rnd)                   # one set of phases for every table: the wave crosses between spectra,
+    mid, top, bottom = [_period_table(s, period, phases, OVERSAMPLE) if s else None for s in spectra]   # never between waves out of step
+    steps = [norm * r for r in ratios]
+    pos = (-sum(steps[(i - attack) % loop] for i in range(attack))) % size   # so the loop starts on the table's first point
+    out = []
+    for i in range(attack + loop):
+        at = (i - attack) % loop
+        j = int(pos)
+        frac = pos - j
+        k = j + 1 if j + 1 < size else 0
+        v = mid[j] + (mid[k] - mid[j]) * frac
+        c = bends[at]
+        other, w = (top, (c - middle) / (high - middle)) if c > middle and top else (bottom, (middle - c) / (middle - low)) if c < middle and bottom else (None, 0.0)
+        if other is not None:
+            v = v * (1.0 - w) + (other[j] + (other[k] - other[j]) * frac) * w
+        out.append(v)
+        pos += steps[at]
+        if pos >= size:
+            pos -= size
+    return out
+
+
 def _tone(recipe: dict, rnd: random.Random) -> tuple:
     rate, period, periods = recipe["rate"], recipe["period"], recipe["periods"]
     attack = int(recipe.get("attack", 0))
     breath, strike = recipe.get("breath"), recipe.get("strike")
+    if recipe.get("bend"):
+        return _finish_tone(recipe, rnd, _bent(recipe, rnd), attack, period * periods)
     layers = _layers(recipe)
     if len(layers) == 1 and not breath:
         periods = 1                                         # nothing moves over the loop: one period is the whole of it
@@ -249,6 +310,15 @@ def _tone(recipe: dict, rnd: random.Random) -> tuple:
             pos += step
             if pos >= size:
                 pos -= size
+    return _finish_tone(recipe, rnd, out, attack, loop)
+
+
+def _finish_tone(recipe: dict, rnd: random.Random, out: list, attack: int, loop: int) -> tuple:
+    """A tone's wave made a voice: the loop at unit RMS, its breath and its strike, its attack's level curve, its
+    loudness, and where it loops and what pitch it sounds."""
+    rate, period = recipe["rate"], recipe["period"]
+    breath, strike = recipe.get("breath"), recipe.get("strike")
+    total = attack + loop
     body = out[attack:]
     level = math.sqrt(sum(v * v for v in body) / len(body)) or 1.0
     out = [v / level for v in out]                          # the loop at unit RMS; the noise below is levelled against it
