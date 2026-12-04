@@ -35,11 +35,16 @@ A recipe is a short description, measured once from a recording and kept in plac
   A tone may be one voice whose pitch moves, in place of a chorus: its pitch over the loop (`bend`, a few points in
   whole milliseconds from the loop's start and whole cents about its pitch, the last joined to the first), which the
   attack carries too. A singer's vibrato need not be centred on the note, so the pitch the voice is played by stays
-  its period's. Its wave's own period may be a few of its pitch's (`under`): a voice that carries a series on half
-  its pitch. And its harmonics may be given at the top and at the bottom of the bend (`top`, `bottom`), for a sung
-  vowel, whose bright places stay where they are while the harmonics move under them. A chorus is several voices a
-  little apart, and its copies beat against each other, faster the higher the harmonic: a singer's vibrato made as a
-  chorus is rough where the voice is bright.
+  its period's, and its loop is as long as its own turn of the bend (`periods` need not be whole for such a voice).
+  Its wave's own period may be a few of its pitch's (`under`): a voice that carries a series on half its pitch. And
+  its harmonics may be given at even steps round the loop (`turn`, a list of them, the first at the loop's start),
+  for a sung vowel: its bright places stay where they are while the harmonics move under them, so each harmonic
+  swells and falls as the pitch turns. A chorus is several voices a little apart, and its copies beat against each
+  other, faster the higher the harmonic: a singer's vibrato made as a chorus is rough where the voice is bright.
+
+  A voice like that is measured with all its harmonics weighed together. One partial alone is a poor witness where
+  it is weak: this one's pitch partial drops 8 dB at the bottom of each turn, and read by it the vibrato came out 20
+  cents shallow there, enough for a note's first moments to read a semitone low.
 - **hit**, a sound that plays once: a few partials, each with where its pitch starts and ends and its level at four
   moments (`partials`); noise in half-octave bands at four moments (`noise`); its level curve (`env`). A hit may give
   its own moments in place of the four quarters (`moments`, the bounds in whole milliseconds, spaced as a strike decays:
