@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Internal: CI reads the package lists again before it installs anything (`ci.yml`). Every job of a pull request failed in twenty seconds, before a test ran: the runner's lists were as old as its image, a Mesa package the Qt libraries need had moved on to a newer version since, and `apt-get install` asked for the old file and got a 404. One `apt-get update` first. No song changes.
+
 ## 2.1.2 — 2026-11-15
 
 2.1.2: the vibrato as the game plays it, and Classic behind a wall. The vibrato reader had counted a pitch the SNES chip holds for under a tenth of a millisecond, half written, as two more swings, so 19 of the 41 Final Fantasy VI tunes that carry a vibrato read one about three times as fast as it is played, and deeper. The game's vibrato is counted again and the vocabulary refit (round 179): no written note changes, and over 400 seeds no tune's vibrato is 12 Hz or over, where 104 were. A game imported with an earlier version keeps its vibrato as it was read until it is imported again. Classic, the 1.x generator behind `--classic`, is frozen as it is: it has its own copy of everything it uses in `bitcomposer/classic/`, plays its own eight sounds and no pack file (`--classic --pack-file` is refused, and in the player YOUR GAMES is for bitComposer's writing only), and the suite holds 109 of its songs and every one of its files to a checksum. A Classic song is the song it was; only the version its message names moves. Also in the repository and still off: bitComposer's own voices, sounds made from short recipes that stand for Final Fantasy VI's samples, so that a written song can one day play on sounds of bitComposer's own (`docs/VOICES.md`).
