@@ -32,6 +32,11 @@ A recipe is a short description, measured once from a recording and kept in plac
   at a few moments of its attack (`env`, whole milliseconds and decibels) and how long the attack is (`attack`); and,
   where it has them, how wide its chorus is (`chorus`), how much breath noise it carries (`breath`) and the noise of
   its strike (`strike`).
+  The attack crosses from the onset's harmonics to the steady ones over its whole length, unless the recipe says how
+  long the onset lasts (`onset_ms`, whole milliseconds). The attack is everything before the loop, and a voice's first
+  breath may be gone long before that: one whose onset is a 40 ms puff of air ahead of a quarter second of steady tone
+  kept its puff, fading, through all of it, and its tunes came out brighter than the game's.
+
   A tone may be one voice whose pitch moves, in place of a chorus: its pitch over the loop (`bend`, a few points in
   whole milliseconds from the loop's start and whole cents about its pitch, the last joined to the first), which the
   attack carries too. A singer's vibrato need not be centred on the note, so the pitch the voice is played by stays
