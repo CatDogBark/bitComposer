@@ -20,8 +20,11 @@ song the game's samples would play. None of the game's audio is held or shipped.
 | `bitcomposer/packs/bit_voices.py` | `use(game)`: the voices synthesised and registered once a process, and the set's table for the writer |
 | `tests/test_bit_voices.py`, `tests/bit_voices_lock.json` | the recipe rule, each voice's sound held to its checksum, a song on the voices against a pack file of the same sounds |
 
-`written.OWN_VOICES` turns them on for bitComposer's own set (`bit`, the default). It is off until the voices have
-been heard as whole songs; with it off, nothing of them is loaded and every written song is what it was.
+They are what a written song plays on unless a sound set or a game is named: `written.OWN_VOICES` is on for
+bitComposer's own set (`bit`, the default) since the voices were heard as whole songs, each beside the same song on the
+game's samples. With it off, nothing of them is loaded and the first set plays as it did. The voices are made the first
+time a song asks for them, once a process (a few seconds), and a song after that is written faster than the first set
+wrote one.
 
 ## A recipe describes a sound and holds none
 

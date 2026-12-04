@@ -1560,7 +1560,7 @@ ApplicationWindow {
                             Body {
                                 color: root.dimText; font.pixelSize: Math.round(10 * root.ui)
                                 text: root.settGenerator !== "classic"
-                                    ? "bitComposer's own set: generic instruments, synthesised, each fitted to its part by register and speed. A game you have read lends its own samples instead. The chip, Genesis and styled SNES sets belong to Classic. The player's performance adds the echo and the vibrato as the vocabulary counted them, and plays the loop twice."
+                                    ? "bitComposer's own voices: sounds synthesised here from short descriptions, one for each instrument the vocabulary's songs play, so a part gets the instrument its song gave it. A game you have read lends its own samples instead. The chip, Genesis and styled SNES sets belong to Classic. The player's performance adds the echo and the vibrato as the vocabulary counted them, and plays the loop twice."
                                     : "Classic's sounds: the chip, the Genesis and the SNES sets. Classic plays its own sounds only; your games' sounds are for bitComposer's writing."
                             }
                         }

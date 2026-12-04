@@ -236,10 +236,14 @@ class BitVoices(unittest.TestCase):
                 self.assertEqual(rows(a), rows(b), seed)
                 self.assertLessEqual(set(b["score"].key_of.values()), set(data.GAMES["ffvi"]["samples"]))   # every voice on a sample id it stands for
 
-    def test_with_the_voices_off_a_song_loads_none_of_them(self):
-        program = ("import re, sys\nfrom bitcomposer import written, samples\nwritten.compose_written(seed=3)\n"
-                   "print(any(re.match(r'^bit_s[0-9a-f]{10}', k) for k in samples.INSTRUMENT_PRESETS), 'bitcomposer.packs.bit_voices' in sys.modules)\n")
-        self.assertEqual(run(program), ["False", "False"])
+    def test_the_voices_are_the_default_and_nothing_else_loads_them(self):
+        program = ("import re, sys\nfrom bitcomposer import written, samples\nOFF\nout = written.compose_written(seed=3PACK)\n"
+                   "print(out['sounds'], any(re.match(r'^bit_s[0-9a-f]{10}', k) for k in samples.INSTRUMENT_PRESETS), 'bitcomposer.packs.bit_voices' in sys.modules)\n")
+        from bitcomposer import written
+        self.assertTrue(written.OWN_VOICES)
+        self.assertEqual(run(program.replace("OFF", "").replace("PACK", "")), ["bit", "True", "True"])              # a song with nothing named plays on them
+        self.assertEqual(run(program.replace("OFF", "").replace("PACK", ", pack='mana'")), ["mana", "False", "False"])   # one of Classic's styled sets loads none
+        self.assertEqual(run(program.replace("OFF", "written.OWN_VOICES = False").replace("PACK", "")), ["bit", "False", "False"])   # and off, the first set plays alone
 
     def test_the_sets_take_turns_in_one_process(self):
         steps = ["own:3", "mana:4", "first:5", "own:6", "first:5", "own:3"]
