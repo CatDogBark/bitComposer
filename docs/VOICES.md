@@ -39,6 +39,19 @@ A recipe is a short description, measured once from a recording and kept in plac
   strikes (`delay`, whole milliseconds), where a level curve read over a window could not open that sharply; and its
   loudness as an RMS (`rms`) in place of its peak (`peak`).
 
+  A partial is one steady line, a sine, unless it says how wide it is (`wide`, whole Hz): then it is a band of noise
+  that wide with its middle on the partial's pitch. A cymbal's mode shimmers, a jingle beats against its neighbour, a
+  drum's body is a rise in its noise and no tone at all: made as sines, these ring like struck metal bars. What a
+  partial is, is measured and not assumed: a line of the recording is set against a sine and against bands of several
+  widths made by `recipe.py` itself and read the same way, and takes the nearest; where the recording has no line, the
+  recipe has no partial.
+
+  A hit that gives its own moments has its level curve met in the mean: at each point the gain is the curve's level
+  over the level the parts are given there, and what was drawn is not read. The noise keeps its own grain, and the
+  quiet parts are not lifted each time a band of noise dips of itself (read and set right point by point, as the four
+  quarters' curve is, such a voice came out brighter than its recording). The noise has sixteen half-octave bands;
+  the last band a recipe gives runs to half its rate.
+
 A recipe holds no wave: no sample value and no phase. Every phase and every noise sample is drawn by `recipe.py` from
 the voice's seed, so the same recipe and seed make the same sound on every run, and the sound is bitComposer's own. A
 recipe imitates the sound of an instrument; it is not a copy of a recording, and it must never become one.
@@ -47,6 +60,13 @@ milliseconds, a bounded number of values.
 
 The recipes in the repository were measured from Final Fantasy VI's samples, read from an imported pack. The tool that
 measures them reads the game's own recordings and is kept outside the repository for now.
+
+A measured voice is checked against its recording on two things, and both must hold. Energy by third-octave band and
+moment says the sound is as loud in each place at each time. It cannot tell a pure tone from a rustle of the same
+energy, so tone against noise is read beside it: in each band, how far the loudest line stands over the band's mean,
+and which lines the two sounds share. A noisy voice is one draw of its noise, and so is a recording: the scores are
+taken over several seeds, and two of the voice's own seeds differ by about as much as a good voice differs from its
+recording.
 
 ## Standing for a game
 
