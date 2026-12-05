@@ -1257,10 +1257,6 @@ class Against(unittest.TestCase):
         self.assertEqual(rows["the melody's moves"][0], ("songs / notes", f"1 / {len(r.notes['melody'])}", None))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Phrases(unittest.TestCase):
     """Progressions by part and the melody's phrase shapes (phrases.py) on readings made up here."""
 
@@ -1400,3 +1396,7 @@ class Phrases(unittest.TestCase):
         self.assertEqual(lines[-1], "parts: 1 of 2 marked starts read (recall 0.50), 1 read (precision 1.00)")
         self.assertEqual([(p.label, p.bar, p.bars) for p in read[0].parts], [("A", 0, 2), ("B", 2, 2)])
         self.assertEqual([(p.label, p.bar, p.bars) for p in marked[0].parts], [("A", 0, 2), ("B", 2, 1), ("C", 3, 1)])
+
+
+if __name__ == "__main__":
+    unittest.main()

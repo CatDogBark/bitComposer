@@ -3,6 +3,11 @@ import subprocess
 import sys
 import unittest
 
+try:
+    from . import support  # noqa: F401  a cache folder of the tests' own, for the processes started here too
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRAM = """
 import hashlib, os, tempfile
