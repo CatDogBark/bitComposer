@@ -77,15 +77,59 @@ class ITPattern:
                 for _ in range(self.rows)
             ]
 
+    def cells_by_row(self):
+        """Row by row, each row's (channel, cell) pairs in channel order: what the packing reads."""
+        return (((ch, self.data[row][ch]) for ch in range(self.channels)) for row in range(self.rows))
 
-def _pack_pattern(pattern: ITPattern) -> bytes:
-    """Pack a pattern into IT compressed format."""
+
+class ITSparsePattern:
+    """A pattern whose cells are made as they are written. ITPattern makes every cell of every row at once, which
+    suits a pattern of a few hundred cells; a whole song laid out on a fine grid is a million cells of which one in
+    twenty is ever written, and making them all took half a second and 140 MB a song. The file is the same either
+    way: an empty cell is not stored.
+
+    `rows` and `channels` are ITPattern's. `cell(row, ch)` is the cell, made if it was not there; `written(row, ch)`
+    is the cell if it was made, else None, to look without making one. `data`, asked for, is the whole grid as
+    ITPattern has it (every cell made, and kept from then on), for code that reads a pattern row by row; its rows
+    are tuples, since a cell put into a row of it would not reach the pattern: change the cell `cell` gives."""
+    __slots__ = ("rows", "channels", "_rows")
+
+    def __init__(self, rows: int = 64, channels: int = 8):
+        self.rows, self.channels = rows, channels
+        self._rows = {}                                         # row -> {channel: ITNote}
+
+    def cell(self, row: int, ch: int) -> ITNote:
+        if not (0 <= row < self.rows and 0 <= ch < self.channels):
+            raise IndexError(f"no cell at row {row}, channel {ch} of a pattern {self.rows} by {self.channels}")
+        cells = self._rows.get(row)
+        if cells is None:
+            cells = self._rows[row] = {}
+        note = cells.get(ch)
+        if note is None:
+            note = cells[ch] = ITNote()
+        return note
+
+    def written(self, row: int, ch: int) -> ITNote | None:
+        cells = self._rows.get(row)
+        return cells.get(ch) if cells else None
+
+    @property
+    def data(self) -> tuple:
+        return tuple(tuple(self.cell(r, c) for c in range(self.channels)) for r in range(self.rows))
+
+    def cells_by_row(self):
+        """Row by row, each row's (channel, cell) pairs in channel order: the cells that were made, no others."""
+        nothing = ()
+        return (sorted(self._rows[r].items()) if r in self._rows else nothing for r in range(self.rows))
+
+
+def _pack_pattern(pattern) -> bytes:
+    """Pack a pattern (an ITPattern or an ITSparsePattern) into IT compressed format."""
     # IT uses a "packed" pattern format with channel masking.
     out = bytearray()
 
-    for row in range(pattern.rows):
-        for ch in range(pattern.channels):
-            note = pattern.data[row][ch]
+    for cells in pattern.cells_by_row():
+        for ch, note in cells:
 
             # Skip empty notes
             if (note.note == 0 and note.instrument == 0 and
