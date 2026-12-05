@@ -106,8 +106,14 @@ def run_here(test_id: str, result_path: str, tests: str = TESTS) -> int:
 
 
 def _tail(path: str) -> str:
+    """What a crashed or stopped process wrote, TAIL lines of it: from where faulthandler's report starts if there is
+    one (it prints the newest call first, so the place it happened is at its head, and a deep stack's tail is all
+    unittest's own frames), else its last lines."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         lines = fh.read().rstrip().splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith(("Fatal Python error", "Current thread 0x", "Thread 0x"))), None)
+    if start is not None:
+        return "\n".join((["..."] if start else []) + lines[start:start + TAIL] + (["..."] if len(lines) > start + TAIL else []))
     return "\n".join((["..."] if len(lines) > TAIL else []) + lines[-TAIL:])
 
 
