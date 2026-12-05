@@ -223,8 +223,9 @@ class BitVoices(unittest.TestCase):
 
     def test_a_song_on_kept_voices_is_the_song_on_voices_made_now(self):
         program = ("import hashlib, os, tempfile\nfrom bitcomposer import written\nfrom bitcomposer.spc import convert\n"
-                   "out = written.compose_written(seed=11)\nd = tempfile.mkdtemp()\nconvert.render(out['score'], os.path.join(d, 's.it'))\n"
-                   "print(hashlib.sha256(open(os.path.join(d, 's.it'), 'rb').read()).hexdigest(), len(os.listdir(os.environ['BITCOMPOSER_CACHE_DIR'])))\n")
+                   "out = written.compose_written(seed=11)\nwith tempfile.TemporaryDirectory() as d:\n"
+                   "    convert.render(out['score'], os.path.join(d, 's.it'))\n"
+                   "    print(hashlib.sha256(open(os.path.join(d, 's.it'), 'rb').read()).hexdigest(), len(os.listdir(os.environ['BITCOMPOSER_CACHE_DIR'])))\n")
         with tempfile.TemporaryDirectory() as d:
             first, second = (subprocess.run([sys.executable, "-c", program], cwd=ROOT, capture_output=True, text=True, timeout=600, check=True,
                                             env=dict(os.environ, PYTHONPATH=ROOT, BITCOMPOSER_CACHE_DIR=d, PYTHONDONTWRITEBYTECODE="1")).stdout.split() for _ in range(2))
@@ -292,11 +293,11 @@ class BitVoices(unittest.TestCase):
 
     def test_the_sets_take_turns_in_one_process(self):
         steps = ["own:3", "mana:4", "first:5", "own:6", "first:5", "own:3"]
-        together = dict(x.split("=", 1) for x in run(TURNS.replace("STEPS", repr(steps))) if "=" in x)
-        for step in sorted(set(steps)):
-            alone = dict(x.split("=", 1) for x in run(TURNS.replace("STEPS", repr([step]))) if "=" in x)
-            self.assertEqual(together[step], alone[step], step)
-        self.assertEqual(len(together), len(set(steps)))
+        together = [x.split("=", 1) for x in run(TURNS.replace("STEPS", repr(steps))) if "=" in x]   # a list: a step taken twice is compared both times
+        self.assertEqual([step for step, _ in together], steps)
+        alone = {step: dict(x.split("=", 1) for x in run(TURNS.replace("STEPS", repr([step]))) if "=" in x)[step] for step in sorted(set(steps))}
+        for n, (step, song) in enumerate(together):
+            self.assertEqual(song, alone[step], (n, step))
 
 
 if __name__ == "__main__":

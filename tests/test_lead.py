@@ -7,6 +7,10 @@ import unittest
 import unittest.mock
 from multiprocessing.pool import ThreadPool
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer.translate import lead, store
 from bitcomposer.translate import roles as R
 
@@ -135,11 +139,11 @@ class LeadPassTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT count(*) FROM features").fetchone()[0], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LayerShareTests(unittest.TestCase):
     def test_every_share_has_a_class(self):
         from bitcomposer.translate import rhythm
         self.assertEqual([rhythm.layer_share_class(x) for x in (0.0, 0.39, 0.4, 0.79, 0.8, 9.0, 40.0)], ["sparse", "sparse", "half", "half", "full", "full", "full"])
+
+
+if __name__ == "__main__":
+    unittest.main()

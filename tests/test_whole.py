@@ -7,6 +7,10 @@ import unittest
 from collections import Counter
 from fractions import Fraction
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer.translate import harmony, pack, rhythm, tables, vocab, whole, writer
 from bitcomposer.translate import roles as R
 
@@ -4279,10 +4283,6 @@ class TokenMotionTests(unittest.TestCase):
         self.assertNotIn("motion_drawn", q.extras["accompaniment"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class NewTablesTests(unittest.TestCase):
     """The tables the whole-song plan added to the kept set."""
 
@@ -7156,3 +7156,7 @@ class ChordPartVoicesTests(unittest.TestCase):
         self.assertEqual([n[0] for n in whole.keep_voice_pace(plan, 4, R.ACCOMP, notes, 3)[0] if n[3] == 1], [0.5, 4.5, 8.5])
         plan.layer_onsets = {R.ACCOMP: {1: {"C": (1.0, None)}}}                                    # nothing said of these parts: left
         self.assertEqual(whole.keep_voice_pace(plan, 4, R.ACCOMP, notes, 3), (notes, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -146,10 +146,6 @@ class EchoOptions(unittest.TestCase):
         self.assertTrue(0.3 <= a["info"]["echo_feedback"] <= 0.6)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Intros(unittest.TestCase):
     """The intro is drawn per song from structure.INTROS, on its own stream."""
 
@@ -270,3 +266,6 @@ class Length(unittest.TestCase):
                 adjusted += 1
         self.assertGreater(adjusted, 0)
 
+
+if __name__ == "__main__":
+    unittest.main()
