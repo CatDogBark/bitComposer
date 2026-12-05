@@ -23,7 +23,9 @@ song the game's samples would play. None of the game's audio is held or shipped.
 They are what a written song plays on unless a sound set or a game is named: `written.OWN_VOICES` is on for
 bitComposer's own set (`bit`, the default) since the voices were heard as whole songs, each beside the same song on the
 game's samples. With it off, nothing of them is loaded and the first set plays as it did. The voices are made the first
-time a song asks for them (a few seconds), and a song after that is written faster than the first set wrote one.
+time a song asks for them (a few seconds). A song on them takes about twice as long to make as one on the first set did:
+its notes are written sooner, but its render makes a copy of each sample for each repeat of the echo, and the voices'
+samples are as long as the game's, several times the first set's (a song on an imported game's samples takes as long).
 
 What was made is kept, so only the first run pays for the making: one file in the user's cache folder
 (`~/.cache/bitcomposer` on Linux, `bitComposer\cache` under the local application data on Windows, or wherever
