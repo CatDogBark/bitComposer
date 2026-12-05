@@ -12799,3 +12799,31 @@ an earlier version keeps its reading until it is imported again.
 **Heard.** Ten songs each way, the same notes in each pair (Shadow,
 Blackjack, Celes, Cyan, Last Dungeon, Metamorphasis, Gogo, Johnny C.
 Bad, Under Martial Law, Epitaph): "its all better".
+
+### Round 180: a cell taken up keeps the tune's note lengths (2026-12-05, found by reading the code, not by ear)
+
+**Why.** Round 37's word (`cell_handoffs`) has a part take up one of
+the tune's half-bar cells some bars on, "the tune's note lengths
+kept". A reading of `hand_off_cells` found they were not.
+
+**Found.** A copied note's start is the half's start plus the note's
+place in the cell. Its end was written as that start plus the note's
+end counted from the cell's start: the note's place counted twice. A
+note half a beat into the cell sounded half a beat longer than the
+tune's, to the half bar's end at most. One written cell, the tune's
+notes as (place, length): (0.5, 0.475) and (1.0, 2.5); as copied,
+(0.5, 0.975) and (1.0, 1.0).
+
+**Built.** The end is the half's start plus the tune's note's end
+counted from its cell's start, to the half's end at most. A drawing
+fault put right: no word, weight or draw added.
+
+**Measured.** Suite 671 tests, 2 skipped. Over 400 seeds (1 to 400, as
+the command line writes them) against dev: 201 files differ. Every
+song is on the token it was on, and no part's onsets change. The
+counter-line differs in 127 songs, the bass in 85, the accompaniment
+in 80: 1,169 notes end sooner, by half a beat at the median (0.01 to
+0.93 of a beat), and 2 notes change pitch. In a part that differs, 2
+notes in a hundred at the median, 17 at the most.
+
+**Open.** Nothing new.
