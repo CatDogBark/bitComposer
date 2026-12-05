@@ -290,6 +290,9 @@ def _tone(recipe: dict, rnd: random.Random) -> tuple:
     steady = [_period_table(recipe["steady"], period, ph, fine) for ph in phases]            # two spectra, never between two waves out of step
     onset = [_period_table(recipe["onset"], period, ph, fine) for ph in phases] if recipe.get("onset") and attack else None
     out = [0.0] * total
+    turn = attack                                           # how long the onset's harmonics take to become the steady ones: the whole
+    if recipe.get("onset_ms"):                              # attack, or where given the onset's own length (a breath of air that is gone
+        turn = max(1, min(attack, int(rate * recipe["onset_ms"] / 1000.0)))   # in 30 ms does not linger through a quarter second before the loop)
     for li, (extra, weight) in enumerate(layers):
         step = fine * (periods + extra) / periods           # table points a frame: this layer runs (periods + extra) cycles over the loop
         table, first = steady[li], onset[li] if onset else None
@@ -299,8 +302,8 @@ def _tone(recipe: dict, rnd: random.Random) -> tuple:
             frac = pos - j
             k = j + 1 if j + 1 < size else 0
             v = table[j] + (table[k] - table[j]) * frac
-            if first is not None and i < attack:
-                u = i / attack
+            if first is not None and i < turn:
+                u = i / turn
                 u = u * u * (3.0 - 2.0 * u)
                 v = (first[j] + (first[k] - first[j]) * frac) * (1.0 - u) + v * u
             out[i] += weight * v

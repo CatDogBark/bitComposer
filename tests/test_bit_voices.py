@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LOCK = os.path.join(HERE, "bit_voices_lock.json")
 FIELDS = {"tone": {"kind", "rate", "period", "periods", "frames", "rms", "steady", "onset", "attack", "env", "chorus", "breath", "strike", "off",
-                   "struck_as_kit", "under", "bend", "turn"},
+                   "struck_as_kit", "under", "bend", "turn", "onset_ms"},
           "hit": {"kind", "rate", "frames", "peak", "env", "partials", "noise", "note", "moments", "rms", "delay"}}
 
 
@@ -84,6 +84,7 @@ class BitVoices(unittest.TestCase):
                 self.assertNotIn("turn", r, name)
                 self.assertIsInstance(r.get("periods", 1), int, name)                        # whole periods, where the pitch does not move
             self.assertIn(r.get("under", 1), (1, 2, 3, 4), name)
+            self.assertTrue(isinstance(r.get("onset_ms", 1), int) and r.get("onset_ms", 1) > 0 and ("onset" in r or "onset_ms" not in r), name)   # its onset's length, whole ms
             self.assertLessEqual(len(r.get("partials", ())), 24, name)
             for p in r.get("partials", ()):
                 self.assertLessEqual({"hz", "db"}, set(p), name)
@@ -171,6 +172,19 @@ class BitVoices(unittest.TestCase):
         half = recipe.render(dict(r, under=2), 5)
         self.assertEqual(half[2], note)
         self.assertAlmostEqual(turns(half[0], 0, 200) / turns(x, 0, 200), 0.5, delta=0.01)
+
+    def test_an_onset_lasts_as_long_as_it_is_given(self):
+        r = {"kind": "tone", "rate": 16000, "period": 40, "periods": 1, "frames": 3240, "rms": 0.2, "attack": 3200,
+             "steady": [0], "onset": [-60, -60, -60, 0]}        # the fourth harmonic alone at first, the fundamental alone once steady
+
+        def turns(x, a, b):                                     # the wave's turns between two moments (ms)
+            seg = x[16 * a: 16 * b + 1]
+            return sum(1 for u, v in zip(seg, seg[1:]) if u < 0 <= v)
+        whole, short = recipe.render(r, 2)[0], recipe.render(dict(r, onset_ms=20), 2)[0]
+        self.assertGreater(turns(whole, 40, 80), 2 * turns(short, 40, 80))   # across the whole attack the onset is still there at 40 to 80 ms;
+        self.assertAlmostEqual(turns(short, 40, 80), 16, delta=1)            # given 20 ms, the voice is the steady one by then
+        self.assertTrue(turns(whole, 0, 10) >= 15 and turns(short, 0, 10) >= 15)   # and both begin as the onset
+        self.assertEqual(whole[3200:], short[3200:])                         # the loop is the loop it was
 
     def test_the_last_noise_band_a_recipe_gives_runs_to_the_top(self):
         def rises(rows):
