@@ -69,6 +69,22 @@ jobs:
           python -m bitcomposer.cli --version
           python -m bitcomposer.cli --classic -s 11 --style snes --pack megamanx -d out
           dir out
+      - name: Smoke test a written song on bitComposer's own voices
+        shell: pwsh
+        run: |
+          # The default song: bitComposer's own voices made from their recipes
+          # and kept in the cache folder, then read back from it. The same
+          # seed twice is the same file, the second from the kept voices.
+          $env:BITCOMPOSER_CACHE_DIR = "$PWD\voicecache"
+          New-Item -ItemType Directory -Force -Path written | Out-Null
+          $t = Measure-Command { python -m bitcomposer.cli -s 1 -o written\made.it }
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path written\made.it)) { throw "no written song (exit $LASTEXITCODE)" }
+          if (-not (Get-ChildItem voicecache -File -Recurse)) { throw "the voices were not kept in the cache folder" }
+          $u = Measure-Command { python -m bitcomposer.cli -s 1 -o written\kept.it }
+          if ($LASTEXITCODE -ne 0) { throw "no written song from the kept voices (exit $LASTEXITCODE)" }
+          $made = (Get-FileHash written\made.it -Algorithm SHA256).Hash
+          if ($made -ne (Get-FileHash written\kept.it -Algorithm SHA256).Hash) { throw "the song from the kept voices is another file" }
+          Write-Host ("written song, seed 1: {0} bytes, sha256 {1}; voices made {2:n1} s, voices kept {3:n1} s" -f (Get-Item written\made.it).Length, $made, $t.TotalSeconds, $u.TotalSeconds)
       - name: Fetch libopenmpt for Windows
         shell: pwsh
         run: |
@@ -95,16 +111,31 @@ jobs:
           # goes into the player's folder. bitComposer.exe is the player (it
           # generates as well); the libopenmpt DLLs sit in its bundle, where
           # player/openmpt.py looks, and --collect-data brings the window's
-          # QML, font and icon. The command line leaves Qt out.
+          # QML, font and icon. The command line leaves Qt out, and takes the
+          # one data file it reads: the shipped vocabulary a song is written
+          # from (without it the command line could write only with --classic).
           # The version resources name the product, publisher and copyright
           # holder in Explorer's Properties > Details.
           python tools/windows/make_icon.py build/bitcomposer.ico
           python tools/windows/make_version_file.py build/version-cli.txt bitcomposer-cli.exe "bitComposer command line"
           python tools/windows/make_version_file.py build/version-player.txt bitComposer.exe "bitComposer"
-          pyinstaller --noconfirm --onefile --name bitcomposer-cli --console --icon build/bitcomposer.ico --version-file build/version-cli.txt --collect-submodules bitcomposer --exclude-module PySide6 --exclude-module shiboken6 tools/windows/launch_cli.py
+          pyinstaller --noconfirm --onefile --name bitcomposer-cli --console --icon build/bitcomposer.ico --version-file build/version-cli.txt --collect-submodules bitcomposer --collect-data bitcomposer.vocabularies --exclude-module PySide6 --exclude-module shiboken6 tools/windows/launch_cli.py
           pyinstaller --noconfirm --onedir --name bitComposer --windowed --icon build/bitcomposer.ico --version-file build/version-player.txt --collect-submodules bitcomposer --collect-data bitcomposer --hidden-import bitcomposer_emu --add-binary "dll/*.dll;." tools/windows/launch_player.py
           Copy-Item dist/bitcomposer-cli.exe dist/bitComposer/
           dist\bitComposer\bitcomposer-cli.exe --version
+      - name: Smoke test a written song from the built command line
+        shell: pwsh
+        run: |
+          # The frozen command line with nothing set: the recipes are in the
+          # build, the cache folder is the one a user gets (under the local
+          # application data), and the song is the file Python wrote above.
+          Remove-Item Env:BITCOMPOSER_CACHE_DIR -ErrorAction SilentlyContinue
+          dist\bitComposer\bitcomposer-cli.exe -s 1 -o written\built.it
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path written\built.it)) { throw "the built command line wrote no song (exit $LASTEXITCODE)" }
+          $kept = Join-Path $env:LOCALAPPDATA "bitComposer\cache"
+          if (-not (Test-Path $kept) -or -not (Get-ChildItem $kept -File -Recurse)) { throw "no voices kept in $kept" }
+          if ((Get-FileHash written\built.it -Algorithm SHA256).Hash -ne (Get-FileHash written\made.it -Algorithm SHA256).Hash) { throw "the built command line's song is another file" }
+          Write-Host "the built command line: the same song, its voices kept in $kept"
       # Code signing (Azure Artifact Signing, the certificate in the name of
       # Enlightened Solutions LLC): release builds only, that is tags and
       # runs started by hand; pull requests build unsigned. With
