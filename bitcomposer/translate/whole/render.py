@@ -102,8 +102,8 @@ def floors_for(plan: plan_mod.Plan, written: dict, samples: dict, models: dict |
         role, _, which = key.partition(":")
         beside = {v for v, w in enumerate(plan_mod.layers_of(plan, role), start=1) if not w.startswith("doubling")}
         owned = {v for v in range(1, plan.voices.get(role, 1)) if f"{role}:{v}" in samples}   # on their own token sample (round 70)
-        if which.isdigit():
-            voices = {int(which)}
+        if which.split(":")[0].isdigit():                   # a voice beside the line, or one of its stretches (`role:v:stretch:i`, round 184:
+            voices = {int(which.split(":")[0])}             # a stretch's sample had its floor at the line's speed)
         elif which == "second":
             voices = beside - owned
         else:

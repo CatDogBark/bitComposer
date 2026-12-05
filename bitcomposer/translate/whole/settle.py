@@ -351,11 +351,13 @@ def strike_where_token_does(plan: Plan, meter: int, role: str, notes: list) -> t
         asked, unthinned = ((plan.extras.get(role) or {}).get("struck_bars") or {}).get(v) or ((), ())
         if share is None or not struck or struck / (struck + thinned) <= share + STRUCK_OVER or not unthinned:
             continue                                        # within its share, or over it with masks that thinned every bar asked (round 162)
-        keep, rested = set(), 0
+        keep, rested, left = set(), 0, set()
         for bar, n_bars, _, letter in plan.parts:
             places = by_letter.get(letter)
             if places is None:
-                keep |= {i for i, x in enumerate(out) if x[3] == v and bar * meter - NEAR <= x[0] < (bar + n_bars) * meter - NEAR}
+                span = {i for i, x in enumerate(out) if x[3] == v and bar * meter - NEAR <= x[0] < (bar + n_bars) * meter - NEAR}
+                keep |= span
+                left |= {id(out[i]) for i in span}          # left as written, its lengths too (round 184)
                 continue
             for k in range(bar, bar + n_bars):
                 row = [(round((x[0] - k * meter) * 12), i) for i, x in enumerate(out) if x[3] == v and k * meter - NEAR <= x[0] < (k + 1) * meter - NEAR]
@@ -368,6 +370,8 @@ def strike_where_token_does(plan: Plan, meter: int, role: str, notes: list) -> t
         out = [x for i, x in enumerate(out) if x[3] != v or i in keep]
         own = [i for i, x in enumerate(out) if x[3] == v]
         for i, j in zip(own, own[1:] + [None]):
+            if id(out[i]) in left:
+                continue
             gap = (out[j][0] - out[i][0]) if j is not None else 1.0
             out[i] = (out[i][0], out[i][0] + min(length, gap)) + tuple(out[i][2:])
         lines.append(f"voice {v + 1} strikes where its token voice does (round 159): it struck {struck / (struck + thinned):.2f} of the followed onsets "

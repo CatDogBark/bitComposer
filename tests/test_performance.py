@@ -98,6 +98,18 @@ class PerformanceTests(unittest.TestCase):
         self.assertIn("(the sound set's habit)" if out["info"]["echo"] else "no echo", out["score"].message[4])
         self.assertTrue(any("the vocabulary having no echo word" in l for l in out["plan"].log))
 
+    def test_the_vibratos_words_and_its_notes_are_drawn_on_one_stream(self):
+        """Round 184: the words a part, then each held note's draw, on the one stream. Each had been given the stream
+        made anew from its name, so the notes' draws were the numbers the words had just taken."""
+        from unittest import mock
+        from bitcomposer import performance
+        streams = []
+        with mock.patch.object(performance, "vibrato_words", lambda models, plan, rng: streams.append(rng) or {}), \
+                mock.patch.object(performance, "vibrato", lambda score, plan, first, words, rng: streams.append(rng) or 0):
+            performance.perform({"plan": None, "score": None, "first": {}}, performance.Performance.player(), {}, 5)
+        self.assertEqual(len(streams), 2)
+        self.assertIs(streams[0], streams[1])
+
     def test_the_players_vibrato_is_the_vocabularys_word_on_its_own_stream(self):
         """Round 72: the vibrato a held note of the tune or the counter takes is the `vibrato` word's (its share by the
         note's length class, its depth, rate and onset), drawn on the performance's own stream, not the fixed rule;
