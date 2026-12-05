@@ -175,7 +175,10 @@ or more behind it the game has a vocabulary of its own: WRITE FROM IT in
 LIBRARY, or its card under WRITE's WRITTEN FROM, writes the next songs the
 way that game's are put together, and a library vocabulary recounted over
 everything you have imported sits beside them (`--vocabulary pack:NAME`,
-`--vocabulary library`). Under 40 songs a fitted vocabulary's drums are
+`--vocabulary library`). A game's own vocabulary plays on that game's
+samples, and WRITE shows it: picking the game under WRITTEN FROM lights it
+under PLAYED ON, where BITCOMPOSER plays the same writing on bitComposer's
+own voices instead (`--pack bit`). Under 40 songs a fitted vocabulary's drums are
 not yet the game's, so none is offered.
 
 The emulator, `bitcomposer-emu`, is a compiled package of its own with a
