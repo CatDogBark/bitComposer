@@ -6934,8 +6934,26 @@ class ChordPartVoicesTests(unittest.TestCase):
         plan.struck_places = {R.ACCOMP: {2: (0.6, {"B": [0]})}}                                    # a part whose letter the word does not have is left
         out, _ = whole.strike_where_token_does(plan, 4, R.ACCOMP, notes)
         self.assertEqual([n[0] for n in out if n[3] == 2], half + [4.0])
+        self.assertEqual({round(n[1] - n[0], 3) for n in out if n[3] == 2 and n[0] < 4.0}, {0.2})   # and at its written lengths (round 184: each
+        # had been given the token voice's length, or the way to its next note)
         plan.struck_places = {}                                                                    # a vocabulary counted before the word: nothing is asked
         self.assertEqual(whole.strike_where_token_does(plan, 4, R.ACCOMP, notes), (notes, ""))
+
+    def test_a_voices_stretch_sample_takes_its_floor_at_the_voices_speed(self):
+        """Round 184: a sample a voice beside the line plays in a stretch (`role:v:stretch:i`) has its note floor drawn
+        at that voice's written speed. Its key had been read as the line's, and the floor drawn at the line's speed."""
+        import importlib
+        from types import SimpleNamespace
+        from unittest import mock
+        render = importlib.import_module("bitcomposer.translate.whole.render")
+        plan = SimpleNamespace(voices={R.ACCOMP: 3})
+        asked = {}
+        with mock.patch.object(render.plan_mod, "layers_of", lambda plan, role: ["apart 0 like", "apart 0 like"]), \
+                mock.patch.object(render, "written_speed", lambda plan, written, role, voices=None: asked.setdefault(len(asked), voices) and 0.0), \
+                mock.patch.object(render, "sample_floor", lambda *args, **kwargs: 0):
+            for key in (f"{R.ACCOMP}:2:stretch:0", f"{R.ACCOMP}:2", f"{R.ACCOMP}:stretch:1", R.ACCOMP):
+                render.floors_for(plan, {R.ACCOMP: None}, {key: ("x",)}, {}, "bit", random.Random(1))
+        self.assertEqual(list(asked.values()), [{2}, {2}, {0}, {0}])                              # the voice's stretch, the voice, the line's stretch, the line
 
     def test_the_token_says_where_a_block_line_turns_and_the_plan_reads_it(self):
         """Round 160: after every other word the balance token says, for a chord part whose line is a block line, the

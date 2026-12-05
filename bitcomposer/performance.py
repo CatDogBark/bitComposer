@@ -186,9 +186,10 @@ def perform(out: dict, performance: Performance, models: dict | None = None, see
     it did, for the song's message and its info: {"vibrato": notes, "vibrato_from": "word" | "rule" | None}."""
     done = {"vibrato": 0, "vibrato_from": None}
     if performance.vibrato:
-        words = vibrato_words(models, out["plan"], vibrato_stream(seed)) if seed is not None else None
+        stream = vibrato_stream(seed) if seed is not None else None   # one stream for both (round 184): the notes' draws had started
+        words = vibrato_words(models, out["plan"], stream) if seed is not None else None   # it again, on the numbers the words took
         done["vibrato_from"] = "word" if words is not None else "rule"
-        done["vibrato"] = vibrato(out["score"], out["plan"], out["first"], words, vibrato_stream(seed) if seed is not None else None)
+        done["vibrato"] = vibrato(out["score"], out["plan"], out["first"], words, stream)
     return done
 
 

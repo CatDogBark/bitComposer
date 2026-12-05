@@ -12929,3 +12929,30 @@ beside a line, for scale: the accompaniment's 0.08 and 0.26 over 323
 voices, the counter-line's 0.12 and 0.35.
 
 **Open.** Nothing new.
+
+### Round 184: the vibrato's draws on one stream, a stretch sample's floor at its voice's speed (2026-12-05, three small faults found by reading the code)
+
+**Why.** Three places where the code did not do what its own
+description says. None writes a note.
+
+**Found and built.** The player's vibrato draws its words a part, then
+each held note's draw, "on the performance's own stream"
+(`performance.py`): each was given the stream made anew from the same
+name, so the notes' draws began on the numbers the words had just
+taken. They are on the one stream. A sample that a voice beside the
+line plays through a stretch (`role:v:stretch:i`, round 92) had its
+note floor drawn at the line's written speed, its key read as the
+line's (`render.floors_for`); it is drawn at the voice's. And where a
+struck voice is put on its token voice's places (round 159), a part of
+the form whose letter the word does not have "is left": its notes were
+kept and then given the token voice's length all the same
+(`settle.strike_where_token_does`); they keep their lengths.
+
+**Measured.** Suite 676 tests, 2 skipped. Over 400 seeds against round
+183: 144 files differ and no written note. The vibrato alone, tried on
+dev: 136 files, 11,704 notes with a vibrato where 11,717 had one, the
+count a song moved in 109. The floor alone: 15 files. The struck
+voice's lengths: none of the 400, the path not reached on the shipped
+vocabulary at the player's asking.
+
+**Open.** Nothing new.
