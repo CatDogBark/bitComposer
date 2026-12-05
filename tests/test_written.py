@@ -131,6 +131,20 @@ class WrittenSongTests(unittest.TestCase):
             self.assertIn(info["title"].encode("latin-1"), raw[:30])
 
 
+    def test_a_title_takes_its_keys_mood(self):
+        """Round 185: a written song's title is drawn from the adjectives of its key's mood, a minor song's from the
+        dark ones and a major song's from the bright. The key's name ("A minor") had been given where the scale's
+        is looked up, so every title was drawn from the neutral adjectives alone."""
+        from bitcomposer import names
+        asked = []
+        real = names.song_title
+        with mock.patch.object(names, "song_title", lambda scale_name, **kwargs: asked.append(scale_name) or real(scale_name, **kwargs)):
+            minor = written.compose_written(seed=1)
+        self.assertTrue(minor["info"]["key"].endswith("minor"))
+        self.assertEqual(asked, ["natural_minor"])
+        self.assertIn(asked[0], names.MOOD)
+        self.assertNotEqual(names._pool(asked[0], None), names.NEUTRAL)
+
     def test_the_tune_counts_its_repeated_notes_as_it_wrote_them(self):
         """Round 182: the tune's running counts hold the notes as written. A phrase's ending puts its last note on another
         pitch after the note was counted, and the counts kept the first pitch: a note a phrase, in the share of repeated

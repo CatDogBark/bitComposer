@@ -79,7 +79,8 @@ def compose_written(vocabulary: str = vocabularies.DEFAULT, pack: str | None = N
     p, score = out["plan"], out["score"]
     done = performance_mod.perform(out, perf, models, seed)
     key = f"{harmony.NAMES[p.tonic]} {p.mode}"
-    title = names.song_title(key, rng=rng, sound=sounds, tempo=_tempo_word(p.bpm))[:names.MAX_TITLE]
+    scale = "major" if p.mode == "major" else "natural_minor"   # the name the title's moods are kept under (round 185: the key's own
+    title = names.song_title(scale, rng=rng, sound=sounds, tempo=_tempo_word(p.bpm))[:names.MAX_TITLE]   # name, "A minor", found no mood)
     score.title = title
     layout = [None] * sum(p.voices[r] for r in out["first"])     # the window's channel names: each voice's part ("layout:" as Classic writes it)
     for role, start in out["first"].items():
