@@ -382,6 +382,18 @@ class UpperPartTests(unittest.TestCase):
 
 
 class MelodyTests(unittest.TestCase):
+
+    def test_the_move_a_half_that_comes_back_ends_on(self):
+        """Round 181: after a half bar that comes back, the next new note is drawn after the half's own last move, as
+        after a bar that comes back. It had been the half's last note's distance from the note before the half."""
+        import importlib
+        tune = importlib.import_module("bitcomposer.translate.writer.tune")
+        self.assertEqual(tune.last_move_of([60.0, 62.0, 64.0], 67.0), "+2")                         # not -3, the way from the note before
+        self.assertEqual(tune.last_move_of([64.0, 64.0], 60.0), "0")
+        self.assertEqual(tune.last_move_of([65.0, 62.0], None), "-3")
+        self.assertEqual(tune.last_move_of([64.0], 67.0), "-3")                                     # one note: its move is from the note before
+        self.assertEqual(tune.last_move_of([64.0], None), "0")                                      # the tune's first note of all
+
     def test_scale_steps_round_trip_and_the_urn(self):
         major = {0, 2, 4, 5, 7, 9, 11}
         line = [60, 62, 64, 67, 65, 64]

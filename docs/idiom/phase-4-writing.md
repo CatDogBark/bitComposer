@@ -12827,3 +12827,35 @@ in 80: 1,169 notes end sooner, by half a beat at the median (0.01 to
 notes in a hundred at the median, 17 at the most.
 
 **Open.** Nothing new.
+
+### Round 181: a new note after a half that comes back is drawn after the half's last move (2026-12-05, found by reading the code)
+
+**Why.** The tune's moves are drawn from the `moves` table under the
+move before. Round 38's half bar that comes back (`half_recall`) left
+the wrong move behind it.
+
+**Found.** After a half that came back, the move kept for the next
+draw was the distance from the note before the half to the half's last
+note: after 67, a half of 60, 62 and 64 left "-3", a move the tune did
+not make, where its last move is "+2". A bar that comes back whole
+(`again`) and a new cell both keep the last interval. So the first new
+note after such a half was drawn in a context the table was not
+counted in, and every draw after it follows from that one.
+
+**Built.** `writer/tune.py`, `last_move_of`: the move a run of notes
+ends on, its last interval, or the way from the note before it where
+the run is one note. The half that comes back keeps it. A drawing
+fault put right; nothing added.
+
+**Measured.** Suite 672 tests, 2 skipped. Over 400 seeds against round
+180: 153 files differ, every song on its token. The tune differs in
+all 153, and with it the parts written against it: the counter-line in
+103, the accompaniment in 55, the bass in 53, the harmony in 7. 12,769
+notes change pitch, 844 onsets come and 805 go; in a part that
+differs, 9 notes in a hundred at the median, and the whole part in the
+songs where such a half comes early. The tunes' share of repeated
+notes is where it was: 0.02, 0.12 and 0.28 at the tenth, the median
+and the ninetieth of 394 tunes, before and after.
+
+**Open.** Nothing new. The batch's measures against the game are in
+round 185's record.
