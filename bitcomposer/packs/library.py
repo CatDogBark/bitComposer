@@ -52,6 +52,20 @@ def data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "bitcomposer"
 
 
+def cache_dir() -> Path:
+    """The folder for what bitComposer can make again and keeps only to save the making (BITCOMPOSER_CACHE_DIR overrides
+    it; where only BITCOMPOSER_DATA_DIR is set it is a folder inside that one, so whoever moves the data moves the
+    cache with it). Nothing in it is the user's: it may be emptied at any time."""
+    env = os.environ.get("BITCOMPOSER_CACHE_DIR")
+    if env:
+        return Path(env).expanduser()
+    if os.environ.get("BITCOMPOSER_DATA_DIR"):
+        return data_dir() / "cache"
+    if sys.platform.startswith("win"):
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "bitComposer" / "cache"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "bitcomposer"
+
+
 def packs_dir() -> Path:
     return data_dir() / "packs"
 

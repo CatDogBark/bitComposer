@@ -14,6 +14,12 @@ the habits) and the sample ids the set answers for. The voices are synthesised a
 are asked for, once a process, and the writer is told their loudness each time (another sound set's may have been
 in its place since).
 
+Making all the voices takes a few seconds, so what was made is kept in the user's cache folder (`kept`) and read
+back by the next run: a file named for everything the sounds depend on (each voice's recipe and seed, the samples
+it stands for, the code that makes a sound from a recipe, the version), so a change to any of them makes the voices
+again and the file before it is cleared away. The file is audio bitComposer made itself and can make again; a file
+that is not whole, or cannot be read or written, costs only the making.
+
 One game today (Final Fantasy VI, the shipped vocabulary's). A voice may stand for samples of more than one game;
 a game's block in the data says which of its samples each part draws from."""
 from __future__ import annotations
@@ -24,6 +30,7 @@ from . import bit_voices_data as data
 
 SET = "bit"                           # the sound set the voices belong to: a voice is registered as bit_<sample id>
 DEFAULT_GAME = "ffvi"
+KEPT = b"bitComposer voices 1\n"       # the first line of a file of kept voices; a number that moves when the file's layout does
 _built: dict = {}                     # game -> {"table", "own", "loudness", "strikes"}, once synthesised and registered
 
 
@@ -52,6 +59,103 @@ def rendered(game: str = DEFAULT_GAME) -> dict:
         v = data.VOICES[by[sid]]
         out[sid] = recipe.voice(v["recipe"], v["seed"])
     return out
+
+
+def made_from(game: str = DEFAULT_GAME) -> str:
+    """Everything the game's voices' sounds depend on, as one checksum: each sample's voice, its recipe and its seed,
+    the code that makes a sound from a recipe, and the version (which stands for that code where its source is not
+    a file to read, as in a frozen build)."""
+    import hashlib
+    import json
+    from .. import __version__
+    by = stands(game)
+    h = hashlib.sha256(KEPT + f"{game} {__version__}\n".encode())
+    h.update(json.dumps([[sid, by[sid], data.VOICES[by[sid]]["seed"], data.VOICES[by[sid]]["recipe"]] for sid in data.GAMES[game]["samples"]],
+                        sort_keys=True, separators=(",", ":")).encode())
+    try:
+        with open(recipe.__file__, "rb") as fh:
+            h.update(fh.read())
+    except (OSError, TypeError):
+        pass
+    return h.hexdigest()
+
+
+def _kept_file(game: str):
+    from .library import cache_dir
+    return cache_dir() / f"voices-{game}-{made_from(game)[:24]}.bin"
+
+
+def _read_kept(path, game: str) -> dict | None:
+    """The voices a run before this one made and kept, or None where the file is not there or is not whole: the first
+    line, a line of JSON (what it was made from, the audio's checksum, each sample's frames, rate, loop, note and place
+    in the audio), then the audio."""
+    import hashlib
+    import json
+    try:
+        with open(path, "rb") as fh:
+            if fh.readline() != KEPT:
+                return None
+            head = json.loads(fh.readline().decode("utf-8"))
+            audio = fh.read()
+        if head["made_from"] != made_from(game) or hashlib.sha256(audio).hexdigest() != head["sha256"]:
+            return None
+        out = {}
+        for sid, frames, rate, loop, note, start in head["voices"]:
+            pcm = audio[start: start + 2 * frames]
+            if len(pcm) != 2 * frames:
+                return None
+            out[sid] = (pcm, frames, rate, tuple(loop) if loop is not None else None, note)
+        return out if list(out) == list(data.GAMES[game]["samples"]) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _keep(path, game: str, made: dict) -> None:
+    """Keep the voices made for the next run: written beside its place and moved onto it whole, the kept voices of
+    other makings of this game cleared away. A folder that cannot be written is left alone."""
+    import hashlib
+    import json
+    import os
+    import tempfile
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        audio, voices = b"", []
+        for sid, (pcm, frames, rate, loop, note) in made.items():
+            voices.append([sid, frames, rate, list(loop) if loop is not None else None, note, len(audio)])
+            audio += pcm
+        head = {"made_from": made_from(game), "sha256": hashlib.sha256(audio).hexdigest(), "voices": voices}
+        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(KEPT + json.dumps(head, separators=(",", ":")).encode("utf-8") + b"\n" + audio)
+            os.replace(tmp, path)
+        except OSError:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return
+        for old in path.parent.glob(f"voices-{game}-*.bin"):
+            if old != path:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def kept(game: str = DEFAULT_GAME) -> dict:
+    """rendered(game), from the user's cache folder where a run before this one kept them, else made now and kept."""
+    try:
+        path = _kept_file(game)
+    except OSError:
+        return rendered(game)
+    made = _read_kept(path, game)
+    if made is None:
+        made = rendered(game)
+        _keep(path, game, made)
+    return made
 
 
 def pack_data(game: str = DEFAULT_GAME, sounds: dict | None = None) -> dict:
@@ -87,7 +191,7 @@ def _build(game: str) -> dict:
     import array
     from ..translate.rhythm import readings
     from . import packfile
-    made = rendered(game)
+    made = kept(game)
     sounds = audio(game, made)
     shaped = pack_data(game, made)
     pack, voices = packfile.parse(shaped, None, source="bitComposer's own voices", audio=sounds)

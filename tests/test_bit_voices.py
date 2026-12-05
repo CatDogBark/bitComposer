@@ -186,6 +186,51 @@ class BitVoices(unittest.TestCase):
         self.assertTrue(turns(whole, 0, 10) >= 15 and turns(short, 0, 10) >= 15)   # and both begin as the onset
         self.assertEqual(whole[3200:], short[3200:])                         # the loop is the loop it was
 
+    def test_the_voices_once_made_are_kept_and_read_back_whole(self):
+        from pathlib import Path
+        names = sorted(data.VOICES)[:3]                         # three voices stand for the set: the keeping does not look at what a voice is
+        few = {n: data.VOICES[n] for n in names}
+        game = dict(data.GAMES["ffvi"], samples={v["stands_for"]["ffvi"][0]: {} for v in few.values()})
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"BITCOMPOSER_CACHE_DIR": d}), \
+                mock.patch.object(data, "VOICES", few), mock.patch.dict(data.GAMES, {"ffvi": game}):
+            fresh = bit_voices.rendered()
+            self.assertEqual(os.listdir(d), [])                 # making them keeps nothing: only what a song takes is kept
+            self.assertEqual(bit_voices.kept(), fresh)
+            files = os.listdir(d)
+            self.assertEqual(len(files), 1)
+            with mock.patch.object(recipe, "voice", side_effect=AssertionError("made again")):
+                self.assertEqual(bit_voices.kept(), fresh)      # the next run reads them back, byte for byte, and makes nothing
+            path = Path(d) / files[0]
+            whole = path.read_bytes()
+            for broken in (whole[:-10], whole[:40], b"", whole.replace(b"voices 1", b"voices 9", 1), whole[:-1] + bytes([whole[-1] ^ 1])):
+                path.write_bytes(broken)                        # a file cut short, emptied, of another layout or with one bit turned:
+                self.assertEqual(bit_voices.kept(), fresh)      # the voices are made again
+                self.assertEqual(path.read_bytes(), whole)      # and kept again, the same file
+            # a recipe changed is another making: its voices are kept under another name and the file before it is cleared away
+            changed = dict(few, **{names[0]: dict(few[names[0]], seed=few[names[0]]["seed"] + 1)})
+            before = bit_voices.made_from()
+            with mock.patch.object(data, "VOICES", changed):
+                self.assertNotEqual(bit_voices.made_from(), before)
+                again = bit_voices.kept()
+                self.assertNotEqual(again, fresh)
+                self.assertEqual(again, bit_voices.rendered())
+                self.assertEqual(len(os.listdir(d)), 1)
+                self.assertNotEqual(os.listdir(d), files)
+            # a folder that cannot be written costs only the making
+            blocked = os.path.join(d, os.listdir(d)[0], "under-a-file")
+            with mock.patch.dict(os.environ, {"BITCOMPOSER_CACHE_DIR": blocked}):
+                self.assertEqual(bit_voices.kept(), fresh)
+
+    def test_a_song_on_kept_voices_is_the_song_on_voices_made_now(self):
+        program = ("import hashlib, os, tempfile\nfrom bitcomposer import written\nfrom bitcomposer.spc import convert\n"
+                   "out = written.compose_written(seed=11)\nd = tempfile.mkdtemp()\nconvert.render(out['score'], os.path.join(d, 's.it'))\n"
+                   "print(hashlib.sha256(open(os.path.join(d, 's.it'), 'rb').read()).hexdigest(), len(os.listdir(os.environ['BITCOMPOSER_CACHE_DIR'])))\n")
+        with tempfile.TemporaryDirectory() as d:
+            first, second = (subprocess.run([sys.executable, "-c", program], cwd=ROOT, capture_output=True, text=True, timeout=600, check=True,
+                                            env=dict(os.environ, PYTHONPATH=ROOT, BITCOMPOSER_CACHE_DIR=d, PYTHONDONTWRITEBYTECODE="1")).stdout.split() for _ in range(2))
+        self.assertEqual(first, second)                         # made in one run, read back in the next: the same file of the song
+        self.assertEqual(first[1], "1")
+
     def test_the_last_noise_band_a_recipe_gives_runs_to_the_top(self):
         def rises(rows):
             x = recipe.render({"kind": "hit", "rate": 32000, "frames": 3200, "peak": 0.5, "env": [], "partials": [], "noise": rows}, 3)[0]

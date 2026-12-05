@@ -22,7 +22,9 @@ Runs Qt offscreen unless QT_QPA_PLATFORM is set.
 import argparse
 import io
 import os
+import shutil
 import sys
+import tempfile
 import time
 import unittest
 from multiprocessing import get_context
@@ -74,6 +76,10 @@ def main(argv=None) -> int:
     ap.add_argument("--slowest", type=int, default=5, help="list the slowest tests (0: none)")
     args = ap.parse_args(argv)
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    cache = None
+    if "BITCOMPOSER_CACHE_DIR" not in os.environ:             # one cache folder for the run, not the user's: every test is a process of its
+        cache = tempfile.mkdtemp(prefix="bitcomposer-test-cache-")   # own, and each would make bitComposer's own voices again without it
+        os.environ["BITCOMPOSER_CACHE_DIR"] = cache
     ids, broken = discover(args.prefix)
     if broken:
         print("Test modules that do not import (run them with unittest to see why): " + ", ".join(broken), file=sys.stderr)
@@ -85,6 +91,8 @@ def main(argv=None) -> int:
             results.append(r)
             if r[1] in ("fail", "error"):
                 print(f"{r[1].upper()}: {r[0]}\n{r[2]}", flush=True)
+    if cache:
+        shutil.rmtree(cache, ignore_errors=True)
     took = time.time() - start
     bad = [r for r in results if r[1] in ("fail", "error")]
     skipped = sum(1 for r in results if r[1] == "skip")
