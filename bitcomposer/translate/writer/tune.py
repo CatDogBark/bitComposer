@@ -1586,6 +1586,7 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
         cell = Cell(positions, pitches, chord[0] if chord else tonic, scale, chord=chord)
         figures[k] = " ".join(str(Fraction(p)) for p in positions)
         cells[k] = cell
+        before_of[k] = moves_seen[2]
         for m in pitches:
             if moves_seen[2] is not None:
                 moves_seen[1] += 1
@@ -1606,6 +1607,38 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                 clash_run[place][1] += 1
                 clash_run[place][0] += any((int(round(m)) - pc) % 12 in upper_mod.CLASH for pc in pcs)
         return cell
+
+    before_of = {}                                          # bar -> the tune's last pitch when the bar's cell was counted (recount_last)
+
+    def recount_last(k: int, cell: Cell, old: int) -> None:
+        """The running counts after a phrase's ending has put its last note on another pitch (round 182). `realize` counted
+        the note as first written (its move, whether it is on the chord, off the scale, a semitone from a sounding part),
+        and the holds drawn after it read those counts: a note a phrase was counted at a pitch the tune does not play. The
+        old pitch's counts are taken back and the new pitch's made. Nothing is drawn."""
+        new = cell.pitches[-1]
+        if new == old or cells.get(k) is not cell or not cell.positions:
+            return
+        a, p = bars[k][0], cell.positions[-1]
+        since = cell.pitches[-2] if len(cell.pitches) >= 2 else before_of.get(k)
+        if moves_seen[2] is not None and int(round(moves_seen[2])) == old:   # the note is the last one counted
+            if since is not None:
+                for sign, m in ((-1, old), (1, new)):
+                    far = abs(m - int(round(since)))
+                    moves_seen[0] += sign * (far == 0)
+                    far_seen[0] += sign * (far >= FAR_MOVE)
+                    far_seen[2] += sign * (THIRD_MOVE <= far < FAR_MOVE)
+            moves_seen[2] = new
+        strong = abs(p - round(p)) < rhythm.NEAR
+        here = _chord_in_bar(song, a + p) if strong else None
+        if here is not None:
+            tones = {(here[0] + i) % 12 for i in harmony.SHAPES.get(here[1], harmony.SHAPES[""])}
+            on_beat[0] += (new % 12 in tones) - (old % 12 in tones)
+        place = "strong" if strong else "weak"
+        off_run[place][0] += (new % 12 not in scale) - (old % 12 not in scale)
+        pcs = upper_mod.sounding_pcs(clash_line, a + p)
+        if pcs:
+            clash_run[place][0] += (any((new - pc) % 12 in upper_mod.CLASH for pc in pcs)
+                                    - any((old - pc) % 12 in upper_mod.CLASH for pc in pcs))
 
     def new_cell(k: int, positions: list, shape: str, phrase_start_midi: float | None, a0: float, b0: float) -> Cell:
         """A new cell for bar k: the notes from the moves table under the phrase's contour."""
@@ -1873,7 +1906,9 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                 reg_e = reg_of(live[-1])
                 options = [m for m in range(reg_e[0], reg_e[1] + 1) if m % 12 in want]
                 if options:
+                    was = last.pitches[-1]
                     last.pitches[-1] = ending_pick(options, last, bars[live[-1]][0])
+                    recount_last(live[-1], last, was)
             end_phrase(phrase_cells)
             prev_phrase, prev_phrase_start = phrase_cells, a0
             written_windows[w[0]] = (live, phrase_cells)
@@ -2030,8 +2065,12 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
             reg_e = reg_of(live[-1])
             options = [m for m in range(reg_e[0], reg_e[1] + 1) if m % 12 in want]
             if options:
+                was = last.pitches[-1]
                 last.pitches[-1] = min(options, key=lambda m: (abs(m - last.pitches[-1]), m))
                 last_midi = float(last.pitches[-1])
+                if last.pitches[-1] != was:                 # the move the phrase ends on is the ending's (round 182)
+                    last_move = last_move_of(last.pitches, before_of.get(live[-1]))
+                    recount_last(live[-1], last, was)
         prev_phrase, prev_phrase_start = phrase_cells, a0
         written_windows[w[0]] = (live, phrase_cells)
         if letters is not None and phrase_cells:
