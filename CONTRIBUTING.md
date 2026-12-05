@@ -10,7 +10,8 @@ measurement rather than by ear alone.
 pull requests, one topic each; `dev` merges into `main` for a release.
 
 Pull requests into `dev` run the tests on GitHub on every supported Python
-(`ci.yml`), but not the Windows build, which alone takes ten minutes. Run
+(`ci.yml`), and once more with every optional part the tests use, but not
+the Windows build, which alone takes ten minutes. Run
 the tests below locally first, with the player's dependencies. Pull
 requests into `main` run everything: the tests and the Windows build. A
 pull request stacked on another feature branch runs neither. Either
@@ -42,17 +43,30 @@ the signing environment, and only those release tags the PyPI one.
    On a machine with many cores, `python3 tools/run_tests.py` runs the same
    suite in parallel, each test in a process of its own (`--workers N` for
    fewer; a module prefix such as `test_spc` for part of it): as long as its
-   longest test rather than all of them added up.
+   longest test rather than all of them added up. It names every test that
+   skipped and why, reports a test whose process crashed, and stops a test
+   still running after ten minutes (`--timeout SECONDS`) and counts it
+   failed; a prefix that matches no test is an error, not a pass. Its
+   docstring gives the exit codes.
 
-   The generator's tests need nothing. The player's (`tests/test_player.py`)
-   skip without what CI installs: the package itself (`pip install .`, or
+   The generator's tests need nothing. The others skip without what they
+   test, and a skip is not a pass. The player's (`tests/test_player.py`)
+   need what CI installs: the package itself (`pip install .`, or
    `pip install -e .`), which brings PySide6-Essentials and jeepney with
    `pyproject.toml`'s pins (no PySide6 6.12 on Python 3.10 and 3.11) and
    puts `bitcomposer-player` on the PATH for the one test that launches it
    (`SecondLaunch`); libopenmpt (`libopenmpt0` on Debian and Ubuntu); and
-   `dbus-daemon`. A skip is not a pass: have them
-   before touching `bitcomposer/player/`. The window's tests run Qt
-   offscreen, so no display is needed.
+   `dbus-daemon`. The SPC tests need the emulator, the package's `import`
+   extra (`pip install ".[import]"`, or a wheel built from `emu/`: Building
+   the emulator), and libopenmpt where they play the module back;
+   `tests/test_spc_check.py` needs numpy too (`pip install numpy`). The
+   archive tests in `tests/test_translate.py` need 7-Zip and unar (`7zip`
+   and `unar` on Debian and Ubuntu). With all of these no test skips, but
+   from Python 3.12 on the one that checks a PySide6 fault of the older
+   Pythons (`QtReferences`); CI's `everything` job installs them all and
+   fails on any other skip. Have them
+   before touching `bitcomposer/player/` or `bitcomposer/spc/`. The
+   window's tests run Qt offscreen, so no display is needed.
 
 2. Leave Classic alone. Classic, the 1.x generator behind `--classic`,
    lives in `bitcomposer/classic/` and is frozen: no file in that folder

@@ -369,7 +369,6 @@ class Cells(unittest.TestCase):
             it_song._NOTHING.note = 1                            # the blank that is read in a cell's place takes no writing
 
 
-@unittest.skipUnless(emulate.available(), "needs the compiled emulator")
 class ITSong(unittest.TestCase):
     """The IT half alone: lines written as cells, no emulator."""
 
@@ -436,8 +435,9 @@ class Voices(unittest.TestCase):
         self.assertFalse(any(run.tapped[1]))                                # never keyed on
 
 
-@unittest.skipUnless(emulate.available() and _have_openmpt(), "needs the compiled emulator and libopenmpt")
+@unittest.skipUnless(emulate.available(), "needs the compiled emulator")
 class Convert(unittest.TestCase):
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_pitch_modulation_is_kept_as_played(self):
         # voice 1 plays the same sample with its pitch bent by voice 0's output (PMON bit 1)
         voice1 = ((0x14, 0), (0x12, 0x00), (0x13, 0x10), (0x10, 100), (0x11, 100), (0x15, 0x00), (0x17, 0x7F), (0x2D, 0x02))
@@ -487,6 +487,7 @@ class Convert(unittest.TestCase):
         start = next(r for r, c in enumerate(rows) if 0 < c.note < 120)
         self.assertEqual(rows[start + 1].note, itf.NOTE_CUT)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_notes_under_it_s_lowest_key(self):
         # a sample played five octaves and more under its rate (DKC2's bass): pitch 0x0080 is C-0 on a
         # 32 kHz C5Speed, which a cell cannot write (its note 0 reads as none), and 0x0070 is under it;
@@ -505,6 +506,7 @@ class Convert(unittest.TestCase):
             level = lambda a: math.sqrt(sum(v * v for v in a[6400:]) / len(a[6400:]))   # noqa: E731
             self.assertAlmostEqual(level(pcm[:len(emu)]) / level(emu), 1.0, delta=0.1)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_held_note_panned_by_its_driver(self):
         # keyed hard left, then after a wait (0.38 s: 256 x 256 loops) moved hard right, still held:
         # the module follows, its left side silent after the move as the emulator's is
@@ -542,6 +544,7 @@ class Convert(unittest.TestCase):
         frames.frombytes(copy.data)
         self.assertEqual(next(i for i, v in enumerate(frames) if v), 256 + 7)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_an_echo_of_delay_0(self):
         # EDL 0: the echo's buffer holds one sample, so the echo is a loop of a sample's delay through
         # the filter (FIR7 alone, passing all) and the feedback (0.5): a gain of 2 at the bottom, at echo
@@ -557,6 +560,7 @@ class Convert(unittest.TestCase):
         level = lambda a: math.sqrt(sum(v * v for v in a[6400:]) / len(a[6400:]))   # noqa: E731
         self.assertAlmostEqual(level(pcm[:len(emu)]) / level(emu), 1.0, delta=0.12)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_note_keyed_at_pitch_0_and_given_its_pitch_after(self):
         # keyed with its pitch at 0, the pitch written a moment later (EarthBound sweeps up from 0)
         start = tuple((r, {0x4D: 0, 0x00: 50, 0x01: 50, 0x02: 0, 0x03: 0}.get(r, v)) for r, v in TINY) + KON0
@@ -573,6 +577,7 @@ class Convert(unittest.TestCase):
         self.assertEqual(song["info"]["notes"], 1)
         self.assertGreater(max(abs(v) for v in pcm), 1000)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_voice_over_it_s_volume_ceiling_under_a_low_master(self):
         # voice volume 100 (IT's stop at 64) under a master of 0x40: the global volume rises to 100
         # and the channel's volume falls to 64, the product the same, so the note is as loud as played
@@ -589,6 +594,7 @@ class Convert(unittest.TestCase):
         level = lambda a: math.sqrt(sum(v * v for v in a[6400:]) / len(a[6400:]))   # noqa: E731
         self.assertAlmostEqual(level(pcm[:len(emu)]) / level(emu), 1.0, delta=0.1)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_tiny_driver_becomes_a_playable_module(self):
         snap = tiny()
         with tempfile.TemporaryDirectory() as d:
