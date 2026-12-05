@@ -12956,3 +12956,43 @@ voice's lengths: none of the 400, the path not reached on the shipped
 vocabulary at the player's asking.
 
 **Open.** Nothing new.
+
+### Round 185: a written song's title takes its key's mood (2026-12-05, found by reading the code)
+
+**Why.** A title's adjectives are kept by the mood of the scale
+(`names.MOOD`: dark for the minors, bright for the majors, some of
+each for the modes between), with a neutral list beside them.
+
+**Found.** The moods are kept under the scale's name (`natural_minor`,
+`major`), and a written song gave its key's name ("A minor"), which is
+under none: every written song's title since 2.0 was drawn from the
+neutral adjectives alone, the dark and the bright ones never.
+
+**Built.** `written.py` gives the scale's name. No note changes.
+
+**Measured.** Suite 677 tests, 2 skipped. Over 400 seeds against round
+184 (324 songs minor, 76 major): 264 titles differ and nothing else.
+The listening page's five: seed 1 "The Buried Arcade" (The Starlit
+Arcade), seed 4 "The Scorched Arcade" (The Endless Arcade), seed 5
+"Blooming Tidepool" (Northern Tidepool); seeds 2 and 3 keep their
+titles.
+
+**The batch, rounds 180 to 185, against dev.** Over 400 seeds 376
+files differ: the written notes in 315 songs (the tune in 255, the
+counter-line in 232, the accompaniment in 149, the bass in 143, the
+harmony in 15, the arp in 5), the titles of 264. Over the 68 test
+songs the measures against the game stand where they stood. The tune:
+4.16 notes a bar where it plays (4.07; the game's 4.44), 0.13 of its
+moves a fourth or more (0.14; 0.10), 0.70 of its notes held or cut as
+the note before (0.69; 0.87), the bar before again in 42 of 1,633 bars
+(38; the game's 71 of 1,547), its share on a quarter of the beat over
+a tenth from its song's in 13 songs (14). The counter-line: 3.55 notes
+a bar (3.55; 4.44), a fourth or more 0.13 (0.14; 0.15). What moved the
+wrong way: the counter-line's notes held or cut as the note before
+fall a tenth or more under the song's in 25 songs (23); Dancing Mad
+(Full)'s counter-line plays on a quarter of the beat in 0.02 of its
+notes (the game's 0.13) and joins the five songs whose counter-line
+nearly never does; The Unforgiven's tune plays a bar twice running
+once where it did not.
+
+**Open.** Nothing new.
