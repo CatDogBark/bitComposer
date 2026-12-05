@@ -55,3 +55,49 @@ jobs:
           python -m pip install --quiet .
           cd / && bitcomposer --version
           python -c "import bitcomposer, importlib.util; assert importlib.util.find_spec('tests') is None"
+
+  # The job above tests what a plain `pip install .` gives a user, so the
+  # tests that need an optional part skip there: the emulator (the `import`
+  # extra, bitcomposer-emu), numpy (tools/spc_check.py), 7-Zip and unar
+  # (archives the package cannot read itself). Here everything the tests
+  # can use is installed, on one Python, and the whole suite runs; it says
+  # which tests skipped, and a skip not on the job's short list fails it.
+  everything:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: The package lists, read again
+        run: sudo apt-get update -q > /dev/null
+      - name: libopenmpt, Qt (offscreen), D-Bus, 7-Zip and unar
+        run: |
+          sudo apt-get install -y -q libopenmpt0 > /dev/null || sudo apt-get install -y -q libopenmpt0t64 > /dev/null
+          sudo apt-get install -y -q libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 dbus-daemon > /dev/null || sudo apt-get install -y -q libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 dbus > /dev/null
+          sudo apt-get install -y -q 7zip unar > /dev/null || sudo apt-get install -y -q p7zip-full unar > /dev/null
+      - name: The package with its import extra (the emulator), and numpy
+        run: |
+          python -m pip install --quiet ".[import]" numpy
+          python -c "from bitcomposer.spc import emulate; assert emulate.available(), 'the emulator installed is not the one the package calls'"
+      - name: Unit tests, every one
+        run: |
+          python - <<'EOF'
+          import sys
+          import unittest
+
+          # The tests that may skip here, each with why. Any other skip fails the job.
+          ALLOWED = {
+              "test_player.QtReferences.test_a_signal_leaves_true_s_references_alone":
+                  "True is immortal from Python 3.12 on; the test job runs it on 3.10 and 3.11",
+          }
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.TestLoader().discover("tests"))
+          skipped = sorted((test.id(), why) for test, why in result.skipped)
+          print(f"\n{len(skipped)} skipped:")
+          for name, why in skipped:
+              print(f"  {name}: {why}" + ("" if name in ALLOWED else "  (not allowed to skip here)"))
+          wrong = [name for name, _ in skipped if name not in ALLOWED]
+          if wrong:
+              print(f"{len(wrong)} tests skipped that must run here")
+          sys.exit(0 if result.wasSuccessful() and not wrong else 1)
+          EOF
