@@ -162,6 +162,78 @@ class Echo(unittest.TestCase):
             self.assertGreater(ratio, keep) if hz == 3000 else self.assertLess(ratio, keep)
 
 
+    @staticmethod
+    def a_sum_a_frame(pcm, loop, ratio, taps, passes=1, feedback=None):
+        """echo_coloured as it is defined: every frame of the copy the sum, a product at a time, of the taps' weights
+        times the sample read that far back. The function reaches the same copy by one multiplication; this is what
+        it is held to, to the last bit."""
+        h = snes_chip.echo_response(taps, passes, feedback)
+        terms = [(d * ratio, c) for d, c in enumerate(h) if c]
+        span = max((d for d, _ in terms), default=0.0)
+        if loop:
+            ls, le = loop
+            ext = list(pcm[:le]) + list(pcm[ls:le]) * (1 + math.ceil(span / max(1, le - ls)))
+        else:
+            ext = list(pcm)
+        n = len(ext)
+
+        def at(x):
+            if x < 0:
+                return 0.0
+            i = int(x)
+            return ext[i] + (ext[i + 1] - ext[i]) * (x - i) if i + 1 < n else (ext[i] if i < n else 0.0)
+        y = [sum(c * at(i - d) for d, c in terms) for i in range(n)]
+        if loop:
+            y = y[:loop[0]] + y[n - (loop[1] - loop[0]):]
+        peak = max((abs(v) for v in y), default=0.0)
+        fit = min(1.0, 32767 / peak) if peak else 1.0
+        return array("h", (round(v * fit) for v in y)), fit
+
+    def test_the_copy_by_one_multiplication_is_the_copy_a_sum_a_frame_gives(self):
+        import random
+        from unittest import mock
+        rnd = random.Random(11)
+        filters = [(127, 0, 0, 0, 0, 0, 0, 0), (12, 33, 43, 33, 12, -3, -6, 2), self.BANDPASS, (0, 0, 0, 0, 0, 0, 0, 127), (0,) * 8,
+                   (64, 0, 0, 0, 0, 0, 0, 0), (0, 0, 0, 64, 64, 0, 0, 0), (-64, 100, -30, 5, 0, 0, 1, -127)]
+        quick = []                                              # which cases the multiplication served
+        real = snes_chip._sums_as_one_product
+
+        def watched(ext, terms):
+            got = real(ext, terms)
+            quick.append(got is not None)
+            return got
+        with mock.patch.object(snes_chip, "_sums_as_one_product", watched):
+            for case in range(70):
+                size = rnd.choice((0, 1, 2, 17, 300, 1200))
+                kind = rnd.random()                             # any sample; one stuck at an extreme or at nothing; one a few steps tall
+                pcm = (array("h", (rnd.randint(-32768, 32767) for _ in range(size))) if kind < 0.6
+                       else array("h", [rnd.choice((-32768, 32767, 0, 1, -1))] * size) if kind < 0.8
+                       else array("h", (rnd.randint(-3, 3) for _ in range(size))))
+                loop = tuple(sorted(rnd.sample(range(size + 1), 2))) if size >= 3 and rnd.random() < 0.6 else None
+                if loop and loop[0] == loop[1]:
+                    loop = None
+                ratio = rnd.choice((1.0, 0.5, 2.0, 3.0, 2 ** (rnd.randint(-24, 24) / 12), rnd.uniform(0.05, 6.0)))
+                taps, passes = rnd.choice(filters), rnd.randint(1, 9)
+                feedback = rnd.uniform(-0.99, 0.99) if rnd.random() < 0.2 else None
+                want = self.a_sum_a_frame(pcm, loop, ratio, taps, passes, feedback)
+                got = snes_chip.echo_coloured(pcm, loop, ratio, taps, passes, feedback)
+                self.assertEqual((got[0].tobytes(), got[1]), (want[0].tobytes(), want[1]), (case, size, loop, ratio, taps, passes, feedback))
+            # a held sample through two even taps: every frame of the copy lies on the edge between two steps
+            flat = array("h", [1] * 400)
+            self.assertEqual(snes_chip.echo_coloured(flat, None, 1.0, (0, 0, 0, 0, 0, 0, 0, 64))[0], self.a_sum_a_frame(flat, None, 1.0, (0, 0, 0, 0, 0, 0, 0, 64))[0])
+            # a voice's worth: a looped sample of 9000 frames, nine trips round the echo, off its own pitch
+            voice = array("h", (int(9000 * math.sin(i / 7.0) + 4000 * math.sin(i / 1.3)) for i in range(9000)))
+            before = len(quick)
+            want = self.a_sum_a_frame(voice, (4000, 9000), 2 ** (5 / 12), filters[1], 9)
+            got = snes_chip.echo_coloured(voice, (4000, 9000), 2 ** (5 / 12), filters[1], 9)
+            self.assertEqual((got[0].tobytes(), got[1]), (want[0].tobytes(), want[1]))
+            self.assertEqual(quick[before:], [True])                # and it was the multiplication that made it
+        self.assertGreater(sum(quick), 40)                      # most cases go the quick way;
+        self.assertIn(False, quick)                             # a filter whose sums would outgrow their fields goes the slow one
+        self.assertIsNone(snes_chip._sums_as_one_product([1, 2, 3], [(0.0, 1e40)]))
+        self.assertIsNone(snes_chip._sums_as_one_product([], [(0.0, 1.0)]))
+
+
 class Noise(unittest.TestCase):
     def test_the_hardware_noise_held_at_its_clock(self):
         smp = convert._noise_sample(22)                                    # a step every 16 samples
