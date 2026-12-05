@@ -12896,3 +12896,36 @@ songs' rates for it.
 
 **Open.** In 110 of 400 songs the tune as finally written is not the
 tune its writer counted: the holds that run after it (LIMITS).
+
+### Round 183: an arp's voice beside its line is drawn from the voice tables (2026-12-05, found by reading the code)
+
+**Why.** A chord part's voice beside its line takes its interval to
+the line and its own moves from two words, `voice_intervals` and
+`voice_moves` (round 66). Both hold an arp's units. An arp never drew
+them.
+
+**Found.** The upper-part writer sends an arp written a voice at a
+time to the arp line's own branch, and every call for an arp is a
+voice at a time: the call for a voice beside the line went there too.
+The voice walked the chord's tones as the line does, and the check
+that a voice does not take a pitch the part already holds at the onset
+was never reached. The plan's log said "its interval to the line and
+its own moves drawn" all the same. The arp's line, for its part, never
+shared its notes, so there was nothing for a voice to be beside.
+
+**Built.** The line's branch is the line's alone (`writer/upper.py`),
+the arp's line shares each note it writes and marks it taken, as the
+other parts' lines do, and a voice beside it is drawn as any part's
+is. A drawing fault put right: the words were counted and not drawn.
+
+**Measured.** Suite 674 tests, 2 skipped. Over 400 seeds against round
+182: 5 files differ (seeds 7, 112, 166, 330 and 380, one token song's
+band: an arp with a voice "apart -8"), the other 395 the same files.
+In the five the arp differs, and the tune, the counter-line and in
+three the bass, written after it and against it. Of the 808 onsets the
+voice strikes with its line it took the line's own pitch at 0.37 and
+its pitch class at 0.48; now at none and 0.18. The other parts' voices
+beside a line, for scale: the accompaniment's 0.08 and 0.26 over 323
+voices, the counter-line's 0.12 and 0.35.
+
+**Open.** Nothing new.

@@ -4661,6 +4661,38 @@ class NewTablesTests(unittest.TestCase):
         # smoothing leaves the table's other outcome a few percent at every draw: the seed is one where the words' own answers come up)
         self.assertTrue(all(int(m) != 60 for a, b, m, v in notes))
 
+    def test_an_arps_voice_beside_its_line_is_drawn_as_any_parts_is(self):
+        """Round 183: an arp's voice beside its line takes its interval to the line and its own moves from the voice
+        tables, and never the pitch the line holds at the onset. Every call for an arp had gone to the line's own
+        branch, a voice beside it too: it walked the chord's tones as the line does, in unison with the line on over a
+        third of the onsets they shared."""
+        iv_t = tables.Table(("part", "kind", "line", "previous"), "voice_intervals", votes=tables.SHARES).fit(
+            [tables.Unit(f"s{i}", "g", "7", {"part": "arp", "kind": "apart", "line": "scale", "previous": p}) for i in range(20) for p in (rhythm.START, "7")])
+        mv_t = tables.Table(("part", "kind", "place"), "voice_moves", votes=tables.SHARES).fit(
+            [tables.Unit(f"s{i}", "g", o, {"part": "arp", "kind": "apart", "place": pl}) for i in range(20) for o, pl in (("0", "with"), ("-1", "with"), ("1", "alone"))])
+        bars = [(0.0, 4.0), (4.0, 8.0)]
+        song = rhythm.Song("w", 4, 12, bars, [vocab.Span(0.0, 8.0, 0, "", 1.0)], notes={}, sid="w", game="g", tonic=0, mode="major")
+        shared = {}
+        for k in range(2):
+            for pos in range(4):                                                               # a line that repeats middle C on every beat
+                shared[(k, Fraction(pos))] = ((0, ""), "R 3 5", ["R", "3", "5"])
+                shared[("line", (k, Fraction(pos)))] = 60
+                shared.setdefault(("taken", (k, Fraction(pos))), set()).add(60)
+        notes, _, _ = writer.upper(song, "arp", [1], {1: (60, 96)}, {"voice_intervals": iv_t, "voice_moves": mv_t}, random.Random(1),
+                                   "dense", "triad", 0.5, key=(0, "major"), plays=[True, True], figures=["0 2 5/2", "0 2 5/2"], shared=shared,
+                                   tone_index=writer.ANY_TONE, kind="apart")
+        self.assertEqual({(round(a, 2), int(m)) for a, b, m, v in notes}, {(0.0, 72), (2.0, 72), (2.5, 74), (4.0, 72), (6.0, 72), (6.5, 74)})
+        self.assertTrue(all(int(m) != 60 for a, b, m, v in notes))                              # never the line's own pitch
+        # and the arp's line says where it is, so the voice has something to be beside: its notes are in `shared`
+        shared = {}
+        from types import SimpleNamespace
+        voicings = SimpleNamespace(draw=lambda *args, **kwargs: "R 3 5", table=None)          # every chord a triad
+        line, _, _ = writer.upper(song, "arp", [0], {0: (48, 72)}, {"voicings": voicings}, random.Random(1), "dense", "triad", 0.5, key=(0, "major"),
+                                  plays=[True, True], figures=["0 2 5/2", "0 2 5/2"], shared=shared)
+        self.assertEqual(len(line), 6)
+        self.assertEqual(sorted(k[1] for k in shared if k[0] == "line"), sorted((b, Fraction(p)) for b in range(2) for p in ("0", "2", "5/2")))
+        self.assertTrue(all(shared[("taken", k[1])] for k in shared if k[0] == "line"))
+
     def test_a_floor_steps_down_from_a_one_outcome_context(self):
         """A chain floored on a habit context with one outcome draws that outcome alone (all rests: a song without drums);
         with FLOOR_OUTCOMES the floor steps down to a level that holds a choice. A one-song context with bars of its own stays."""
