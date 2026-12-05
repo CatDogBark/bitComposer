@@ -7,10 +7,11 @@ name: Windows build
 # file, no Qt) on a Windows runner, checks IMPORT's worker mode, renders the
 # player offscreen at common screen sizes and scalings, then
 # zips the folder with a short readme, builds the installer, keeps all of it
-# as workflow artifacts, and on a tag (or a manual run naming one) attaches
-# the zip and the installer to that GitHub release. The release's pull
-# request builds it too, so a broken Windows build shows up before the tag
-# and not on release day (0.9.0 and 0.9.1 both found out at the tag).
+# as workflow artifacts, and on a tag (pushed, or a run started by hand on
+# the tag and naming it) attaches the zip and the installer to that GitHub
+# release. The release's pull request builds it too, so a broken Windows
+# build shows up before the tag and not on release day (0.9.0 and 0.9.1
+# both found out at the tag).
 # Tags and pull requests into main (a release); not pull requests into dev
 # (CI's tests run on those; this build takes ten minutes), and not pushes
 # to main: main takes nothing but a release's pull request, so its merge
@@ -25,7 +26,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach the zip to (leave empty to only build)"
+        # The run must be started on that tag (--ref vX.Y.Z): a tag named on a
+        # run of any other ref is refused before anything is built, so a
+        # branch's build never replaces a release's installer, the file every
+        # Windows player's UPDATE downloads.
+        description: "Release tag to attach the zip and installer to; start the run on that tag (leave empty to only build)"
         required: false
         default: ""
 
@@ -44,6 +49,22 @@ jobs:
     # as they would anyway (only a release build is signed).
     environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'signing' || '' }}
     steps:
+      # First, before anything is built or uploaded: a run started by hand
+      # that names a release tag must be a run of that tag. The attach step
+      # below uploads with --clobber, so a run of a branch (or of main) naming
+      # vX.Y.Z would replace that release's installer with the branch's build.
+      # Compared case for case, as git compares refs.
+      - name: A tag to attach to is the tag this run builds
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:GITHUB_REF -cne "refs/tags/$env:TAG") {
+            Write-Host "::error::This run builds $env:GITHUB_REF, not the tag $env:TAG, so it may not attach to that release. To rebuild the release, start the run on the tag itself: gh workflow run windows.yml --ref $env:TAG -f tag=$env:TAG. To only build this ref, leave tag empty."
+            exit 1
+          }
+          Write-Host "This run builds the tag $env:TAG and attaches to its release"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -104,6 +125,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path dll | Out-Null
           Copy-Item (Join-Path $dir.FullName '*.dll') dll/
           Get-ChildItem dll
+          # libopenmpt is under the OpenMPT project's BSD license, which asks
+          # that its notice go with its binaries: the zip carries it, and the
+          # Package step puts it beside the player, in the zip and the installer.
+          $lic = Get-ChildItem -Recurse -File libopenmpt | Where-Object { $_.Name -match '^LICEN[CS]E(\.txt)?$' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+          if (-not $lic) { throw "no license file (LICENSE or LICENSE.txt) found in $zip" }
+          $text = Get-Content -Raw $lic.FullName
+          if ($text -notmatch 'OpenMPT' -or $text -notmatch 'Redistribution and use in source and binary forms') { throw "$($lic.FullName) in $zip is not libopenmpt's BSD license" }
+          New-Item -ItemType Directory -Force -Path licenses | Out-Null
+          Copy-Item $lic.FullName licenses/LICENSE-libopenmpt.txt
+          Write-Host "libopenmpt's license: $($lic.FullName)"
+          # Every license file the zip carries, listed for the record.
+          Get-ChildItem -Recurse -File libopenmpt | Where-Object { $_.Name -match 'licen[cs]e|copying' } | ForEach-Object { Write-Host "  $($_.FullName)" }
       - name: Build executables
         run: |
           # Windows paths are case-insensitive: "bitcomposer" and "bitComposer"
@@ -246,11 +279,13 @@ jobs:
           bitcomposer-cli.exe   the command line, e.g.  bitcomposer-cli -n 10 --classic --sound megamanx -d "%USERPROFILE%\Music\bitComposer"
 
           Songs are Impulse Tracker (.it) files and play in any tracker player as well (XMPlay, OpenMPT).
+          The player plays them through libopenmpt (lib.openmpt.org), under the OpenMPT project's BSD license: LICENSE-libopenmpt.txt.
 
           Classic's style packs (--classic): ffvi, mana, evermore, megamanx. Leave the pack on "random" and half of Classic's SNES songs draw one.
           Windows SmartScreen may warn because the executables are not code-signed; "More info" then "Run anyway".
           "@ | Set-Content -Path pkg/README-WINDOWS.txt
           Copy-Item pkg/README-WINDOWS.txt dist/bitComposer/
+          Copy-Item licenses/LICENSE-libopenmpt.txt dist/bitComposer/
           Compress-Archive -Path dist/bitComposer -DestinationPath bitComposer-windows.zip -Force
       - name: Installer
         shell: pwsh
@@ -286,6 +321,7 @@ jobs:
           if ($e.Publisher -ne "Enlightened Solutions LLC") { throw "publisher is '$($e.Publisher)'" }
           $exe = Join-Path $e.InstallLocation "bitComposer.exe"
           if (-not (Test-Path $exe)) { throw "bitComposer.exe was not installed" }
+          if (-not (Test-Path (Join-Path $e.InstallLocation "LICENSE-libopenmpt.txt"))) { throw "libopenmpt's license was not installed" }
           $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "bitComposer\bitComposer.lnk"
           if (-not (Test-Path $menu)) { throw "no Start menu entry at $menu" }
           $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
@@ -332,8 +368,10 @@ jobs:
           # and the README's release badge keep pointing at the last real one.
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            # A dispatched build checks out main, not the tag, so fetch the
-            # tag first: --notes-from-tag reads the tag message locally.
+            # The run is of the tag (a pushed tag, or a run started by hand on
+            # it: the first step refuses any other), but the checkout fetched
+            # its commit and may not hold the tag's message, so fetch the tag
+            # itself first: --notes-from-tag reads the tag message locally.
             git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}"
             $notes = if ($LASTEXITCODE -eq 0) { "--notes-from-tag" } else { "--generate-notes" }
             if ($tag -match '(a|b|rc)\d+$') { gh release create $tag --title $tag $notes --prerelease }

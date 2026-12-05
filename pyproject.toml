@@ -1,5 +1,10 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+# setuptools 77 is the first that reads a license given as an SPDX string
+# (license = "MIT" below, PEP 639), and 77.0.3 the floor the Python packaging
+# guide gives for it; an older one stops at that line. pip's isolated build
+# takes a newer one anyway; the floor is for a build without isolation, which
+# uses the setuptools already installed.
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
