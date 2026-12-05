@@ -12995,4 +12995,8 @@ notes (the game's 0.13) and joins the five songs whose counter-line
 nearly never does; The Unforgiven's tune plays a bar twice running
 once where it did not.
 
+**Heard.** Rounds 180 to 185 together, twelve songs each way on one
+page, the same seed before and after (seeds 2, 3, 5, 6, 7, 14, 15,
+149, 262, 330, 357, 380): "all the songs pass".
+
 **Open.** Nothing new.
