@@ -4,6 +4,10 @@ from collections import Counter
 from fractions import Fraction
 import unittest
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer.translate import rhythm, tables, writer
 from bitcomposer.translate.vocab import Span
 
@@ -225,10 +229,6 @@ class WriterTests(unittest.TestCase):
         self.assertFalse(m.fits("0:R 1:R 2:R 3:R"))                  # one tone, all anchors
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DrumWriterTests(unittest.TestCase):
     def _kit_song(self, sid="d", bars=4, figure=((0.0, "k"), (1.0, "s"), (2.0, "k"), (3.0, "s"), (0.5, "h"), (1.5, "h"), (2.5, "h"), (3.5, "h"))):
         chords = [Span(0.0, 4.0 * bars, 0, "", 1.0)]
@@ -443,3 +443,7 @@ class MelodyTests(unittest.TestCase):
         self.assertTrue(any("bar" in line for line in w.log))
         new = harness.score_with(ctx, [w], "melody", ["test"])
         self.assertEqual(len([n for n in new.notes if n.voice in w.replaced]), len(w.notes))
+
+
+if __name__ == "__main__":
+    unittest.main()
