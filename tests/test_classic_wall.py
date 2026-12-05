@@ -23,6 +23,11 @@ import subprocess
 import sys
 import unittest
 
+try:
+    from . import support  # noqa: F401  a cache folder of the tests' own, for the written song composed in a process below
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
@@ -159,7 +164,7 @@ class ClassicWall(unittest.TestCase):
             self.assertIn("wallpack_tone", samples.INSTRUMENT_PRESETS)
             self.assertNotIn(name, classic.packs.PACKS)                      # and not Classic's
             self.assertEqual(set(classic.samples.INSTRUMENT_PRESETS), before)
-            with self.assertRaises(Exception):
+            with self.assertRaisesRegex(ValueError, f"Unknown pack: {name}"):   # Classic's own answer for a pack it does not have
                 classic.compose_song(seed=1, pack=name)
 
 

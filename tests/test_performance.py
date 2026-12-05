@@ -8,6 +8,10 @@ import sys
 import tempfile
 import unittest
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer import performance, vocabularies, written
 from bitcomposer.cli import build_parser, compose_from_args
 from bitcomposer.packs import bit_voices
