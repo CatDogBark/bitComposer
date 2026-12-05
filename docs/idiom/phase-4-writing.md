@@ -12859,3 +12859,40 @@ and the ninetieth of 394 tunes, before and after.
 
 **Open.** Nothing new. The batch's measures against the game are in
 round 185's record.
+
+### Round 182: the tune counts a phrase's last note as its ending wrote it (2026-12-05, found by reading the code)
+
+**Why.** The tune is held to its token song's shares (its repeated
+notes, its far moves, its strong-beat notes on the chord, its notes
+off the scale and a semitone from a sounding part) by counts kept as
+it is written. A phrase's ending re-pitches the phrase's last note
+after the note has been counted.
+
+**Found.** The counts kept the first pitch, a note a phrase, and the
+holds drawn for the rest of the tune read them. At the tune writer's
+return the count of repeated notes it logs was not the count over the
+notes it returned in 3 of seeds 1 to 12 (8, 10 and 11). On the main
+path the move kept for the next phrase's first draw was the one before
+the ending's too.
+
+**Built.** `recount_last`, in the tune writer: where an ending moves
+the phrase's last note, the old pitch's counts are taken back and the
+new pitch's made, and the next phrase is drawn after the move the
+ending made. Nothing is drawn for it. The cell keeps the intervals it
+was written with: a cell that comes back comes back as first written,
+not with a cadence it happened to end a phrase on.
+
+**Measured.** Suite 673 tests, 2 skipped. At the writer's return the
+logged count is the notes' count in every one of seeds 1 to 24. Over
+400 seeds against round 181: 192 files differ, every song on its
+token; the tune in all 192, the counter-line in 147, the accompaniment
+in 84, the bass in 66, the harmony in 9, the arp in 1. Over the song
+as finally written the tune's logged count differs from its notes in
+110 songs where it did in 212. The tunes' share of repeated notes:
+0.03, 0.12 and 0.28 at the tenth, the median and the ninetieth (0.02,
+0.12, 0.28); its mean distance from the token song's rate 0.072
+(0.071). The counts are right now, and the tunes sit no nearer their
+songs' rates for it.
+
+**Open.** In 110 of 400 songs the tune as finally written is not the
+tune its writer counted: the holds that run after it (LIMITS).

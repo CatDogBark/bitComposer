@@ -139,6 +139,31 @@ class WrittenSongTests(unittest.TestCase):
             self.assertIn(info["title"].encode("latin-1"), raw[:30])
 
 
+    def test_the_tune_counts_its_repeated_notes_as_it_wrote_them(self):
+        """Round 182: the tune's running counts hold the notes as written. A phrase's ending puts its last note on another
+        pitch after the note was counted, and the counts kept the first pitch: a note a phrase, in the share of repeated
+        notes the holds read (seeds 8 and 10 were each off). True of every seed: the count the tune's writer logs is the
+        count over the notes it returns."""
+        import importlib
+        import re
+        plan = importlib.import_module("bitcomposer.translate.whole.plan")
+        real, tunes = plan.writer.melody, []
+
+        def kept(*args, **kwargs):
+            out = real(*args, **kwargs)
+            tunes.append(out)
+            return out
+        for seed in (8, 10):
+            tunes.clear()
+            with mock.patch.object(plan.writer, "melody", kept):
+                written.compose_written(seed=seed)
+            notes, _, log = tunes[0]
+            said = re.match(r"repeated notes: (\d+)/(\d+)", next(line for line in log if line.startswith("repeated notes:")))
+            pitches = [int(round(n[2])) for n in sorted(notes)]
+            self.assertEqual((int(said.group(1)), int(said.group(2))),
+                             (sum(a == b for a, b in zip(pitches, pitches[1:])), len(pitches) - 1), seed)
+
+
 class LibraryVocabularyTests(unittest.TestCase):
     """The vocabularies fitted on this machine: the library's over everything imported, and an imported pack's own."""
 
