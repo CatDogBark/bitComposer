@@ -20,8 +20,21 @@ song the game's samples would play. None of the game's audio is held or shipped.
 | `bitcomposer/packs/bit_voices.py` | `use(game)`: the voices synthesised and registered once a process, and the set's table for the writer |
 | `tests/test_bit_voices.py`, `tests/bit_voices_lock.json` | the recipe rule, each voice's sound held to its checksum, a song on the voices against a pack file of the same sounds |
 
-`written.OWN_VOICES` turns them on for bitComposer's own set (`bit`, the default). It is off until the voices have
-been heard as whole songs; with it off, nothing of them is loaded and every written song is what it was.
+They are what a written song plays on unless a sound set or a game is named: `written.OWN_VOICES` is on for
+bitComposer's own set (`bit`, the default) since the voices were heard as whole songs, each beside the same song on the
+game's samples. With it off, nothing of them is loaded and the first set plays as it did. The voices are made the first
+time a song asks for them (a few seconds). A song on them takes about twice as long to make as one on the first set did:
+its notes are written sooner, but its render makes a copy of each sample for each repeat of the echo, and the voices'
+samples are as long as the game's, several times the first set's (a song on an imported game's samples takes as long).
+
+What was made is kept, so only the first run pays for the making: one file in the user's cache folder
+(`~/.cache/bitcomposer` on Linux, `bitComposer\cache` under the local application data on Windows, or wherever
+`BITCOMPOSER_CACHE_DIR` says), which the next run reads back. The file is named for everything the sounds depend on
+(each voice's recipe and seed, the samples it stands for, `recipe.py` itself, the version), so a change to any of them
+makes the voices again and clears the file before it away; a file that is not whole is made again; a folder that
+cannot be written costs only the making. It is audio bitComposer made and can make again, never a game's, and may be
+deleted at any time. `bit_voices.kept()` is what a song takes; `bit_voices.rendered()` always makes them now. The
+tests keep theirs in a temporary folder, never the user's (`tests/support.py`, `tools/run_tests.py`).
 
 ## A recipe describes a sound and holds none
 
@@ -32,12 +45,43 @@ A recipe is a short description, measured once from a recording and kept in plac
   at a few moments of its attack (`env`, whole milliseconds and decibels) and how long the attack is (`attack`); and,
   where it has them, how wide its chorus is (`chorus`), how much breath noise it carries (`breath`) and the noise of
   its strike (`strike`).
+  The attack crosses from the onset's harmonics to the steady ones over its whole length, unless the recipe says how
+  long the onset lasts (`onset_ms`, whole milliseconds). The attack is everything before the loop, and a voice's first
+  breath may be gone long before that: one whose onset is a 40 ms puff of air ahead of a quarter second of steady tone
+  kept its puff, fading, through all of it, and its tunes came out brighter than the game's.
+
+  A tone may be one voice whose pitch moves, in place of a chorus: its pitch over the loop (`bend`, a few points in
+  whole milliseconds from the loop's start and whole cents about its pitch, the last joined to the first), which the
+  attack carries too. A singer's vibrato need not be centred on the note, so the pitch the voice is played by stays
+  its period's, and its loop is as long as its own turn of the bend (`periods` need not be whole for such a voice).
+  Its wave's own period may be a few of its pitch's (`under`): a voice that carries a series on half its pitch. And
+  its harmonics may be given at even steps round the loop (`turn`, a list of them, the first at the loop's start),
+  for a sung vowel: its bright places stay where they are while the harmonics move under them, so each harmonic
+  swells and falls as the pitch turns. A chorus is several voices a little apart, and its copies beat against each
+  other, faster the higher the harmonic: a singer's vibrato made as a chorus is rough where the voice is bright.
+
+  A voice like that is measured with all its harmonics weighed together. One partial alone is a poor witness where
+  it is weak: this one's pitch partial drops 8 dB at the bottom of each turn, and read by it the vibrato came out 20
+  cents shallow there, enough for a note's first moments to read a semitone low.
 - **hit**, a sound that plays once: a few partials, each with where its pitch starts and ends and its level at four
   moments (`partials`); noise in half-octave bands at four moments (`noise`); its level curve (`env`). A hit may give
   its own moments in place of the four quarters (`moments`, the bounds in whole milliseconds, spaced as a strike decays:
   0, 5, 15, 35, 75, 150, 300 ...), so a cymbal's first thump and its wash are told apart; how long it waits before it
   strikes (`delay`, whole milliseconds), where a level curve read over a window could not open that sharply; and its
   loudness as an RMS (`rms`) in place of its peak (`peak`).
+
+  A partial is one steady line, a sine, unless it says how wide it is (`wide`, whole Hz): then it is a band of noise
+  that wide with its middle on the partial's pitch. A cymbal's mode shimmers, a jingle beats against its neighbour, a
+  drum's body is a rise in its noise and no tone at all: made as sines, these ring like struck metal bars. What a
+  partial is, is measured and not assumed: a line of the recording is set against a sine and against bands of several
+  widths made by `recipe.py` itself and read the same way, and takes the nearest; where the recording has no line, the
+  recipe has no partial.
+
+  A hit that gives its own moments has its level curve met in the mean: at each point the gain is the curve's level
+  over the level the parts are given there, and what was drawn is not read. The noise keeps its own grain, and the
+  quiet parts are not lifted each time a band of noise dips of itself (read and set right point by point, as the four
+  quarters' curve is, such a voice came out brighter than its recording). The noise has sixteen half-octave bands;
+  the last band a recipe gives runs to half its rate.
 
 A recipe holds no wave: no sample value and no phase. Every phase and every noise sample is drawn by `recipe.py` from
 the voice's seed, so the same recipe and seed make the same sound on every run, and the sound is bitComposer's own. A
@@ -47,6 +91,13 @@ milliseconds, a bounded number of values.
 
 The recipes in the repository were measured from Final Fantasy VI's samples, read from an imported pack. The tool that
 measures them reads the game's own recordings and is kept outside the repository for now.
+
+A measured voice is checked against its recording on two things, and both must hold. Energy by third-octave band and
+moment says the sound is as loud in each place at each time. It cannot tell a pure tone from a rustle of the same
+energy, so tone against noise is read beside it: in each band, how far the loudest line stands over the band's mean,
+and which lines the two sounds share. A noisy voice is one draw of its noise, and so is a recording: the scores are
+taken over several seeds, and two of the voice's own seeds differ by about as much as a good voice differs from its
+recording.
 
 ## Standing for a game
 

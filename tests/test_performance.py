@@ -10,7 +10,7 @@ import unittest
 
 from bitcomposer import performance, vocabularies, written
 from bitcomposer.cli import build_parser, compose_from_args
-from bitcomposer.packs import PACKS
+from bitcomposer.packs import bit_voices
 from bitcomposer.performance import Performance
 from bitcomposer.translate import whole
 
@@ -27,7 +27,8 @@ class PerformanceTests(unittest.TestCase):
         for seed in (7, 201):
             ours = written.compose_written(seed=seed, performance=Performance.none())
             label = vocabularies.label(vocabularies.DEFAULT)
-            theirs = whole.compose(vocabularies.load(vocabularies.DEFAULT), PACKS["bit"], set(), "bit", seed, game=label,
+            table, own = bit_voices.use()                       # bitComposer's own voices: the default set's table and the sample ids it answers for
+            theirs = whole.compose(vocabularies.load(vocabularies.DEFAULT), table, own, "bit", seed, game=label,
                                    title=f"{label} {seed}", max_bars=written.MAX_BARS, min_bars=written.MIN_BARS,
                                    tail_bars=written.TAIL_BARS, themed=False, band_returns=False, read=False, fade=written.FADE, loops=1)
             self.assertEqual(_notes(ours["score"]), _notes(theirs["score"]), seed)

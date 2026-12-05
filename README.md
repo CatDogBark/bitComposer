@@ -21,9 +21,10 @@ drawn whole from a vocabulary of counted habits (how the band is balanced,
 how its figures repeat and vary, where the tune comes back), taken from
 the readings of a soundtrack's songs. The vocabulary that ships was
 learned from Final Fantasy VI's 68 songs, as statistics with none of the
-game's notes or samples. The songs play on bitComposer's own sound set,
-generic instruments synthesised here, on one of Classic's four styled
-sets, or on a game's own samples. More under [What GENERATE
+game's notes or samples. The songs play on bitComposer's own voices
+(sounds synthesised here from short descriptions, one for each instrument
+those songs play, with none of the game's audio), on one of Classic's four
+styled sets, or on a game's own samples. More under [What GENERATE
 writes](#what-generate-writes).
 
 Your own games too: the player's LIBRARY screen reads a game's SPC files
@@ -105,11 +106,12 @@ bitcomposer -s 7 -v
 writes a whole song the way the idiom's writer does ([docs/IDIOM.md](docs/IDIOM.md)): a
 plan for the band, each part's figures bar by bar, a tune with a theme that
 may come back, and the parts' balance, all drawn from a vocabulary of
-counted habits, played on bitComposer's own sound set (generic
-instruments, synthesised here from descriptions and modelled on no game's
-bank, each fitted to its part by register and speed; `--pack ffvi`,
-`mana`, `evermore` or `megamanx` borrows one of Classic's styled sets
-instead) and rendered through the SNES back end, under the player's
+counted habits, played on bitComposer's own voices (sounds synthesised
+here from recipes, short descriptions of the instruments the vocabulary's
+songs play, each standing for one of them so a part gets the instrument its
+song gave it; none of the game's audio is held or shipped,
+[docs/VOICES.md](docs/VOICES.md); `--pack ffvi`, `mana`, `evermore` or
+`megamanx` borrows one of Classic's styled sets instead) and rendered through the SNES back end, under the player's
 performance (`bitcomposer/performance.py`): the theme comes back with the
 band, the loop plays twice, the echo and the vibrato on held notes of the tune
 are the vocabulary's own words (FFVI's 0.20 echo at 80 ms, its vibrato on a
@@ -173,7 +175,10 @@ or more behind it the game has a vocabulary of its own: WRITE FROM IT in
 LIBRARY, or its card under WRITE's WRITTEN FROM, writes the next songs the
 way that game's are put together, and a library vocabulary recounted over
 everything you have imported sits beside them (`--vocabulary pack:NAME`,
-`--vocabulary library`). Under 40 songs a fitted vocabulary's drums are
+`--vocabulary library`). A game's own vocabulary plays on that game's
+samples, and WRITE shows it: picking the game under WRITTEN FROM lights it
+under PLAYED ON, where BITCOMPOSER plays the same writing on bitComposer's
+own voices instead (`--pack bit`). Under 40 songs a fitted vocabulary's drums are
 not yet the game's, so none is offered.
 
 The emulator, `bitcomposer-emu`, is a compiled package of its own with a
@@ -268,7 +273,7 @@ real ending, titled after what it drew, between 1:15 and 3:30 long. Eight
 sounds, picked with `--sound`:
 
 - **snes** — sampled-style voices built the way the SNES made sound, through a BRR codec model and the SNES echo.
-- **bit** — bitComposer's own sound set, the one the writer plays on by default: generic instruments synthesised here from descriptions, modelled on no game's bank.
+- **bit** — bitComposer's first own sound set: generic instruments synthesised here from descriptions, modelled on no game's bank. (The writer's default is bitComposer's own voices, above.)
 - **ffvi**, **mana**, **evermore**, **megamanx** — style packs: an instrument set rebuilt from each game's own sound chip (every sample profiled, nothing copied) plus the arrangement habits of its score. Details under [Sounds](#sounds).
 - **genesis** — FM bells, brass, organ and bass.
 - **chip** — square, pulse and triangle waves. Closest to NES and Game Boy.

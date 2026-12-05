@@ -88,15 +88,26 @@ class Line:
     offset: int | None = None         # Oxx on the first row, where the effect column is free
 
 
+class _Nothing:
+    """An empty cell to read where none has been made: ITNote's own blanks, and nothing can be written to it."""
+    __slots__ = ()
+    note, instrument, volume, effect, effect_val = 0, 0, 255, 0, 0
+
+
+_NOTHING = _Nothing()
+
+
 class Grid:
     """The song's patterns, `channels` wide, `seconds` long at `row_hz` rows a
     second: to its last row exactly (the last pattern short), since notes
-    still held at a rounded-up end rang on past it."""
+    still held at a rounded-up end rang on past it. A cell is made when
+    something is written to it (itf.ITSparsePattern): a song's grid is a
+    million cells and more, of which one in twenty is ever written."""
 
     def __init__(self, seconds: float, row_hz: float, channels: int):
         total = max(1, round(seconds * row_hz))
         n = min(MAX_PATTERNS, math.ceil(total / ROWS_PER_PATTERN))
-        self.patterns = [itf.ITPattern(rows=min(ROWS_PER_PATTERN, total - i * ROWS_PER_PATTERN), channels=channels)
+        self.patterns = [itf.ITSparsePattern(rows=min(ROWS_PER_PATTERN, total - i * ROWS_PER_PATTERN), channels=channels)
                          for i in range(n)]
         self.last_row = min(total, n * ROWS_PER_PATTERN) - 1
         self.channels = channels
@@ -106,7 +117,12 @@ class Grid:
         return 0 <= row <= self.last_row
 
     def cell(self, row: int, ch: int):
-        return self.patterns[row // ROWS_PER_PATTERN].data[row % ROWS_PER_PATTERN][ch] if self.has(row) else None
+        """The cell to write to, made if it was not there (None past the song's end)."""
+        return self.patterns[row // ROWS_PER_PATTERN].cell(row % ROWS_PER_PATTERN, ch) if self.has(row) else None
+
+    def _look(self, row: int, ch: int):
+        """The cell to read, without making one: what was written there, or an empty cell's blanks."""
+        return self.patterns[row // ROWS_PER_PATTERN].written(row % ROWS_PER_PATTERN, ch) or _NOTHING
 
     def write(self, ch: int, line: Line) -> None:
         """Write a note into channel ch (its first row in the song). A pan or
@@ -125,9 +141,10 @@ class Grid:
         cur, last_vol, last_pan = 0, c.volume, self._pans.get(ch)
         pans = line.pans if line.pans and not line.surround else None
         for i, r in enumerate(range(line.row, min(line.end, self.last_row + 1))):
-            cc = self.cell(r, ch)
+            cc = self._look(r, ch)                           # read as it stands; made (self.cell) only once there is something to write
             v = line.volumes[i]
             if i and v != last_vol and cc.volume == 255 and cc.note == 0:
+                cc = self.cell(r, ch)
                 cc.volume, last_vol = v, v
             target = line.pitch[i] if line.pitch else None
             delta = target - cur if target is not None else 0
@@ -138,31 +155,32 @@ class Grid:
                 else:
                     x = min(15, round(d / 4))
                     val, moved = 0xF0 | x, 4 * x
+                cc = self.cell(r, ch)
                 cc.effect = itf.FX_PORTA_UP if delta > 0 else itf.FX_PORTA_DOWN
                 cc.effect_val = val
                 cur += moved if delta > 0 else -moved
             p = pans[i] if pans and i < len(pans) else None
             if i and p is not None and p != last_pan and cc.note == 0:
                 if cc.effect == 0:
+                    cc = self.cell(r, ch)
                     cc.effect, cc.effect_val, last_pan = itf.FX_SET_PAN, p, p
                 elif cc.volume == 255:
+                    cc = self.cell(r, ch)
                     cc.volume, last_pan = VOLUME_PAN + round(p * 64 / 255), p
         if pans:
             self._pans[ch] = last_pan
-        if line.end <= self.last_row:
-            cc = self.cell(line.end, ch)
-            if cc.note == 0:
-                cc.note = itf.NOTE_CUT
+        if line.end <= self.last_row and self._look(line.end, ch).note == 0:
+            self.cell(line.end, ch).note = itf.NOTE_CUT
 
     def global_volume(self, ch: int, level: int, changes) -> None:
         """The global volume's changes [(row, 0-128)] on channel ch, from
         `level` (the header's): each written where it differs from the last,
         rows past the song left out."""
         for r, gv in changes:
-            c = self.cell(r, ch)
-            if c is None:
+            if not self.has(r):
                 continue
             if gv != level:
+                c = self.cell(r, ch)
                 c.effect, c.effect_val = FX_SET_GLOBAL_VOLUME, gv
                 level = gv
 

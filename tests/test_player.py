@@ -1201,6 +1201,140 @@ class WindowHeadless(unittest.TestCase):
         win.close()
         del eng
 
+    def test_played_on_shows_what_a_game_s_vocabulary_plays_on(self):
+        """PLAYED ON says what the next song plays on. A game's own vocabulary plays on that game's samples unless a
+        set is named, and the panel had BITCOMPOSER lit while it did, with no way to ask for bitComposer's voices.
+        Picking a game under WRITTEN FROM now lights the game under PLAYED ON (and a card can be picked: its click
+        area had no height, so only LIBRARY's WRITE FROM IT could); BITCOMPOSER there names bitComposer's set to the
+        writer; leaving the game's vocabulary puts PLAYED ON back if it was still on that game; and settings
+        saved before this light the game, so the songs play on what they did."""
+        import json
+        from pathlib import Path
+        from PySide6.QtCore import QObject, QPointF, Qt, QUrl, Slot
+        from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression
+        from PySide6.QtQuick import QQuickWindow  # noqa: F401
+        from PySide6.QtTest import QTest
+        import bitcomposer.player as pkg
+        from bitcomposer.packs import packfile
+        from bitcomposer.player.backend import Backend
+        from test_library import make_pack
+        old = os.environ.get("BITCOMPOSER_DATA_DIR")
+        os.environ["BITCOMPOSER_DATA_DIR"] = os.path.join(self.tmp.name, "data")
+        self.addCleanup(lambda: os.environ.__setitem__("BITCOMPOSER_DATA_DIR", old) if old is not None
+                        else os.environ.pop("BITCOMPOSER_DATA_DIR", None))
+        self.addCleanup(packfile.unload, "test_quest")
+
+        class Reading(Backend):                                 # the game's vocabulary as ready: the test pack has 9 songs behind it
+            @Slot(result=str)
+            def vocabularies(self):
+                return json.dumps([{"name": "default", "label": "bitComposer", "songs": 67, "ready": True, "kind": "shipped"},
+                                   {"name": "library", "label": "your library", "songs": 41, "ready": True, "kind": "library"},
+                                   {"name": "pack:test_quest", "label": "Test Quest", "songs": 41, "ready": True, "kind": "pack"}])
+        b = Reading(music_dir=self.music, quiet=True, output_kind="null")
+        self.addCleanup(b.shutdown)
+        src = Path(self.tmp.name) / "made"
+        src.mkdir()
+        make_pack(src)
+        b.add_path(str(src / "pack.json"))
+        self.assertEqual([p["name"] for p in b.packs], ["test_quest"])
+        warnings = []
+
+        def window():
+            eng = QQmlApplicationEngine()
+            eng.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+            eng.rootContext().setContextProperty("backend", b)
+            eng.setInitialProperties({"still": True})
+            eng.load(QUrl.fromLocalFile(str(Path(pkg.__file__).parent / "qml" / "Main.qml")))
+            return eng, eng.rootObjects()[0]
+
+        def choose(win, eng, what):                             # a card under WRITTEN FROM, or WRITE FROM IT in LIBRARY
+            QQmlExpression(eng.rootContext(), win, f"writeFrom({json.dumps(what)})").evaluate()
+            self.pump(0.3)
+
+        def heard(win):
+            return win.property("settVocabulary"), win.property("settSound")
+
+        def summary(win, eng):                                  # the line under GENERATE (PySide gives the value and whether it was undefined)
+            return QQmlExpression(eng.rootContext(), win, "settingsSummary()").evaluate()[0]
+
+        eng, win = window()
+        self.assertEqual(heard(win), ("default", "random"))
+        win.setWidth(1100)
+        win.setHeight(900)
+        win.show()
+        win.setProperty("tab", 1)                               # WRITE
+        self.pump(0.5)
+        def find(item, name):                                   # a Repeater's cards are in the item tree, not the object tree
+            if item.objectName() == name:
+                return item
+            for kid in item.childItems():
+                got = find(kid, name)
+                if got is not None:
+                    return got
+            return None
+        card = find(win.contentItem(), "writtenFrom:pack:test_quest")
+        spot = card.mapToScene(QPointF(card.width() / 2, card.height() - 12)).toPoint()     # low on the card, under its words: the whole
+        QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, spot)                           # card is the button (its click area had no height)
+        self.pump(0.3)
+        self.assertEqual(heard(win), ("pack:test_quest", "test_quest"))     # the game's card: its sounds come with it, and PLAYED ON shows them
+
+        def lit(row):                                           # the buttons of one of PLAYED ON's rows that are lit
+            def under(item):
+                yield item
+                for kid in item.childItems():
+                    yield from under(kid)
+            return [i.property("text") for i in under(find(win.contentItem(), row)) if i.property("on") is True]
+        self.assertEqual((lit("playedOnBuiltIn"), lit("playedOnGames")), ([], ["TEST QUEST"]))
+        flags = b.autoFlags()
+        self.assertIn("--vocabulary pack:test_quest", flags)
+        self.assertIn("--pack-file", flags)
+        self.assertNotIn("--pack bit", flags)
+        self.assertIn("on Test Quest's sounds", summary(win, eng))
+        win.setProperty("settSound", "random")                  # BITCOMPOSER under PLAYED ON: the game's writing on bitComposer's voices
+        self.pump(0.3)
+        flags = b.autoFlags()
+        self.assertIn("--vocabulary pack:test_quest", flags)
+        self.assertIn("--pack bit", flags)
+        self.assertNotIn("--pack-file", flags)
+        self.assertEqual((lit("playedOnBuiltIn"), lit("playedOnGames")), (["BITCOMPOSER"], []))
+        self.assertIn("on bitComposer's own voices", summary(win, eng))
+        self.assertEqual(json.loads(b.loadUi())["savedRev"], 1)
+        choose(win, eng, "default")                             # back to the default: still bitComposer's, and no set need be named
+        self.assertEqual(heard(win), ("default", "random"))
+        self.assertNotIn("--pack", b.autoFlags())
+        choose(win, eng, "pack:test_quest")
+        choose(win, eng, "library")                             # leaving the game's vocabulary with PLAYED ON still on it: back to bitComposer's
+        self.assertEqual(heard(win), ("library", "random"))
+        self.assertNotIn("--pack", b.autoFlags())
+        win.setProperty("settSound", "test_quest")              # the game's sounds chosen for another vocabulary are that choice: they stay
+        self.pump(0.3)
+        choose(win, eng, "default")
+        self.assertEqual(heard(win), ("default", "test_quest"))
+        self.assertIn("--pack-file", b.autoFlags())
+        win.close()
+        del eng, win
+
+        # settings saved before: a game's vocabulary with BITCOMPOSER lit played on the game's samples, so the game is lit
+        b.saveUi(json.dumps({"settVocabulary": "pack:test_quest", "settSound": "random"}))
+        eng, win = window()
+        self.assertEqual(heard(win), ("pack:test_quest", "test_quest"))
+        win.close()
+        del eng, win
+        b.saveUi(json.dumps({"settGenerator": "classic", "settVocabulary": "pack:test_quest", "settSound": "genesis"}))
+        eng, win = window()                                     # Classic's own pick of a sound is left as it was
+        self.assertEqual(heard(win), ("pack:test_quest", "genesis"))
+        win.close()
+        del eng, win
+        b.saveUi(json.dumps({"savedRev": 1, "settVocabulary": "pack:test_quest", "settSound": "random"}))
+        eng, win = window()                                     # saved since: BITCOMPOSER was chosen, and stays
+        self.assertEqual(heard(win), ("pack:test_quest", "random"))
+        win.setProperty("settSeed", "7")                        # any change sends the flags
+        self.pump(0.3)
+        self.assertIn("--pack bit", b.autoFlags())
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
     def test_generate_writes_by_default_and_classic_is_a_setting(self):
         """GENERATE writes from the shipped vocabulary with no choice made: the flags carry only the sounds and the two
         switches, none of Classic's; WRITER set to classic adds --classic and Classic's options come back (phase 6)."""

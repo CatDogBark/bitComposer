@@ -11,6 +11,7 @@ chip reads it, the echo's gain over one note, its colour after k trips.
 """
 import cmath
 import math
+import sys
 from array import array
 
 from . import RATE
@@ -338,9 +339,103 @@ def echo_coloured(pcm, loop, ratio: float, taps, passes: int = 1, feedback: floa
         i = int(x)
         return ext[i] + (ext[i + 1] - ext[i]) * (x - i) if i + 1 < n else (ext[i] if i < n else 0.0)
 
-    y = [sum(c * at(i - d) for d, c in terms) for i in range(n)]
-    if loop:                                 # the attack as it first plays, the loop as it repeats (its last pass)
-        y = y[:loop[0]] + y[n - (loop[1] - loop[0]):]
-    peak = max((abs(v) for v in y), default=0.0)
+    def summed(i: int) -> float:             # one frame of the copy: the taps' weights times the sample that far back
+        return sum(c * at(i - d) for d, c in terms)
+
+    # the attack as it first plays, the loop as it repeats (its last pass)
+    kept = list(range(loop[0])) + list(range(n - (loop[1] - loop[0]), n)) if loop else range(n)
+    quick = _sums_as_one_product(ext, terms)
+    if quick is None:
+        y = [summed(i) for i in kept]
+        peak = max((abs(v) for v in y), default=0.0)
+        fit = min(1.0, 32767 / peak) if peak else 1.0
+        return array("h", (round(v * fit) for v in y)), fit
+    # Every frame's sum from one multiplication, each within `slack` of what `summed` gives. The copy must be
+    # `summed`'s to the last bit, so wherever that much could change the answer the frame is summed again the slow
+    # way: the frames that could be the loudest (the copy is scaled by its peak), and any frame so near the edge
+    # between two steps that it could round either way. There are few of either.
+    sums, slack = quick
+    y = [sums[i] for i in kept]
+    top = max((abs(v) for v in y), default=0.0)
+    sure = {}
+    for j, v in enumerate(y):
+        if abs(v) >= top - 2.0 * slack:
+            sure[j] = y[j] = summed(kept[j])
+    peak = max((abs(v) for v in sure.values()), default=0.0)
     fit = min(1.0, 32767 / peak) if peak else 1.0
-    return array("h", (round(v * fit) for v in y)), fit
+    edge = 0.5 - slack * fit - 1e-9
+    out = array("h", bytes(2 * len(y)))
+    for j, v in enumerate(y):
+        t = v * fit
+        r = round(t)
+        if abs(t - r) > edge and j not in sure:
+            r = round(summed(kept[j]) * fit)
+        out[j] = r
+    return out, fit
+
+
+_FIELD = 16                               # bytes a frame's sum has to itself in the product
+_PLACES = 72                              # binary places the taps' weights are kept to
+_FLIP = bytes(b ^ 0x80 for b in range(256))
+
+
+def _sums_as_one_product(ext, terms) -> tuple[list, float] | None:
+    """echo_coloured's sum for every frame at once: (the sums, how far each may lie from the sum taken a product at a
+    time), or None where this way cannot serve (no frames, no taps, or a filter whose sums would outgrow their
+    fields: a runaway feedback).
+
+    A tap `s` frames back reads the sample between two frames, in a straight line, so it is two weights on whole
+    frames back; the taps together are one row of weights. The sample's frames are packed into one whole number,
+    each frame in a field of its own, and the weights (as whole numbers, 2**_PLACES to the unit) into another:
+    their product holds every frame's sum, each in its own field, and Python multiplies whole numbers of any size
+    in C. A song on sampled voices spent most of its making in these sums, a product at a time.
+
+    The sums here are the exact ones. Those taken a product at a time are floating point's: each tap's place
+    between two frames is worked out again at every frame and is right only to the last bit of the frame's number,
+    which is where the two ways part, by no more than the `slack` returned."""
+    n = len(ext)
+    if not n or not terms:
+        return None
+    weights = {}
+    for s, c in terms:
+        m = math.ceil(s)
+        f = m - s
+        if f:
+            weights[m] = weights.get(m, 0.0) + c * (1.0 - f)
+            weights[m - 1] = weights.get(m - 1, 0.0) + c * f
+        else:
+            weights[m] = weights.get(m, 0.0) + c
+    try:
+        whole = {j: int(round(v * (1 << _PLACES))) for j, v in weights.items()}
+    except (OverflowError, ValueError):
+        return None
+    reach = sum(abs(v) for v in whole.values())
+    if not reach or (reach << 17).bit_length() > 8 * _FIELD - 2:
+        return None
+    frames = array("h", ext)
+    if sys.byteorder == "big":
+        frames.byteswap()
+    raw = frames.tobytes()
+    buf = bytearray(n * _FIELD)                             # each frame in its field, 32768 added so that none is negative
+    buf[0::_FIELD] = raw[0::2]
+    buf[1::_FIELD] = raw[1::2].translate(_FLIP)
+    unit = (1 << (8 * _FIELD)) - 1
+    sample = int.from_bytes(buf, "little") - 32768 * (((1 << (8 * _FIELD * n)) - 1) // unit)
+    row = sum(v << (8 * _FIELD * j) for j, v in whole.items())
+    half = 1 << (8 * _FIELD - 1)                            # added to every field of the product for the same reason
+    fields = n + max(whole) + 1
+    product = sample * row + half * (((1 << (8 * _FIELD * fields)) - 1) // unit)
+    words = array("Q")
+    words.frombytes(product.to_bytes(_FIELD * (fields + 1), "little")[: _FIELD * n])
+    if sys.byteorder == "big":
+        words.byteswap()
+    scale = 1.0 / (1 << _PLACES)
+    sums = [((words[2 * i] | (words[2 * i + 1] << 64)) - half) * scale for i in range(n)]
+    first = ext[0]
+    for s, c in terms:                                      # nothing is read before the sample's start: a tap that lands between the
+        m = math.ceil(s)                                    # frame before the first (there is none) and the first gives nothing there,
+        if m - s and m - 1 < n:                             # where a straight line from silence would give a part of the first frame
+            sums[m - 1] -= c * (m - s) * first
+    furthest = float(n) + max(s for s, _ in terms)
+    slack = 2.0 * sum(abs(c) for _, c in terms) * (65535.0 * math.ulp(furthest) + 1e-9)
+    return sums, slack

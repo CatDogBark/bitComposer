@@ -207,6 +207,22 @@ ApplicationWindow {
     readonly property var partOrder: ["lead", "alt_lead", "harmony", "counter", "arp", "bass"]
     readonly property var kitPieces: ["kick", "snare", "hihat", "tom", "crash", "open_hihat", "rim"]
     function isLibraryPack(name) { return packNames.indexOf(name) >= 0 }
+    // The game whose samples come with a vocabulary: one of your games' own vocabulary brings that game's; the default
+    // and the library's bring none, and play on bitComposer's own voices.
+    function soundsWith(vocabulary) {
+        var n = vocabulary.indexOf("pack:") === 0 ? vocabulary.slice(5) : ""
+        return isLibraryPack(n) ? n : ""
+    }
+    // WRITTEN FROM picked, here or in LIBRARY: PLAYED ON goes to the sounds that come with the vocabulary, so the panel
+    // shows what the song will play on. A game's vocabulary lights its game; leaving it puts PLAYED ON back on
+    // bitComposer's voices if it was still on that game. PLAYED ON can be changed after, either way.
+    function writeFrom(vocabulary) {
+        if (vocabulary === root.settVocabulary) return
+        var comes = soundsWith(vocabulary), came = soundsWith(root.settVocabulary)
+        if (comes !== "") root.settSound = comes
+        else if (came !== "" && root.settSound === came) root.settSound = "random"
+        root.settVocabulary = vocabulary
+    }
     onPackNamesChanged: {
         if (!root._loading && builtinSounds.indexOf(root.settSound) < 0 && !isLibraryPack(root.settSound)) root.settSound = "random"
         if (root.packOpen !== "" && !isLibraryPack(root.packOpen)) root.packOpen = ""
@@ -363,6 +379,7 @@ ApplicationWindow {
     property string settSound: "random"
     property string settGenerator: "bitcomposer"    // GENERATE writes from a vocabulary (phase 6); "classic" is the 1.x generator
     property string settVocabulary: "default"       // what it writes from: the shipped vocabulary, your library, or one of your games
+    property int savedRev: 1                        // how the saved settings read: from 1, PLAYED ON names what a game's vocabulary plays on (_load)
     property bool settCarryTheme: true                 // the player's performance (bitcomposer/performance.py): on by default
     property bool settBandReturns: true
     property string settSeed: ""                    // a seed names one song; blank draws one
@@ -410,7 +427,7 @@ ApplicationWindow {
     onSettEchoWetChanged: _onSettingChanged()
     onActivePresetChanged: root._save()
 
-    readonly property var _savedKeys: ["settGenerator", "settVocabulary", "settCarryTheme", "settBandReturns", "settSeed", "settTempo", "settEnergy", "settScale", "settSound", "settDrumDensity", "settDrumFills",
+    readonly property var _savedKeys: ["savedRev", "settGenerator", "settVocabulary", "settCarryTheme", "settBandReturns", "settSeed", "settTempo", "settEnergy", "settScale", "settSound", "settDrumDensity", "settDrumFills",
         "settDrumSwing", "settMelody", "settHarmonyVoicing", "settHarmonyMode", "settBassWeight", "settForm",
         "settEcho", "settEchoWet", "activePreset", "settingsTab", "tab", "ui", "savedW", "savedH", "showDetails", "soundOpen", "bandOpen"]
     function _save() {
@@ -425,6 +442,11 @@ ApplicationWindow {
             try {
                 var o = JSON.parse(s)
                 for (var i = 0; i < _savedKeys.length; i++) if (o[_savedKeys[i]] !== undefined) root[_savedKeys[i]] = o[_savedKeys[i]]
+                // Settings saved before PLAYED ON said so: a game's vocabulary played on its game's samples with
+                // BITCOMPOSER lit. The game is lit instead, so the songs play on what they did.
+                if (o.savedRev === undefined && root.settGenerator !== "classic" && soundsWith(root.settVocabulary) !== "" && !isLibraryPack(root.settSound))
+                    root.settSound = soundsWith(root.settVocabulary)
+                root.savedRev = 1
             } catch (e) {}
         }
         root._loading = false
@@ -466,7 +488,8 @@ ApplicationWindow {
         var flags = ""
         if (settGenerator !== "classic") {                   // the writer: what it writes from, the sounds and the two switches; Classic's options do not apply
             if (settVocabulary !== "default") flags += " --vocabulary " + settVocabulary
-            if (isLibraryPack(settSound)) flags += backend.packFlags(settSound)      // else its own set, the default
+            if (isLibraryPack(settSound)) flags += backend.packFlags(settSound)
+            else if (soundsWith(settVocabulary) !== "") flags += " --pack bit"     // a game's vocabulary plays on its game's samples unless a set is named: BITCOMPOSER names bitComposer's
             flags += settCarryTheme ? " --carry-theme" : " --no-carry-theme"       // the saved switch wins over the performance's default
             flags += settBandReturns ? " --band-returns" : " --no-band-returns"
             if (/^\d{1,9}$/.test(settSeed)) flags += " -s " + settSeed
@@ -502,7 +525,7 @@ ApplicationWindow {
             prefix = (playbackStatus === "Playing" ? "AUTO: the next song is written when this one ends" : "AUTO: written when playback stops") + "   |   "
         if (settGenerator !== "classic") {
             var parts = ["Written by bitComposer" + (settVocabulary !== "default" ? " from " + vocabularyLabel(settVocabulary) : "")]
-            parts.push("on " + (isLibraryPack(settSound) ? soundLabel(settSound) + "'s sounds" : "its own sounds"))
+            parts.push("on " + (isLibraryPack(settSound) ? soundLabel(settSound) + "'s sounds" : settVocabulary !== "default" ? "bitComposer's own voices" : "its own sounds"))
             if (settCarryTheme) parts.push("carrying a theme")
             if (settBandReturns) parts.push("the band returning")
             if (/^\d{1,9}$/.test(settSeed)) parts.push("seed " + settSeed)
@@ -1439,6 +1462,8 @@ ApplicationWindow {
                         Repeater {
                             model: root.settGenerator === "classic" ? [] : root.vocabularies
                             Panel {
+                                id: card
+                                objectName: "writtenFrom:" + modelData.name
                                 required property var modelData
                                 readonly property bool picked: root.settVocabulary === modelData.name
                                 hot: picked
@@ -1461,7 +1486,10 @@ ApplicationWindow {
                                             : modelData.songs + " songs read; a vocabulary needs 40"
                                     }
                                 }
-                                MouseArea { anchors.fill: parent; enabled: modelData.ready; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: root.settVocabulary = modelData.name }
+                                // The whole card is the button. A panel's children go inside its padding, in an item with no height
+                                // of its own, so the area is given the card as its parent: filling that item, it was 0 px tall
+                                // and no card could be clicked.
+                                MouseArea { parent: card; anchors.fill: parent; enabled: card.modelData.ready; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: root.writeFrom(card.modelData.name) }
                             }
                         }
                         Panel {
@@ -1535,6 +1563,7 @@ ApplicationWindow {
                             width: parent.width
                             spacing: Math.round(8 * root.ui)
                             OptionRow {
+                                objectName: "playedOnBuiltIn"
                                 visible: root.settGenerator !== "classic"
                                 label: "BUILT IN"
                                 options: ["bit"]
@@ -1551,6 +1580,7 @@ ApplicationWindow {
                             }
                             OptionRow {
                                 visible: root.settGenerator !== "classic" && root.packNames.length > 0   // Classic plays its own sounds only
+                                objectName: "playedOnGames"
                                 label: "YOUR GAMES"
                                 options: root.packNames
                                 labels: { var m = {}; for (var i = 0; i < backend.packs.length; i++) m[backend.packs[i].name] = backend.packs[i].label; return m }
@@ -1560,7 +1590,7 @@ ApplicationWindow {
                             Body {
                                 color: root.dimText; font.pixelSize: Math.round(10 * root.ui)
                                 text: root.settGenerator !== "classic"
-                                    ? "bitComposer's own set: generic instruments, synthesised, each fitted to its part by register and speed. A game you have read lends its own samples instead. The chip, Genesis and styled SNES sets belong to Classic. The player's performance adds the echo and the vibrato as the vocabulary counted them, and plays the loop twice."
+                                    ? "BITCOMPOSER is its own voices: sounds synthesised here from short descriptions, one for each instrument the default vocabulary's songs play, so a part gets the instrument its song gave it. A game you have read lends its own samples instead. Writing from one of your games starts on that game's sounds, and either can be picked here after. The chip, Genesis and styled SNES sets belong to Classic. The player's performance adds the echo and the vibrato as the vocabulary counted them, and plays the loop twice."
                                     : "Classic's sounds: the chip, the Genesis and the SNES sets. Classic plays its own sounds only; your games' sounds are for bitComposer's writing."
                             }
                         }
@@ -1750,7 +1780,7 @@ ApplicationWindow {
                                     spacing: Math.round(8 * root.ui)
                                     PButton { small: true; text: packItem.inUse ? "ITS SOUNDS IN USE" : "USE ITS SOUNDS"; on: packItem.inUse; onClicked: root.settSound = packItem.inUse ? "random" : packItem.p.name }
                                     PButton { small: true; text: "SOUNDS"; onClicked: { root.packOpen = packItem.p.name; root.packVoice = ""; root.tab = 3 } }
-                                    PButton { small: true; visible: !!packItem.voc && packItem.voc.ready; text: root.settVocabulary === "pack:" + packItem.p.name ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "pack:" + packItem.p.name; onClicked: { root.settGenerator = "bitcomposer"; root.settVocabulary = "pack:" + packItem.p.name; root.tab = 1 } }
+                                    PButton { small: true; visible: !!packItem.voc && packItem.voc.ready; text: root.settVocabulary === "pack:" + packItem.p.name ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "pack:" + packItem.p.name; onClicked: { root.settGenerator = "bitcomposer"; root.writeFrom("pack:" + packItem.p.name); root.tab = 1 } }
                                     PButton { small: true; text: "EXPORT"; onClicked: backend.exportPack(packItem.p.name) }
                                     PButton { small: true; visible: root.packRenaming !== packItem.p.name; text: "RENAME"; onClicked: { root.packRenaming = packItem.p.name; root.packConfirm = "" } }
                                     PButton { small: true; visible: root.packConfirm !== packItem.p.name; text: "DELETE"; onClicked: root.packConfirm = packItem.p.name }
@@ -1807,7 +1837,7 @@ ApplicationWindow {
                             Text { text: "your library"; color: root.textColor; font.family: root.mono; font.bold: true; font.pixelSize: Math.round(13 * root.ui) }
                             Text { Layout.fillWidth: true; text: (root.vocabularyOf("library") ? root.vocabularyOf("library").songs : 0) + " songs of every game together"; color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(10 * root.ui) }
                             PxLabel { text: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? "■ VOCABULARY READY" : "VOCABULARY NEEDS 40"; color: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? root.accentGreen : root.dimText }
-                            PButton { small: true; visible: !!root.vocabularyOf("library") && root.vocabularyOf("library").ready; text: root.settVocabulary === "library" ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "library"; onClicked: { root.settGenerator = "bitcomposer"; root.settVocabulary = "library"; root.tab = 1 } }
+                            PButton { small: true; visible: !!root.vocabularyOf("library") && root.vocabularyOf("library").ready; text: root.settVocabulary === "library" ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "library"; onClicked: { root.settGenerator = "bitcomposer"; root.writeFrom("library"); root.tab = 1 } }
                         }
                     }
                 }

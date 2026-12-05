@@ -426,7 +426,9 @@ and the hit-or-miss part. Two steps, in order.
   kit's pieces in rounds 74 to 83 and the writer's rounds through 178 in
   2.1.0, released 2026-11-14 (2.1.1, of 2026-11-15, changes no song;
   round 179, the vibrato read as the game plays it, in 2.1.2, of
-  2026-11-15), recorded in
+  2026-11-15; bitComposer's own voices, which stand for the samples the
+  vocabulary's songs name, as the writer's default sound in 2.2.0, of
+  2026-12-04: `docs/VOICES.md`), recorded in
   `docs/idiom/phase-4-writing.md`, with what stays open in
   `docs/LIMITS.md`).** The idiom's plan took
   this over from the translator's stages 3 and 4 on 2026-10-20: the

@@ -162,6 +162,78 @@ class Echo(unittest.TestCase):
             self.assertGreater(ratio, keep) if hz == 3000 else self.assertLess(ratio, keep)
 
 
+    @staticmethod
+    def a_sum_a_frame(pcm, loop, ratio, taps, passes=1, feedback=None):
+        """echo_coloured as it is defined: every frame of the copy the sum, a product at a time, of the taps' weights
+        times the sample read that far back. The function reaches the same copy by one multiplication; this is what
+        it is held to, to the last bit."""
+        h = snes_chip.echo_response(taps, passes, feedback)
+        terms = [(d * ratio, c) for d, c in enumerate(h) if c]
+        span = max((d for d, _ in terms), default=0.0)
+        if loop:
+            ls, le = loop
+            ext = list(pcm[:le]) + list(pcm[ls:le]) * (1 + math.ceil(span / max(1, le - ls)))
+        else:
+            ext = list(pcm)
+        n = len(ext)
+
+        def at(x):
+            if x < 0:
+                return 0.0
+            i = int(x)
+            return ext[i] + (ext[i + 1] - ext[i]) * (x - i) if i + 1 < n else (ext[i] if i < n else 0.0)
+        y = [sum(c * at(i - d) for d, c in terms) for i in range(n)]
+        if loop:
+            y = y[:loop[0]] + y[n - (loop[1] - loop[0]):]
+        peak = max((abs(v) for v in y), default=0.0)
+        fit = min(1.0, 32767 / peak) if peak else 1.0
+        return array("h", (round(v * fit) for v in y)), fit
+
+    def test_the_copy_by_one_multiplication_is_the_copy_a_sum_a_frame_gives(self):
+        import random
+        from unittest import mock
+        rnd = random.Random(11)
+        filters = [(127, 0, 0, 0, 0, 0, 0, 0), (12, 33, 43, 33, 12, -3, -6, 2), self.BANDPASS, (0, 0, 0, 0, 0, 0, 0, 127), (0,) * 8,
+                   (64, 0, 0, 0, 0, 0, 0, 0), (0, 0, 0, 64, 64, 0, 0, 0), (-64, 100, -30, 5, 0, 0, 1, -127)]
+        quick = []                                              # which cases the multiplication served
+        real = snes_chip._sums_as_one_product
+
+        def watched(ext, terms):
+            got = real(ext, terms)
+            quick.append(got is not None)
+            return got
+        with mock.patch.object(snes_chip, "_sums_as_one_product", watched):
+            for case in range(70):
+                size = rnd.choice((0, 1, 2, 17, 300, 1200))
+                kind = rnd.random()                             # any sample; one stuck at an extreme or at nothing; one a few steps tall
+                pcm = (array("h", (rnd.randint(-32768, 32767) for _ in range(size))) if kind < 0.6
+                       else array("h", [rnd.choice((-32768, 32767, 0, 1, -1))] * size) if kind < 0.8
+                       else array("h", (rnd.randint(-3, 3) for _ in range(size))))
+                loop = tuple(sorted(rnd.sample(range(size + 1), 2))) if size >= 3 and rnd.random() < 0.6 else None
+                if loop and loop[0] == loop[1]:
+                    loop = None
+                ratio = rnd.choice((1.0, 0.5, 2.0, 3.0, 2 ** (rnd.randint(-24, 24) / 12), rnd.uniform(0.05, 6.0)))
+                taps, passes = rnd.choice(filters), rnd.randint(1, 9)
+                feedback = rnd.uniform(-0.99, 0.99) if rnd.random() < 0.2 else None
+                want = self.a_sum_a_frame(pcm, loop, ratio, taps, passes, feedback)
+                got = snes_chip.echo_coloured(pcm, loop, ratio, taps, passes, feedback)
+                self.assertEqual((got[0].tobytes(), got[1]), (want[0].tobytes(), want[1]), (case, size, loop, ratio, taps, passes, feedback))
+            # a held sample through two even taps: every frame of the copy lies on the edge between two steps
+            flat = array("h", [1] * 400)
+            self.assertEqual(snes_chip.echo_coloured(flat, None, 1.0, (0, 0, 0, 0, 0, 0, 0, 64))[0], self.a_sum_a_frame(flat, None, 1.0, (0, 0, 0, 0, 0, 0, 0, 64))[0])
+            # a voice's worth: a looped sample of 9000 frames, nine trips round the echo, off its own pitch
+            voice = array("h", (int(9000 * math.sin(i / 7.0) + 4000 * math.sin(i / 1.3)) for i in range(9000)))
+            before = len(quick)
+            want = self.a_sum_a_frame(voice, (4000, 9000), 2 ** (5 / 12), filters[1], 9)
+            got = snes_chip.echo_coloured(voice, (4000, 9000), 2 ** (5 / 12), filters[1], 9)
+            self.assertEqual((got[0].tobytes(), got[1]), (want[0].tobytes(), want[1]))
+            self.assertEqual(quick[before:], [True])                # and it was the multiplication that made it
+        self.assertGreater(sum(quick), 40)                      # most cases go the quick way;
+        self.assertIn(False, quick)                             # a filter whose sums would outgrow their fields goes the slow one
+        self.assertIsNone(snes_chip._sums_as_one_product([1, 2, 3], [(0.0, 1e40)]))
+        self.assertIsNone(snes_chip._sums_as_one_product([], [(0.0, 1.0)]))
+
+
 class Noise(unittest.TestCase):
     def test_the_hardware_noise_held_at_its_clock(self):
         smp = convert._noise_sample(22)                                    # a step every 16 samples
@@ -233,6 +305,68 @@ class Clock(unittest.TestCase):
         self.assertTrue(convert._keeps_pace(62.5, 2))                 # 62.4 rows: 3 ms behind after 2 s
         self.assertFalse(convert._keeps_pace(62.5, 60))               # 0.1 s behind after a minute
         self.assertFalse(convert._keeps_pace(8000 / 162, 30))         # 49.38 Hz on 49.2 rows
+
+
+class Cells(unittest.TestCase):
+    """A song's grid makes a cell when something is written to it, and is the same file as a grid of every cell."""
+
+    def test_a_pattern_made_as_written_packs_as_the_whole_one_does(self):
+        import random
+        rnd = random.Random(4)
+        for case in range(30):
+            rows, channels = rnd.choice(((1, 1), (7, 3), (64, 20), (200, 64)))
+            whole, sparse = itf.ITPattern(rows=rows, channels=channels), itf.ITSparsePattern(rows=rows, channels=channels)
+            for _ in range(rnd.randint(0, rows * channels // 3 + 2)):
+                r, c = rnd.randrange(rows), rnd.randrange(channels)
+                what = rnd.choice(("note", "volume", "effect", "all", "nothing"))     # "nothing": a cell made and left blank
+                for cell in (whole.data[r][c], sparse.cell(r, c)):
+                    if what in ("note", "all"):
+                        cell.note, cell.instrument = 60 + (r + c) % 40, 1 + c % 9
+                    if what in ("volume", "all"):
+                        cell.volume = (r * 7 + c) % 65
+                    if what in ("effect", "all"):
+                        cell.effect, cell.effect_val = 1 + c % 20, (r * 3) % 256
+            self.assertEqual(itf._pack_pattern(sparse), itf._pack_pattern(whole), (case, rows, channels))
+        with tempfile.TemporaryDirectory() as d:                 # and so the file is the same
+            a, b = os.path.join(d, "a.it"), os.path.join(d, "b.it")
+            for path, pat in ((a, whole), (b, sparse)):
+                itf.write_it_file(path, "cells", [], [pat], [0], num_channels=channels)
+            with open(a, "rb") as fa, open(b, "rb") as fb:
+                self.assertEqual(fa.read(), fb.read())
+
+    def test_a_cell_is_made_when_it_is_written_and_not_when_it_is_read(self):
+        pat = itf.ITSparsePattern(rows=4, channels=3)
+        self.assertIsNone(pat.written(2, 1))
+        self.assertEqual(sum(len(list(row)) for row in pat.cells_by_row()), 0)
+        cell = pat.cell(2, 1)
+        cell.note = 61
+        self.assertIs(pat.cell(2, 1), cell)
+        self.assertIs(pat.written(2, 1), cell)
+        self.assertEqual([[ch for ch, _ in row] for row in pat.cells_by_row()], [[], [], [1], []])
+        for row, ch in ((4, 0), (0, 3), (-1, 0), (0, -1)):       # no cell past its edges, as the whole pattern has none
+            with self.assertRaises(IndexError):
+                pat.cell(row, ch)
+        data = pat.data                                          # asked for whole: every cell made, the written one among them
+        self.assertEqual((len(data), len(data[0])), (4, 3))
+        self.assertIs(data[2][1], cell)
+        self.assertEqual(sum(len(list(row)) for row in pat.cells_by_row()), 12)
+        with self.assertRaises(TypeError):
+            data[0][0] = itf.ITNote(note=60)                     # a row of it is not the pattern: change the cell itself
+
+    def test_a_held_note_makes_cells_only_where_it_writes(self):
+        grid = it_song.Grid(10.0, 100.0, 8)
+        made = lambda: sum(len(list(row)) for pat in grid.patterns for row in pat.cells_by_row())   # noqa: E731
+        self.assertEqual(made(), 0)                              # a thousand rows by eight channels, and not a cell yet
+        grid.write(3, it_song.Line(row=10, end=900, note=60, instrument=1, volumes=[40] * 890))
+        self.assertEqual(made(), 2)                              # its first row and its cut: the 889 rows it only holds through make none
+        grid.write(3, it_song.Line(row=950, end=990, note=62, instrument=1, volumes=[40] * 20 + [30] * 20))
+        self.assertEqual(made(), 5)                              # and the row its volume changes on
+        grid.global_volume(7, 64, [(0, 64), (5, 32), (6, 32), (5000, 10)])
+        self.assertEqual(made(), 6)                              # one change of the global volume; nothing where it stays, or past the end
+        self.assertEqual(grid.cell(11, 3).note, 0)               # asked for to write to, a cell is made, blank
+        self.assertEqual(made(), 7)
+        with self.assertRaises(AttributeError):
+            it_song._NOTHING.note = 1                            # the blank that is read in a cell's place takes no writing
 
 
 @unittest.skipUnless(emulate.available(), "needs the compiled emulator")

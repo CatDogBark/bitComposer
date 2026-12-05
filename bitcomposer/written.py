@@ -13,9 +13,10 @@ from .packs import PACKS
 from .performance import Performance
 
 SOUND_SETS = ("bit", "ffvi", "mana", "evermore", "megamanx")   # the built-in sound sets a written song may play on
-DEFAULT_SOUNDS = "bit"                                  # bitComposer's own (packs/bit.py): what it plays on unless a set or a game is named
-OWN_VOICES = False                                      # on bitComposer's own set, the voices that stand for the vocabulary's game's samples
-                                                        # (packs/bit_voices.py) in place of the first set's pools: off until heard as whole songs
+DEFAULT_SOUNDS = "bit"                                  # bitComposer's own: what it plays on unless a set or a game is named
+OWN_VOICES = True                                       # on bitComposer's own set, the voices that stand for the vocabulary's game's samples
+                                                        # (packs/bit_voices.py) in place of the first set's pools (packs/bit.py): on since
+                                                        # they were heard as whole songs; off, the first set plays as it did
 # The form's bounds, the tail and the fade are the performance's now (performance.Performance); these names stay for
 # the bare performance's record: the writer's own constants, as the Song Checks had them.
 MAX_BARS = 48
