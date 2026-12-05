@@ -411,7 +411,7 @@ def upper(song: rhythm.Song, role: str, voices: list, registers: dict, models: d
             pitches = stack(marks, chord[0], chord[1], scale, regs[voices[0]][0], previous_low)
             previous_low = float(pitches[0]) if pitches else previous_low
             tune = sounding_pcs(tune_line, start)
-            if role == R.ARP and len(voices) == 1:
+            if role == R.ARP and len(voices) == 1 and not beside:   # the arp's line; a voice beside it is drawn below as any part's is (round 183)
                 midi = profiled(in_register(pitches[i % len(pitches)], regs[voices[0]]), i, regs[voices[0]])
                 if tones is not None:                       # the line's onset off the chord by its tone figure (round 96)
                     off[1] += 1
@@ -421,8 +421,12 @@ def upper(song: rhythm.Song, role: str, voices: list, registers: dict, models: d
                             midi = in_register(off_tone(midi, chord[0], degree), regs[voices[0]])
                             off[0] += 1
                             prev_degree = str(degree)
+                if shared is not None and not tone_index:
+                    shared[("line", (k, p))] = midi     # the line's note here, for the voices beside it (round 183: an arp's line had shared none)
                 midi = unclashed(midi, [in_register(m, regs[voices[0]]) for m in pitches], tune)
                 midi = held(midi, [in_register(m, regs[voices[0]]) for m in pitches], start, p)
+                if shared is not None:
+                    shared.setdefault(("taken", (k, p)), set()).add(int(round(midi)))
                 if tone_profile and not tone_index:
                     tone_counts[tone_of(int(round(midi)) % 12, chord[0], chord[1])] += 1
                 notes.append((start, start + (until - start) * tune_mod.share_at(sounds, until - start), float(midi), voices[0]))
