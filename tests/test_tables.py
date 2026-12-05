@@ -8,6 +8,10 @@ import tempfile
 import unittest
 from fractions import Fraction
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer.translate import rhythm, tables
 from bitcomposer.translate.tables import Table, Unit
 from bitcomposer.translate.vocab import Span
@@ -67,7 +71,10 @@ class TableTests(unittest.TestCase):
         self.assertIn("y", drawn)                                        # never the mode alone
 
     def test_half_is_phase_ones_split(self):
-        self.assertEqual(tables.half("Final Fantasy VI"), tables.half("Final Fantasy VI"))
+        # a fixed hash of the name (sha1, as tools/bar_phase_check.py splits), never Python's hash(), which changes with PYTHONHASHSEED
+        self.assertEqual({g: tables.half(g) for g in ("Final Fantasy VI", "Chrono Trigger", "EarthBound", "Star Fox", "Plok")},
+                         {"Final Fantasy VI": tables.HELD_OUT, "Chrono Trigger": tables.DEVELOPMENT, "EarthBound": tables.DEVELOPMENT,
+                          "Star Fox": tables.DEVELOPMENT, "Plok": tables.HELD_OUT})
         self.assertEqual({tables.half(g) for g in ("Final Fantasy VI", "Chrono Trigger", "EarthBound", "Star Fox", "Plok")},
                          {tables.DEVELOPMENT, tables.HELD_OUT})
 
@@ -131,10 +138,6 @@ class RhythmUnitTests(unittest.TestCase):
         us = rhythm.units([s])
         self.assertEqual([u.outcome for u in us], ["0 2", "-"])
         self.assertEqual(us[1].values["previous"], rhythm.START)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class VotesFloorSplitTests(unittest.TestCase):
@@ -1068,3 +1071,7 @@ class AttackUnitTests(unittest.TestCase):
             rhythm.set_loudness({})
         self.assertEqual(units, {"melody": "struck", "bass": "sustaining"})
         self.assertEqual(rhythm.attack_units([s]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

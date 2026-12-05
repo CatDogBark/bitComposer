@@ -6,6 +6,10 @@ import tempfile
 import unittest
 from unittest import mock
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer import vocabularies, written
 from bitcomposer.cli import build_parser, compose_from_args
 from bitcomposer.spc import convert
@@ -72,7 +76,7 @@ class WrittenSongTests(unittest.TestCase):
             self.assertIn("on its own sounds", out["score"].message[2])
 
     def test_a_seed_names_one_song_on_one_sound_set(self):
-        """compose_written draws the sound set and the title from the seed and writes the same bytes twice."""
+        """compose_written plays the sound set it is given, draws the title from the seed and writes the same bytes twice."""
         digests, titles = [], []
         for _ in range(2):
             out = written.compose_written("default", "mana", 7)
@@ -104,12 +108,16 @@ class WrittenSongTests(unittest.TestCase):
         self.assertEqual(lines[-2:], [f"echo channels: {said}", f"master channel: {channels}"])
         self.assertEqual(max(max(chs) for chs in echoes.values()), channels - 2)   # the repeats end where the master begins
 
-    def test_random_sounds_are_one_of_the_snes_sets_and_the_seed_picks_them(self):
-        import random
-        for pack in (None, "random", "none"):
-            self.assertIn(written.sound_set(pack, random.Random(1)), written.SOUND_SETS)
-        self.assertEqual(written.sound_set("evermore", random.Random(1)), "evermore")
-        self.assertEqual(written.sound_set(None, random.Random(3)), written.sound_set(None, random.Random(3)))
+    def test_a_set_not_named_is_bitcomposers_own_and_nothing_is_drawn(self):
+        """A built-in set named is the one played; anything else ("random", "none", the chip palette, none at all) is
+        bitComposer's own, and the seed's stream is left alone: the default is not drawn."""
+        for pack in (None, "random", "none", "chip"):
+            rng = random.Random(3)
+            before = rng.getstate()
+            self.assertEqual(written.sound_set(pack, rng), written.DEFAULT_SOUNDS, pack)
+            self.assertEqual(rng.getstate(), before, pack)
+        for pack in written.SOUND_SETS:
+            self.assertEqual(written.sound_set(pack, random.Random(1)), pack)
 
     def test_the_command_line_writes_by_default_and_classic_on_its_flag(self):
         """Without a flag the writer composes: an .it named by the song's title, the info the writer's; --classic is the
