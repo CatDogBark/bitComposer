@@ -695,6 +695,17 @@ FAR_MOVE = 5                          # semitones from which a tune's move is fa
 THIRD_MOVE = 3                        # and from which it is a third
 
 
+def last_move_of(pitches: list, before: float | None) -> str:
+    """The move a run of notes ends on, as the moves table names one ("+2", "-3", "0"): from its last note but one to
+    its last, or from the note `before` the run where it is one note (a first note of all moves "0"). A half bar that
+    comes back (half_recall) is such a run: the next new note is drawn after the half's own last move (round 181; it
+    had been drawn after the distance from the note before the half to the half's last note, a move the tune did not
+    make)."""
+    since = pitches[-2] if len(pitches) >= 2 else before
+    step = int(round(pitches[-1] - since)) if since is not None else 0
+    return f"{step:+d}" if step else "0"
+
+
 def draw_move(moves_table, previous: str, mode: str, midi: float, rng: random.Random, register: tuple, scale: set,
               strong: bool, chord, tune: set, aim: float | None, habit: str | None = None, repeats: str = "some",
               chord_rate: float = CHORD_ON_BEAT, repeat_rate: float | None = None, over_repeats: bool = False,
@@ -1727,8 +1738,7 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                     t_from = t
             if ms:
                 if key_ is not None:
-                    step_ = int(round(ms[-1] - midi))
-                    move = f"{step_:+d}" if step_ else "0"
+                    move = last_move_of(ms, midi)               # the half's own last move (round 181), not its last note's distance from the note before the half
                     midi, t_from = float(ms[-1]), a + pos_h[-1]
                 prev_key = half_key([p - lo for p in pos_h], [int(round(m)) for m in ms]) if len(ms) >= rhythm.HALF_CELL_NOTES else None
             kinds.append(kind if ms else "rest")
