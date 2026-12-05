@@ -136,9 +136,6 @@ class Packs(unittest.TestCase):
         self.assertEqual(rows, [0, 3, 6, 8, 11, 14, 16, 19, 22, 24, 27, 30])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_rhythmic_harmony_never_lands_on_a_slow_voice(self):
         from bitcomposer.classic.instruments import SLOW_FAMILIES
         from bitcomposer.classic.packs import PACKS
@@ -151,3 +148,6 @@ if __name__ == "__main__":
                     self.assertNotIn(samples.PRESET_RELEASE.get(info["instruments"]["harmony"]), SLOW_FAMILIES,
                                      (pack, seed, info["harmony_mode"], info["instruments"]["harmony"]))
 
+
+if __name__ == "__main__":
+    unittest.main()

@@ -65,10 +65,6 @@ class Bridge(unittest.TestCase):
         self.assertIn("melody", {x.role for x in r.roles})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SustainLoopTests(unittest.TestCase):
     def test_a_preset_voice_s_sustain_loop_is_the_chip_s_loop(self):
         """A preset voice carries its loop as the module's sustain loop (held while the key is down, released into the
@@ -86,3 +82,7 @@ class SustainLoopTests(unittest.TestCase):
         self.assertLess(held.loop_end - held.loop_start, len(held))
         self.assertFalse(score_mod._Pcm(lead).loops)
         self.assertFalse(score_mod._Pcm(instruments._make_sample("bit_kick"), sustain=True).loops)
+
+
+if __name__ == "__main__":
+    unittest.main()
