@@ -3322,7 +3322,9 @@ def hand_off_cells(plan: Plan, song: rhythm.Song, written: dict, models: dict, r
         previous = before[-1][2] if before else None
         pitches = writer.cell_pitches(c[4], source_root, root, scale, bound, previous)
         starts = [lo + pos for pos in c[3]]
-        ends = [min(hi, s_ + (t_ - c[0]) - 0.0) for s_, t_ in zip(starts, [n[0] + n[1] for n in tune if c[0] - rhythm.NEAR <= n[0] < c[1] - rhythm.NEAR])]
+        # a note ends as far into the half as the tune's does in its own (round 180: the end had been counted from the note's
+        # start, so a note sounded longer by its place in the half, to the half's end at most)
+        ends = [min(hi, lo + (t_ - c[0])) for t_ in (n[0] + n[1] for n in tune if c[0] - rhythm.NEAR <= n[0] < c[1] - rhythm.NEAR)]
         copied = [(s_, max(s_ + 0.05, e_), float(m), 0) for s_, e_, m in zip(starts, ends, pitches)]
         if _on_figure(held, role, lo, hi, song.meter):      # the part loops here (round 121): its figure stands
             continue

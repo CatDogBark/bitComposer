@@ -2631,6 +2631,24 @@ class BandFollowsTests(unittest.TestCase):
         self.assertEqual(taken[3.0][0], [8] * 8)                                                    # six is not within two to four: the bass keeps its half
         self.assertEqual(taken[3.0][1], ["the tune's cell taken up in 7 bars fewer, the bar not within the part's own onsets for its part of the form (round 139): bass 7"])
 
+    def test_a_cell_taken_up_keeps_the_tunes_note_lengths(self):
+        """Round 180: a note of the cell ends as far into its half as the tune's note does in its own. The end had been
+        counted from the note's own start, so the cell's second note, half a beat in, sounded half a beat longer."""
+        handoffs = tables.Table(("part", "habit", "place"), "cell handoffs", votes=tables.SHARES).fit(
+            [tables.Unit(f"s{i}", "g", "bass 1", {"part": "melody", "habit": "mixed", "place": p}) for i, p in enumerate(("theme", "other", "theme", "other"))])
+        s, written, plan = self._song()
+        tune = [(4.0 * k + x, 4.0 * k + x + 0.4, 60.0 + 2 * i + k, 0) for k in range(8) for i, x in enumerate((0.0, 0.5))]
+        s.notes["melody"] = [(a, b - a, m, "melody") for a, b, m, _ in tune]
+        written["melody"] = whole.Part("melody", list(tune), ["0 1/2"] * 8)
+        plan.section_onsets = {"bass": [8.0] * 8}
+        before = set(written["bass"].notes)
+        whole.hand_off_cells(plan, s, written, {"cell_handoffs": handoffs}, random.Random(1))
+        taken = [n for n in written["bass"].notes if n not in before]
+        self.assertGreaterEqual(len(taken), 12)                                                     # the cell's two notes in the bars after the first
+        self.assertEqual({round(n[0] % 4.0, 3) for n in taken}, {0.0, 0.5})
+        for start, end, *_ in taken:
+            self.assertAlmostEqual(end - start, 0.4)
+
 
 class TuneGapTests(unittest.TestCase):
     """Round 140: a tune note's gap runs to the next note across the bar line (a bar's last note's to the next bar's first
