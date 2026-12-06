@@ -3,7 +3,13 @@ device, through nothing but the standard library.
 
 Linux: a pipe into paplay (PulseAudio or PipeWire's compatibility layer),
 or pw-cat, or aplay. Windows: waveOut through winmm by ctypes. Each backend
-has open(), write(bytes) that blocks while the device is full, and close().
+has open(), write(bytes) that blocks while the device is full, close(), and
+`latency`: about how long what it has been given waits before it sounds.
+
+A decoder writes through a Pacer, which holds it to real time: an output
+takes audio far faster than it plays it (a pipe holds a third of a second
+before a write blocks, the sound server more behind it), and a decoder that
+ran as far ahead as the output let it was half a second ahead of the sound.
 """
 import ctypes
 import shutil
@@ -13,14 +19,63 @@ import time
 
 CHANNELS = 2
 LATENCY_MS = 150
+LAG = 0.25                   # seconds the decoder is held ahead of the sound, the output's own latency counted in: the cushion
+                             # against a late buffer (the window and a song being written share the interpreter with the
+                             # decoder), and so how late a mute, a fader or the gain is heard
+BEHIND = 0.05                # seconds the decoder may fall behind real time before its clock is set again (the output stalled)
 
 
 class OutputUnavailable(RuntimeError):
     pass
 
 
+class Pacer:
+    """Holds a decoder to real time, LAG ahead of the sound and no more.
+
+    The decoder asks wait() before it renders a buffer and tells wrote() once the output has taken it. Seconds written
+    less seconds gone by since the first write is its lead; with the output's own latency that is how far the rendered
+    position is ahead of what is heard (lag()), which the player takes off the position it shows, the place a pause
+    comes back to and the meters, and which drain() waits out at a song's end, so the last notes sound before the output
+    is closed. An output that stalls (its write blocks, or the machine sleeps) plays silence, not the song: once the
+    decoder is BEHIND real time its clock is set again from there, or it would run ahead by the length of the stall
+    for the rest of the song."""
+
+    def __init__(self, rate: int, latency: float = 0.0, clock=time.monotonic):
+        self.rate, self.latency, self.clock = rate, max(0.0, latency), clock
+        self.ahead = max(0.0, LAG - self.latency)           # the lead the decoder is held to: the output holds the rest of LAG
+        self.start = None                                   # when the first buffer was written
+        self.written = 0.0                                  # seconds of audio written since
+
+    def lead(self) -> float:
+        return 0.0 if self.start is None else self.written - (self.clock() - self.start)
+
+    def lag(self) -> float:
+        """Seconds the rendered position is ahead of the sound now."""
+        return 0.0 if self.start is None else max(0.0, self.lead()) + self.latency
+
+    def wait(self, stop) -> bool:
+        """Before a buffer is rendered: wait until the decoder is no further ahead than it may be. False once `stop`
+        (an Event) is set, at once or while waiting."""
+        over = self.lead() - self.ahead
+        return not stop.wait(over) if over > 0 else not stop.is_set()
+
+    def wrote(self, frames: int) -> None:
+        now = self.clock()
+        if self.start is None:
+            self.start = now
+        elif self.written - (now - self.start) < -BEHIND:
+            self.start = now - self.written
+        self.written += frames / self.rate
+
+    def drain(self, stop) -> bool:
+        """After the last buffer: wait until what was written has sounded. False if `stop` was set meanwhile."""
+        return not stop.wait(self.lag() + BEHIND)
+
+
 class PipeOutput:
     """A command that reads s16le stereo PCM on stdin."""
+
+    latency = LATENCY_MS / 1000      # what the player is asked to hold (paplay; the others are taken to hold about as much)
 
     COMMANDS = {
         "paplay": lambda rate: ["paplay", "--format=s16le", f"--rate={rate}", f"--channels={CHANNELS}", "--raw",
@@ -67,6 +122,7 @@ class WaveOutOutput:
     WHDR_DONE = 0x1
     CALLBACK_NULL = 0
     BUFFERS = 6
+    latency = 0.0                # a buffer given to the device plays next: the queue of them is the decoder's lead
 
     class WAVEFORMATEX(ctypes.Structure):
         _fields_ = [("wFormatTag", ctypes.c_ushort), ("nChannels", ctypes.c_ushort), ("nSamplesPerSec", ctypes.c_uint),
@@ -139,6 +195,8 @@ class WaveOutOutput:
 
 class NullOutput:
     """Paces like a device, plays nothing (tests, a machine with no audio)."""
+
+    latency = 0.0
 
     def __init__(self, rate: int):
         self.rate = rate

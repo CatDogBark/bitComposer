@@ -10,6 +10,7 @@ in a thread) rather than through the bitcomposer command, since the player
 ships with the generator; events reach the face through a scheduler it
 provides (a queued Qt signal in the window) instead of GLib directly.
 """
+import collections
 import ctypes
 import json
 import math
@@ -26,7 +27,7 @@ from pathlib import Path
 
 from . import level as leveling
 from .openmpt import Module, SAMPLE_RATE, LibraryMissing
-from .audio import make_output, OutputUnavailable, CHANNELS, LATENCY_MS
+from .audio import make_output, OutputUnavailable, Pacer, CHANNELS
 
 EXTENSIONS = {".mod", ".xm", ".it", ".s3m", ".mptm"}
 FRAMES_PER_BUFFER = 2048
@@ -95,6 +96,16 @@ def _soft_limit(y: float) -> int:
         return int(y)
     lim = _LIMIT_KNEE + _LIMIT_SPAN * math.tanh((a - _LIMIT_KNEE) / _LIMIT_SPAN)
     return int(lim) if y > 0 else -int(lim)
+
+
+def _heard_now(kept: collections.deque, now: float, lag: float, levels: list) -> list:
+    """The levels that are sounding now: the ones rendered `lag` seconds ago. `levels`, just rendered, are kept with
+    their time (`now`); the newest kept that are `lag` old or more are returned, the older dropped; until any is that
+    old (a song's first quarter second) every channel is at 0."""
+    kept.append((now, levels))
+    while len(kept) > 1 and kept[1][0] <= now - lag:
+        kept.popleft()
+    return kept[0][1] if kept[0][0] <= now - lag else [0.0] * len(levels)
 
 
 def _apply_gain(raw: bytes, n: int, gain: float) -> bytes:
@@ -263,6 +274,8 @@ class Player:
         self._decode_thread = None
         self._stop_event = threading.Event()
         self._pause_position = 0.0
+        self._pacer = None                 # the playing decoder's (audio.Pacer): how far its position is ahead of the sound
+        self._heard = collections.deque()  # the meters' levels as rendered, each with its time, until the sound reaches it
         self._buf = (ctypes.c_int16 * (FRAMES_PER_BUFFER * CHANNELS))()
         self.on_change = None          # face callback: anything the face shows changed
         self._preview_stop = threading.Event()
@@ -541,7 +554,9 @@ class Player:
         # _halt_decoder's joins (its output stuck) never writes to a later output, and never sees a later stop cleared.
         self._stop_event = threading.Event()
         self.status = "Playing"
-        self._decode_thread = threading.Thread(target=self._decode_loop, args=(self._out, self._stop_event), daemon=True)
+        self._pacer = Pacer(SAMPLE_RATE, getattr(self._out, "latency", 0.0))
+        self._heard.clear()
+        self._decode_thread = threading.Thread(target=self._decode_loop, args=(self._out, self._stop_event, self._pacer), daemon=True)
         self._decode_thread.start()
         self._changed()
 
@@ -562,9 +577,12 @@ class Player:
         if thread and thread.is_alive():
             thread.join(timeout=DECODE_JOIN)
 
-    def _decode_loop(self, out, stop: threading.Event) -> None:
+    def _decode_loop(self, out, stop: threading.Event, pacer: Pacer) -> None:
+        """Render and write, held to real time by the pacer (audio.Pacer): a buffer is rendered when it is nearly due, so
+        the position, the meters and a change to the mix are a quarter second from the sound and not the half second
+        and more the output would take ahead."""
         reapply_left = 3
-        while not stop.is_set():
+        while pacer.wait(stop):
             with self._lock:
                 if self.module is None:
                     break
@@ -573,7 +591,8 @@ class Player:
                     self._reapply_mix()
                     reapply_left -= 1
             if frames == 0:
-                self.schedule(lambda: self._on_track_ended(stop))
+                if pacer.drain(stop):                        # the song's last notes sound before the next song closes the output
+                    self.schedule(lambda: self._on_track_ended(stop))
                 break
             raw = bytes(self._buf)[:frames * CHANNELS * 2]
             gain = self.volume * self._level_gain            # the user's GAIN over the song's trim to the common level
@@ -584,6 +603,7 @@ class Player:
                     name = getattr(out, "command", "")
                     self.schedule(lambda: self._on_output_failed(stop, name))
                 break
+            pacer.wrote(frames)
 
     def _on_track_ended(self, stop: threading.Event) -> None:
         if stop.is_set():                    # stopped, paused, sought or another song started since: theirs to say
@@ -613,10 +633,15 @@ class Player:
                 return
         self._start_decoder()
 
+    def _lag(self) -> float:
+        """Seconds the playing module's position is ahead of the sound (the decoder's pacer says); 0 when not playing."""
+        pacer = self._pacer
+        return pacer.lag() if pacer is not None and self.status == "Playing" else 0.0
+
     def pause(self) -> None:
         if self.status == "Playing":
-            with self._lock:
-                self._pause_position = self.module.position if self.module else 0.0
+            with self._lock:                                 # where the sound is, not where the decoder got to: what it
+                self._pause_position = max(0.0, self.module.position - self._lag()) if self.module else 0.0   # wrote ahead is dropped with the output
             self._halt_decoder()
             self.status = "Paused"
             self._changed()
@@ -792,7 +817,8 @@ class Player:
         with self._lock:
             if not self.module or self.status != "Playing":
                 return []
-            return [self.module.channel_vu(ch) for ch in range(self.module.num_channels)]
+            now = [self.module.channel_vu(ch) for ch in range(self.module.num_channels)]
+        return _heard_now(self._heard, time.monotonic(), self._lag(), now)
 
     def set_band(self, muted, soloed) -> None:
         """THE BAND's M and S: the named channels muted and the ones soloed (`silenced` says what that silences). For
@@ -862,7 +888,7 @@ class Player:
             facts, details = song_card(info["lines"], self.module.title, info["drew"])
             return {"facts": facts, "details": details,
                     "title": self.module.title, "artist": self.module.artist, "type": self.module.type_name,
-                    "duration": self.module.duration, "position": self.module.position,
+                    "duration": self.module.duration, "position": max(0.0, self.module.position - self._lag()),
                     "channels": n, "patterns": self.module.num_patterns,
                     "file": os.path.basename(self.module.filepath), "layout": layout,
                     "voices": info["voices"], "drew": info["drew"], "echo": info["echo"],
@@ -872,7 +898,7 @@ class Player:
         with self._lock:
             if not self.module:
                 return 0.0
-            return self._pause_position if self.status == "Paused" else self.module.position
+            return self._pause_position if self.status == "Paused" else max(0.0, self.module.position - self._lag())
 
     # ── generation ──
     def generate(self, flags: str = "", play: bool = True, on_done=None) -> None:
@@ -942,17 +968,18 @@ class Player:
             out = make_output(SAMPLE_RATE, self.output_kind)
             out.open()
             buf = (ctypes.c_int16 * (FRAMES_PER_BUFFER * CHANNELS))()
-            while not stop.is_set():
+            pacer = Pacer(SAMPLE_RATE, getattr(out, "latency", 0.0))
+            while pacer.wait(stop):
                 frames = module.read_stereo(FRAMES_PER_BUFFER, buf)
                 if not frames:
+                    pacer.drain(stop)                       # the voice's tail sounds before the output is closed
                     break
                 raw = bytes(buf)[:frames * CHANNELS * 2]
                 if self.volume != 1.0:
                     raw = _apply_gain(raw, frames * CHANNELS, self.volume)
                 if not out.write(raw):
                     break
-            if not stop.is_set():
-                time.sleep(LATENCY_MS / 1000 + 0.05)      # what the device still holds
+                pacer.wrote(frames)
         except OutputUnavailable as e:
             self.on_log(f"[AUDIO] {e}")
         finally:

@@ -57,6 +57,74 @@ class QtReferences(unittest.TestCase):
                         "each signal fired took a reference to True away (PySide6 6.12's bug)")
 
 
+class Pacing(unittest.TestCase):
+    """The decoder held to real time (audio.Pacer), and the meters shown as they sound (engine._heard_now)."""
+
+    class Clock:
+        def __init__(self):
+            self.now, self.stopped = 100.0, False
+
+        def __call__(self):
+            return self.now
+
+        def wait(self, seconds):                              # an Event's wait: the time goes by, or the stop is already set
+            if not self.stopped:
+                self.now += max(0.0, seconds)
+            return self.stopped
+
+        def is_set(self):
+            return self.stopped
+
+    def test_a_decoder_runs_a_quarter_second_ahead_of_the_sound_and_no_more(self):
+        from bitcomposer.player import audio
+        clock, buffer = self.Clock(), 2048 / 48000
+        pacer = audio.Pacer(48000, latency=0.15, clock=clock)
+        self.assertEqual((pacer.lead(), pacer.lag()), (0.0, 0.0))                 # nothing written: nothing ahead
+        for _ in range(500):                                                      # an output that takes every buffer at once, as a pipe does
+            self.assertTrue(pacer.wait(clock))
+            pacer.wrote(2048)
+            self.assertLessEqual(pacer.lead(), audio.LAG - 0.15 + buffer + 1e-9)  # never further ahead than it may be, by a buffer
+            self.assertLessEqual(pacer.lag(), audio.LAG + buffer + 1e-9)          # so the position is that close to the sound
+        self.assertAlmostEqual(clock.now - 100.0, 500 * buffer - pacer.lead(), places=6)   # 500 buffers took their own length of time
+        self.assertGreater(pacer.lag(), 0.15)
+        before = clock.now                                                        # the song's end: what was written is waited out
+        self.assertTrue(pacer.drain(clock))
+        self.assertGreaterEqual(clock.now - before, pacer.latency)
+        self.assertLessEqual(pacer.lead(), 0.0)                                   # all of it has sounded
+        clock.stopped = True
+        self.assertFalse(pacer.wait(clock))
+        self.assertFalse(pacer.drain(clock))
+
+    def test_an_output_that_stalled_does_not_leave_the_decoder_running_ahead(self):
+        from bitcomposer.player import audio
+        clock, buffer = self.Clock(), 2048 / 48000
+        pacer = audio.Pacer(48000, latency=0.0, clock=clock)
+        for _ in range(50):
+            pacer.wait(clock)
+            pacer.wrote(2048)
+        clock.now += 3.0                                                          # a write that blocked three seconds: silence, not the song
+        pacer.wrote(2048)
+        at, taken = clock.now, 0
+        while clock.now == at:                                                    # the buffers it then writes with no wait
+            pacer.wait(clock)
+            pacer.wrote(2048)
+            taken += 1
+        self.assertLessEqual(taken * buffer, audio.LAG + 2 * buffer)              # a cushion's worth, not three seconds' worth
+        self.assertLessEqual(pacer.lag(), audio.LAG + buffer + 1e-9)
+
+    def test_the_meters_show_what_is_sounding(self):
+        import collections
+        kept = collections.deque()
+        self.assertEqual(engine._heard_now(kept, 10.00, 0.25, [0.5, 0.1]), [0.0, 0.0])    # rendered now, heard in a quarter second
+        self.assertEqual(engine._heard_now(kept, 10.10, 0.25, [0.6, 0.2]), [0.0, 0.0])
+        self.assertEqual(engine._heard_now(kept, 10.25, 0.25, [0.7, 0.3]), [0.5, 0.1])    # the first is sounding
+        self.assertEqual(engine._heard_now(kept, 10.30, 0.25, [0.8, 0.4]), [0.5, 0.1])
+        self.assertEqual(engine._heard_now(kept, 10.36, 0.25, [0.9, 0.5]), [0.6, 0.2])
+        self.assertEqual(engine._heard_now(kept, 12.00, 0.25, [0.0, 0.0]), [0.9, 0.5])    # the newest that is old enough; the older are dropped
+        self.assertEqual(len(kept), 2)
+        self.assertEqual(engine._heard_now(collections.deque(), 5.0, 0.0, [0.3]), [0.3])  # no lag: as rendered
+
+
 class EngineHeadless(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -477,6 +545,62 @@ class EngineHeadless(unittest.TestCase):
         self.assertEqual(p.music_dir, chosen)
         self.assertTrue(chosen.is_dir())
         self.assertIn(f"{chosen} is back", said[-1])
+
+    class Instant:
+        """An output that takes whatever it is given at once, as a pipe does until it is full, and says when."""
+        latency = 0.15
+
+        def __init__(self):
+            self.frames, self.first, self.last = 0, None, None
+
+        def open(self): pass
+        def close(self): pass
+
+        def write(self, data):
+            self.last = time.monotonic()
+            self.first = self.first or self.last
+            self.frames += len(data) // (engine.CHANNELS * 2)
+            return True
+
+    def test_the_position_and_a_pause_are_where_the_sound_is(self):
+        """An output takes audio far faster than it plays it, and the decoder ran as far ahead as it was let: the position
+        shown, the meters and the place a pause came back to were half a second past the sound. The decoder is held a
+        quarter second ahead, and that is taken off."""
+        from bitcomposer.player import audio
+        p, out = self.p, self.Instant()
+        p.scan()
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out):
+            p.play(0)
+            self.pump(1.5)
+            gone = time.monotonic() - out.first
+            with p._lock:
+                rendered = p.module.position
+            shown = p.position()
+            p.pause()
+        self.assertLess(rendered - gone, audio.LAG - out.latency + 0.15)           # held to real time: it had run the whole song ahead
+        self.assertGreater(rendered - gone, -0.1)
+        self.assertLess(abs(shown - (gone - out.latency)), 0.15)                  # the position is the sound's
+        self.assertLess(abs(p._pause_position - (gone - out.latency)), 0.2)       # and a pause comes back to where it was heard
+        self.assertLess(p._pause_position, rendered)
+
+    def test_a_songs_end_is_heard_before_the_next_song_takes_the_output(self):
+        """The song's end was announced when its last buffer was written, a half second before that buffer sounded, and
+        the next song closed the output on it: every song lost its last notes."""
+        p, out, ended = self.p, self.Instant(), []
+        p.scan()
+        p._load(0)
+        length = p.module.duration
+        on_end = p._on_track_ended
+        p._on_track_ended = lambda stop: (ended.append(time.monotonic()), on_end(stop))
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out):
+            p.seek(length - 0.6)
+            p.play()
+            self.assertTrue(self.pump(5.0, until=lambda: ended))
+            p.stop()
+        written = out.frames / engine.SAMPLE_RATE
+        self.assertGreater(written, 0.3)
+        self.assertGreaterEqual(ended[0] - out.first, written + out.latency - 0.02)   # not before everything written has sounded
+        self.assertLess(ended[0] - out.first, written + out.latency + 0.5)
 
     def test_an_output_that_fails_stops_playback_and_says_so(self):
         """An output that stops taking audio (no sound server, a device unplugged) was taken for the song's end: the
