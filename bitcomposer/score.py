@@ -14,8 +14,8 @@ slides (Dxy) as swells, note delays (SDx) and retriggers (Qxy) as starts.
 Every note plays a flat envelope (GAIN direct, full) and ends on a cut, as
 a decoded note does: a preset's release tail (its sustain loop) is not
 played, as the SNES chip played none. Where the song uses echo, the melody,
-harmony and arp voices send to the chip's echo: the delay the nearest step
-of 16 ms to the generator's, up to the chip's 240 ms (the generator's
+harmony and arp voices send to the SNES chip's echo: the delay the nearest
+step of 16 ms to the generator's, up to the SNES chip's 240 ms (the generator's
 dotted eighths and quarters at a slow tempo ran longer); the generator's
 feedback; a mild low-pass filter. The bass and the drums stay dry, as they
 were. This bridge keeps the generator's grid; freeing it is phase 4's.
@@ -49,7 +49,7 @@ class _Pcm:
         self.pcm.frombytes(s.data[:len(s.data) - len(s.data) % 2])
         # A preset voice carries its loop as the module's SUSTAIN loop (held while the key is down; a note-off releases
         # into the tail after it). The SNES chip has one loop and a key-off ends the note, so with `sustain` that loop
-        # is the chip's: the written path asks for it. Read through the plain loop flag alone, every sustaining voice
+        # is the SNES chip's: the written path asks for it. Read through the plain loop flag alone, every sustaining voice
         # had gone out as a one-shot, a 48 ms square under the tune, pads that plucked, in every written render since
         # this bridge, the imports' too (2026-10-30). Classic's songs keep their one-shots as they are (a product choice).
         loop = (s.loop_start, s.loop_end) if s.loop else (s.sus_loop_start, s.sus_loop_end) if sustain and getattr(s, "sus_loop", False) else None
@@ -106,7 +106,7 @@ def of_song(song: dict) -> convert.Score:
     voices = [ch for ch in range(len(CHANNEL_ROLES)) if ch not in CH_ECHO_ALL]
     voice_of = {ch: i for i, ch in enumerate(voices)}
     pans = {ch: itf.DEFAULT_CHANNEL_PANS[ch] / 64 if ch < len(itf.DEFAULT_CHANNEL_PANS) else 0.5 for ch in voices}
-    # the echo, as the chip's
+    # the echo, as the SNES chip's
     use_echo = bool(info.get("echo"))
     delay_rows = ECHO_DELAYS.get(info.get("echo_delay"), 3) if use_echo else 0
     steps = max(1, min(15, round(delay_rows * row_s / ECHO_STEP))) if use_echo else 0

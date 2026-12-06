@@ -101,7 +101,7 @@ class Backend(QObject):
         self._tick = QTimer(self)
         self._tick.setInterval(100)             # the position, and the meters' levels
         self._tick.timeout.connect(self._update_position)
-        # PACKS: the packs on this machine, an import while one runs, an ADD
+        # LIBRARY: the packs on this machine, an import while one runs, an ADD
         # waiting for "replace?", and where voice previews are written.
         self._packs = []
         self._import = None
@@ -326,7 +326,7 @@ class Backend(QObject):
 
     def start(self):
         """After the window is up: the update check, off the main thread,
-        unless it is turned off (SET > PLAYER > UPDATES)."""
+        unless it is turned off (SET > UPDATES)."""
         if not self.player.check_updates:
             return
 
@@ -541,7 +541,7 @@ class Backend(QObject):
 
     @Slot()
     def getEmulator(self):
-        """PACKS: add the SNES emulator to this pipx install, through the
+        """LIBRARY: add the SNES emulator to this pipx install, through the
         update screen: pipx install --force bitcomposer[import] at this very
         version, then a restart. Asked for, never added by an update: where
         no wheel matches, pip would fail the whole update trying to build it."""
@@ -557,7 +557,7 @@ class Backend(QObject):
 
     @Slot(bool)
     def setPrereleases(self, on):
-        """SET > PLAYER > CANDIDATES: release candidates offered too. Turned
+        """SET > CANDIDATES: release candidates offered too. Turned
         on, the check runs again now; turned off, a candidate offered to a
         release player is withdrawn (on a candidate, they are its line)."""
         self.player.prereleases = bool(on)
@@ -593,7 +593,7 @@ class Backend(QObject):
             self._told_tray = True
             self._set_notice("still playing in the tray; quit from its menu")
 
-    # ── PACKS ──
+    # ── LIBRARY and SOUNDS ──
     def _load_packs(self):
         left_out = []                                       # packs whose pack file is broken: listed without them, said when new
         try:

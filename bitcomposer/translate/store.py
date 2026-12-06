@@ -15,9 +15,9 @@ from pathlib import Path
 
 SCHEMA = 5                           # 2: songs.loose; 3: songs.loop_*, form; 4: form.level; 5: samples.piece
 VERSION = "14"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
-# 14 (round 90): a voice doubling the tune or parallel with it for half its notes, stretch by stretch, is the melody's
                                      # 11: round 82's echo send a sample; 12: round 83's melodic kit pieces as voices; 13: round 89's second
-                                     # instruments as voices, and the pad on a drum-named sample no kit)
+                                     # instruments as voices, and the pad on a drum-named sample no kit; 14: round 90, a voice doubling
+                                     # the tune or parallel with it for half its notes, stretch by stretch, is the melody's)
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS form (song TEXT, idx INTEGER, label TEXT, bar INTEGER
 CREATE INDEX IF NOT EXISTS chords_song ON chords (song);
 """
 NOTE_FIELDS = 7                      # start and length in beats, midi (NaN: unpitched), level, pan, sample index (-1: noise), rate
-                                      # (the chip's pitch register as a note: 60 the sample at 32 kHz, 48 an octave under; NaN unknown)
+                                      # (the SNES chip's pitch register as a note: 60 the sample at 32 kHz, 48 an octave under; NaN unknown)
 
 
 def default_path() -> Path:

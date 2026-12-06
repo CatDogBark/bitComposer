@@ -14,6 +14,10 @@ on:
     branches: [main, dev]
   workflow_dispatch:
 
+# The tests read the repository and write nothing to it or to GitHub.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

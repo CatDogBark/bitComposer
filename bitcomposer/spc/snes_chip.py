@@ -7,7 +7,7 @@ IT module can carry of it is convert.py's question, and how is it_song.py's.
 The emulator (emu/src/dsp.rs) plays the SNES chip; this is the same
 hardware described for a converter, which needs answers the emulator's
 output does not give on its own: an envelope as a curve, a sample as the
-chip reads it, the echo's gain over one note, its colour after k trips.
+SNES chip reads it, the echo's gain over one note, its colour after k trips.
 """
 import cmath
 import math

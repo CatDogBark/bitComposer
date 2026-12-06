@@ -420,11 +420,11 @@ def split_second_instruments(song, roles, grid=None) -> dict:
     whose part (`roles`, assign's first reading of the whole channels) is a bass or a chord part (UNDER_THE_TUNE), the notes
     on a sample other than the one most of its pitched notes are on, carrying SECOND_SHARE of them and SECOND_NOTES or more,
     whose register is its own (median pitches SECOND_APART apart, or registers that do not overlap), move to a voice of
-    their own (SECOND_BASE + the channel, + 10 for a third), their chip notes with them (so the echo and vibrato readers see
+    their own (SECOND_BASE + the channel, + 10 for a third), their SNES chip notes with them (so the echo and vibrato readers see
     the voice); the channel keeps its main instrument, and assign reads the parts again, the second never setting the song's
     floor nor taking the lead. The readings keep the second's voice beside the counts (readings.Song.second_voices), not in
     them: the band a token describes is the channels' main instruments, and the second instrument's stretches await a word
-    of their own (a voice's instrument by stretch), since a voice of its own would ask the writer for a ninth chip voice in
+    of their own (a voice's instrument by stretch), since a voice of its own would ask the writer for a ninth SNES chip voice in
     the eight-channel songs that time-share one. FFVI changes instrument on 108 of
     its 381 pitched channels and in 61 of them the second plays in a register of its own; on a bass or chord channel that
     is a second function (Wild West's bass 28 to 80: a bass, then chords two octaves up), and the register word had spanned
@@ -471,7 +471,7 @@ def split_melodic_pieces(song, grid=None) -> dict:
     """A tune on the drum channel is a part (round 83): on each voice that would be a drum voice, the notes on a sample the
     namer called "other" (a tonal sample, no drum) struck on MELODIC_PITCHES pitches or more with no pitch holding
     MELODIC_SHARE of them, MELODIC_NOTES notes or more, move to a voice of their own (SPLIT_BASE + the channel, + 1 for a
-    second such sample), their chip notes with them (so the echo and vibrato readers see the voice); the drum voice keeps
+    second such sample), their SNES chip notes with them (so the echo and vibrato readers see the voice); the drum voice keeps
     its drums. FFVI: Wild West's blip on fifteen pitches beside its hat, Dancing Mad (part 5)'s rim on sixteen, Kefka's on
     eight, The Decisive Battle's on nine; the written kit had struck each on one note (round 75's most struck, round 79's
     degree). Returns {new voice: (channel, sample key, pitches)}."""

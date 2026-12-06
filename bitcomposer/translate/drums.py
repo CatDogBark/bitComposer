@@ -1,6 +1,6 @@
 """A drum sample named by its sound (stage 4 of docs/TRANSLATOR.md): kick,
 snare, hat or another sound, from the sample itself, not from where the
-game hits it. rhythm.py's drum figures and against.py's drum rows take the
+game hits it. The rhythm package's drum figures and against.py's drum rows take the
 names from here when the game's SPC files are at hand.
 
     python -m bitcomposer.translate.drums --score
@@ -359,7 +359,8 @@ def main(argv=None) -> int:
     from . import store
     ap = argparse.ArgumentParser(prog="python -m bitcomposer.translate.drums", description=__doc__.split("\n\n")[0])
     ap.add_argument("--score", action="store_true", help="name the generator's own drums and say how many come out right")
-    ap.add_argument("--db", help="the readings database (default: ~/.local/share/bitcomposer/readings.db)")
+    ap.add_argument("--db", help="the readings database (default: readings.db in the data folder: BITCOMPOSER_DATA_DIR, "
+                                 "else bitcomposer under XDG_DATA_HOME or ~/.local/share, bitComposer under LOCALAPPDATA on Windows)")
     ap.add_argument("--spc", metavar="DIR", help="the game folders' root, or one game's folder")
     ap.add_argument("--game", help="only this game's songs (the songs table's game)")
     args = ap.parse_args(argv)
