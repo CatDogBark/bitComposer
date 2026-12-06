@@ -34,16 +34,26 @@ class PlanTests(unittest.TestCase):
         for i, (bar, n, of, label) in enumerate(p.parts):
             if i:
                 self.assertEqual(bar, p.parts[i - 1][0] + p.parts[i - 1][1])
-            if of is not None:
-                self.assertLess(of, i)
-                self.assertEqual(n, p.parts[of][1])
-                self.assertEqual(label, p.parts[of][3])
+            self.assertIsNone(of)                             # with no table every part is new: the test below holds a repeat to its part
         self.assertEqual(len(p.chords), p.bars)
         self.assertTrue(all(c is not None for c in p.chords))
         self.assertEqual(sorted(p.plays), sorted(p.band))
         self.assertTrue(all(len(v) == p.bars for v in p.plays.values()))
         self.assertLessEqual(sum(p.voices.values()), whole.VOICES)
         self.assertTrue(any("assumed" in line for line in p.log))
+
+    def test_a_part_that_comes_back_is_as_long_as_the_part_it_repeats(self):
+        letters = tables.Table(("part",), "letters", votes=tables.SHARES).fit([tables.Unit(f"s{i}", "g", "A B A B C", {"part": "form"}) for i in range(3)])
+        p = whole.plan({"letters": letters}, seed=3, game="test")
+        self.assertEqual([(of, label) for _, _, of, label in p.parts], [(None, "A"), (None, "B"), (0, "A"), (1, "B"), (None, "C")])
+        for i, (bar, n, of, label) in enumerate(p.parts):
+            if i:
+                self.assertEqual(bar, p.parts[i - 1][0] + p.parts[i - 1][1])
+            if of is not None:
+                self.assertLess(of, i)
+                self.assertEqual(n, p.parts[of][1])
+                self.assertEqual(label, p.parts[of][3])
+        self.assertEqual(len(p.chords), p.bars)
 
     def test_the_form_follows_the_tables(self):
         songs = ("s", "t")                                   # two songs: a plan's draw passes over a level one song alone stands behind
@@ -831,8 +841,7 @@ class TokenWithTests(unittest.TestCase):
         got = whole.stretched_notes(1, own, [("with", "bass", 19, 0, 4)], written, {0, 2, 4, 5, 7, 9, 11}, 4, [])
         self.assertEqual(got, own)                                                                 # a struck stretch is written in place: never the line doubled
         from bitcomposer import written as written_mod
-        out = written_mod.compose_written(seed=42)                                                 # a song on Dancing Mad (part 5)'s token
-        self.assertEqual(out["plan"].token_song, "3b5f8b7c0e3c11a4bf37")
+        _, out = support.written_where(lambda o: o["plan"].token_song == "3b5f8b7c0e3c11a4bf37", start=42, tries=400)   # a song on Dancing Mad (part 5)'s token
         part = out["written"]["accompaniment"]
         self.assertTrue(any(l.startswith("voice 2 struck with the bass's line at +5 in bars 1-18") for l in part.log), part.log[-6:])
         at = {round(n[0] * 12) for n in out["written"]["bass"].notes}
@@ -3371,6 +3380,8 @@ class OwnSectionLevelsTests(unittest.TestCase):
         self.assertTrue(whole.tokens_say_levels(mk("bass=" + ":".join(fields) + " melody=main:64-84:0.9:1:0.7 top=0.30 tempo=medium")))
         self.assertFalse(whole.tokens_say_levels(mk("bass=half:36-44:0.9:1:1.0 melody=main:64-84:0.9:1:0.7 top=0.30 tempo=medium")))   # counted before the word
         self.assertFalse(whole.tokens_say_levels(None))
+        self.assertTrue(whole.tokens_say_levels(mk("bass=" + ":".join(fields + ["later"]) + " melody=main:64-84:0.9:1:0.7 top=0.30 tempo=medium")))   # read under its name: a field after it does not hide it
+        self.assertFalse(whole.tokens_say_levels(mk("bass=half:36-44:0.9:1:vA0.4+B1.0 melody=main:64-84:0.9:1:0.7 top=0.30 tempo=medium")))   # the same text in another field's place is not the field
 
     def test_a_part_takes_its_token_songs_levels_by_the_forms_letters(self):
         parts = [(0, 4, None, "A"), (4, 4, None, "B"), (8, 4, 1, "B"), (12, 4, None, "C")]
@@ -3910,8 +3921,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in said.items() if "|b" in k}, {"t|b0": "+8", "t|b1": "+0", "t|b2": "+5", "t|b3": "+0"})
         self.assertEqual(whole.own_answers(models, koltz, "no such word"), {})
         self.assertEqual(whole.own_answers(models, None, rhythm.KIT_PLACES), {})
-        plan = whole.plan(models, 70)                                                              # a song on Mt. Koltz's token
-        self.assertEqual(plan.token_song, koltz)
+        plan = whole.plan(models, support.first_seed(lambda seed: whole.plan(models, seed).token_song == koltz, start=70))   # a song on Mt. Koltz's token
         self.assertEqual(plan.kit_places["t"], {k.partition("|")[2]: int(v) for k, v in said.items()})
         self.assertEqual([whole.kit_place_offset(plan, "tom", at) for at in (0.0, 1.0, 2.0, 3.0, 4.0, 4.5, 6.0, 5.25)], [8, 0, 5, 0, 8, 8, 5, 0])
         self.assertEqual(whole.kit_place_offset(plan, "tom2", 0.0), 0)               # a slot's second sample plays its own rate
@@ -4986,7 +4996,8 @@ class NewTablesTests(unittest.TestCase):
         self.assertEqual(tokens[-1], "tempo=medium:120")                                            # the song's tempo class rides last (round 54), its own tempo with it (round 137)
         self.assertTrue(tokens[-2].startswith("top="), tokens)                                      # the loudest part's level before it (round 59; loud= where measured)
         tokens = [t for t in tokens if not t.startswith(("tempo=", "top=", "loud=", "key="))]
-        self.assertEqual([t.split(":")[4] if t.count(":") > 4 else t.split(":")[-1] for t in tokens if not t.startswith(("shapes=", "quals=", "form=", "cycle=", "struck=", "turns=", "pulse=", "rubs=", "keeps=", "follows=", "song="))], ["1.0", "0.5", "0.8"])   # bass, drums, melody: shares of the loudest (the song-level shapes=, quals= and form= fields aside, rounds 112, 127 and 113)
+        parts, _ = rhythm.token_words(" ".join(tokens))                                             # the reader's own split: whatever is not a word of the song (rhythm.SONG_WORDS) is a part
+        self.assertEqual([(part, rhythm.PartFields(fields).level) for part, fields in parts], [("bass", "1.0"), ("drums", "0.5"), ("melody", "0.8")])   # shares of the loudest
         self.assertTrue(tokens[0].startswith("bass=") and tokens[0].count(":") >= 8 and tokens[0].split(":")[4] == "1.0", tokens)   # weight:register:sounded share:voices:level:::sample:habit (a period field after, round 106)
         self.assertTrue(tokens[1].startswith("drums=:::Kc:0.5:::") and tokens[1].split(":")[8].endswith("+mixed") and tokens[1].split(":")[7].startswith("K="), tokens)   # level, kit, habit                             # the drums keep a level, then their habit (round 62)
         s.levels = {}
@@ -5450,7 +5461,7 @@ class NewTablesTests(unittest.TestCase):
         self.assertEqual(rhythm.voice_level_shares(s, "accompaniment"), ["1.3", "2.5"])           # the busiest first; uncapped since round 51 (the cap 4.0)
         self.assertIsNone(rhythm.voice_level_shares(s, "bass"))                                      # one voice
         self.assertEqual([u.outcome for u in rhythm.layer_level_units([s])], ["1.3"])               # the word's own unit is the first share
-        tokens = [t for t in rhythm.balance_units([s])[0].outcome.split() if not t.startswith(("tempo=", "top=", "loud=", "struck=", "turns=", "pulse=", "rubs=", "keeps=", "follows=", "song="))]
+        tokens = [f"{part}={fields}" for part, fields in rhythm.token_words(rhythm.balance_units([s])[0].outcome)[0]]   # the parts, by the reader's own split
         self.assertTrue(tokens[0].startswith("accompaniment=") and ":3:0.8:1.3@" in tokens[0] and "/2.5@" in tokens[0], tokens)   # each voice beyond the line: level@sample@note share (round 65)
         self.assertTrue(tokens[1].startswith("bass=") and tokens[1].split(":")[5] == "", tokens)     # one voice: no layer field
         self.assertTrue(tokens[2].startswith("drums=:::Kc:0.5:::"), tokens)   # the kit's channel (round 87)
@@ -5942,7 +5953,7 @@ class NewTablesTests(unittest.TestCase):
             self.skipTest("the drums left out of this seed's textures")
         self.assertEqual(p.extras["drums"]["kit_holds"], {"K": 0.5, "o": 0.25})                 # the snare's slot carries a note and no hold
         self.assertEqual(p.extras["drums"]["kit_pitches"], {"S": 56, "o": 62})
-        self.assertEqual(p.extras["drums"]["kit_rates"], {"K": 48})                              # the kick's slot: the chip's rate, an octave under
+        self.assertEqual(p.extras["drums"]["kit_rates"], {"K": 48})                              # the kick's slot: the SNES chip's rate, an octave under
         self.assertEqual(whole.kit_piece_rate(p, "kick"), 48); self.assertIsNone(whole.kit_piece_rate(p, "rim"))
         self.assertEqual(whole.kit_piece_hold(p, "kick"), 0.5)
         self.assertEqual(whole.kit_piece_hold(p, "rim"), 0.25)                                    # the "o" slot's sample
@@ -6154,7 +6165,7 @@ class NewTablesTests(unittest.TestCase):
                 self.assertAlmostEqual(q.ceilings[role], top, places=2)
 
     def test_the_echo_is_the_games_own_drawn_on_its_own_stream(self):
-        """Round 70: with an `echo` word the written song's echo is the counted triple (volume of full, delay as the chip's
+        """Round 70: with an `echo` word the written song's echo is the counted triple (volume of full, delay as the SNES chip's
         nearest step, feedback) with the parts that send and the parts that stay dry, drawn once on the song's own echo
         stream (whole:SEED:echo), in place of score.ECHO_WET 0.4 and the generator's delay names; a part the word's song
         lacked keeps the writer's old rule (the upper parts send); a word whose song sent nothing leaves the song dry;
@@ -6176,16 +6187,23 @@ class NewTablesTests(unittest.TestCase):
         self.assertEqual(whole.echo_word({"echo": tables.Table(("part",), "echo", votes=tables.SHARES).fit([unit("0.00:0:0.00:-:bass+melody", i) for i in range(3)])},
                                          whole.plan({}, 1, "g"), random.Random(1)), None)         # the song sent nothing: dry
         self.assertEqual(whole.echo_word({"echo": tables.Table(("part",), "echo", votes=tables.SHARES).fit([unit("0.20:250:0.78:melody:-", i) for i in range(3)])},
-                                         whole.plan({}, 1, "g"), random.Random(1))["seconds"], 15 * 0.016)   # the chip's longest step
+                                         whole.plan({}, 1, "g"), random.Random(1))["seconds"], 15 * 0.016)   # the SNES chip's longest step
         self.assertIsNone(whole.echo_word({}, p, random.Random(1)))
         out = whole.compose({"echo": t}, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False)
         self.assertEqual(out["echo"]["word"], "0.20:80:0.78:bass+melody:accompaniment+drums")
-        first, voices = out["first"], out["plan"].voices
+        from bitcomposer import vocabularies
+        models = dict(vocabularies.load("default"))             # a whole song, so that there are parts to hold to the word: on the echo
+        models["echo"] = t                                      # table alone the plan has no band and the score no note
+        song = whole.compose(models, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False)
+        first, voices, checked = song["first"], song["plan"].voices, []
         for role, start in first.items():
-            mine = [n for n in out["score"].notes if start <= n.voice < start + voices[role]]
-            if mine:
-                self.assertEqual({n.echo for n in mine}, {whole.sends_to_echo(out["echo"], role)}, role)
-                self.assertEqual({n.echo_volume for n in mine if n.echo}, {(0.2, 0.2)} if any(n.echo for n in mine) else set(), role)
+            mine = [n for n in song["score"].notes if start <= n.voice < start + voices.get(role, 1)]
+            if not mine or (role == R.DRUMS and song["plan"].extras.get(R.DRUMS, {}).get("kit_echo") is not None):
+                continue                                        # a kit whose token marks its pieces sends by the piece (round 82), not by the part
+            checked.append(role)
+            self.assertEqual({n.echo for n in mine}, {whole.sends_to_echo(song["echo"], role)}, role)
+            self.assertEqual({n.echo_volume for n in mine if n.echo}, {(song["echo"]["wet"],) * 2} if any(n.echo for n in mine) else set(), role)
+        self.assertTrue(checked, first)                         # the sends and the dry parts were checked on a part or more
         dry = whole.compose({"echo": t}, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False, echo=None)
         self.assertIsNone(dry["echo"])
         habit = whole.compose({}, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False)   # no word: the sound set's habits
@@ -6604,7 +6622,7 @@ class TonalKitPieceTests(unittest.TestCase):
 class ChordPartVoicesTests(unittest.TestCase):
     """The chord parts' voices settled once every part is written (whole.settle_chord_parts)."""
 
-    LATER = ("struck=", "turns=", "pulse=", "rubs=", "keeps=", "follows=", "song=")   # the words rounds 159 to 172 put after every other word, in their order
+    LATER = tuple(word + "=" for word in rhythm.SONG_WORDS[rhythm.SONG_WORDS.index("struck"):])   # the words rounds 159 to 172 put after every other word, in their order: struck= to song=
 
     @staticmethod
     def a_plan(chords, parts=None, tonic=0, mode="major"):
@@ -7206,6 +7224,61 @@ class ChordPartVoicesTests(unittest.TestCase):
         self.assertEqual([n[0] for n in whole.keep_voice_pace(plan, 4, R.ACCOMP, notes, 3)[0] if n[3] == 1], [0.5, 4.5, 8.5])
         plan.layer_onsets = {R.ACCOMP: {1: {"C": (1.0, None)}}}                                    # nothing said of these parts: left
         self.assertEqual(whole.keep_voice_pace(plan, 4, R.ACCOMP, notes, 3), (notes, ""))
+
+
+class TokenUnpackTests(unittest.TestCase):
+    """The plan takes the token's facts as locals in one long assignment (plan._plan_once), a name a fact: a pair out of
+    step there would bind one fact under another's name with no error."""
+
+    def test_the_plan_takes_each_fact_under_its_own_name(self):
+        import ast
+        import inspect
+        from bitcomposer.translate.whole import token as token_mod
+        import importlib
+        plan_mod = importlib.import_module("bitcomposer.translate.whole.plan")
+        made = [n for n in ast.walk(ast.parse(inspect.getsource(token_mod.read_token)))
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "Token"]
+        self.assertEqual(len(made), 1)
+        facts = [k.arg for k in made[0].keywords]
+        self.assertEqual(len(facts), len(set(facts)))
+        for k in made[0].keywords:                              # read_token hands each fact over under its own name
+            self.assertIsInstance(k.value, ast.Name)
+            self.assertEqual(k.value.id, k.arg)
+        taken = [n for n in ast.walk(ast.parse(inspect.getsource(plan_mod)))
+                 if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple) and len(n.value.elts) > 20
+                 and all(isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "tok" for e in n.value.elts)]
+        self.assertEqual(len(taken), 1)                         # the one assignment
+        names = [e.id for e in taken[0].targets[0].elts]
+        attrs = [e.attr for e in taken[0].value.elts]
+        self.assertEqual(names, attrs)                          # each local is the fact of its own name, in the same place
+        self.assertEqual(sorted(attrs), sorted(facts))          # and every fact the token holds is taken, none twice
+
+
+class SectionAliasTests(unittest.TestCase):
+    """A section of whole, writer or rhythm names another section `<section>_mod`. The packages also give some of those
+    names to functions (whole.plan, writer.upper, rhythm.cells), so a section loaded after that, by `from . import plan
+    as plan_mod`, would take the function for the section and fail only when it came to use it. What keeps the order is
+    which section imports which: an import that looks unused may be what loads a section in time (render's of measures)."""
+
+    def test_a_sections_name_for_another_section_is_the_section(self):
+        import subprocess
+        import sys
+        code = ("import importlib, inspect, pkgutil, sys\n"
+                "importlib.import_module(sys.argv[1])\n"
+                "bad = []\n"
+                "for name in ('whole', 'writer', 'rhythm'):\n"
+                "    package = importlib.import_module('bitcomposer.translate.' + name)\n"
+                "    for m in pkgutil.iter_modules(package.__path__):\n"
+                "        if m.name.startswith('__'):\n"
+                "            continue\n"
+                "        section = importlib.import_module(package.__name__ + '.' + m.name)\n"
+                "        bad += [f'{section.__name__}.{k}' for k, v in vars(section).items() if k.endswith('_mod') and not inspect.ismodule(v)]\n"
+                "print(' '.join(bad))\n")
+        for first in ("bitcomposer.written", "bitcomposer.translate.whole", "bitcomposer.translate.whole.measures", "bitcomposer.translate.whole.render",
+                      "bitcomposer.translate.whole.token", "bitcomposer.translate.writer.tune", "bitcomposer.translate.rhythm.form",
+                      "bitcomposer.translate.harness"):   # whichever module a program loads first
+            done = subprocess.run([sys.executable, "-c", code, first], capture_output=True, text=True, cwd=support.ROOT)
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, ""), (first, done.stderr[-300:]))
 
 
 if __name__ == "__main__":

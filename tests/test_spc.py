@@ -159,6 +159,47 @@ class Snapshots(unittest.TestCase):
         t = spc.read(self.make(tags=bytes(tags))).tags
         self.assertEqual((t.binary, t.date, t.length_s, t.fade_ms, t.artist), (True, "2026-10-18", 95, 8000, "Artist"))
 
+    def test_a_space_inside_a_tag_s_number(self):
+        # text-format numbers are digits padded with NULs or spaces, so "1 2" passes as text and is no number: an
+        # SPCError like any other fault of the file (it was a ValueError: a traceback from the command line)
+        base = (b"Battle Theme".ljust(32, b"\0") + b"Some Game".ljust(32, b"\0") + b"dumper".ljust(16, b"\0")
+                + b"".ljust(32, b"\0") + b"10/18/2026\0")
+        for length, fade, what in ((b"1 2", b"10000", "length"), (b"120", b"10 00", "fade")):
+            data = self.make(tags=base + length + fade + b"Composer".ljust(32, b"\0"))
+            with self.assertRaisesRegex(spc.SPCError, f"tag's {what} is not a number"):
+                spc.read(data, "song.spc")
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "song.spc")
+                with open(path, "wb") as fh:
+                    fh.write(data)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(spc_main([path]), 1)
+            self.assertIn("is not a number", err.getvalue())
+        padded = self.make(tags=base + b" 95" + b"8000\0" + b"Composer".ljust(32, b"\0"))
+        self.assertEqual((spc.read(padded).tags.length_s, spc.read(padded).tags.fade_ms), (95, 8000))   # padding is no fault
+
+    def test_notes_names_a_note_keyed_at_pitch_0(self):
+        # the driver keys voice 0 with its pitch at 0 and writes the pitch 12 ms later (EarthBound sweeps up from 0):
+        # --notes lists it at the pitch written, where naming it at 0 was a math domain error (the run is stood in for)
+        from unittest import mock
+        from bitcomposer.spc import emulate, notes
+        sample = block(10, 0, [5, 5, 5, 5, -5, -5, -5, -5] * 2) + block(10, 0, [5, 5, 5, 5, -5, -5, -5, -5] * 2, loop=True, end=True)
+        data = snapshot_bytes({0x1000: (0x0400).to_bytes(2, "little") + (0x0409).to_bytes(2, "little"), 0x0400: sample},
+                              {spc.DIR: 0x10, 0x00: 50, 0x01: 50})
+        writes = [emulate.Write(1000, notes.KON, 0x01), emulate.Write(1000 + int(0.012 * emulate.CLOCK), 0x03, 0x10)]
+        run = emulate.Run(writes=writes, keyons=[], seconds=0.5, instructions=0, audio=None)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sweep.spc")
+            with open(path, "wb") as fh:
+                fh.write(data)
+            out = io.StringIO()
+            with mock.patch.object(emulate, "run", lambda *a, **k: run), contextlib.redirect_stdout(out):
+                self.assertEqual(spc_main([path, "--notes"]), 0)             # the command line docs/SPC-IMPORT.md gives
+        text = out.getvalue()
+        self.assertIn("1 notes", text)
+        self.assertIn("voice 0  sample   0  B6 +21c", text)               # named on its sample's measured pitch, at 0x1000
+
     def test_not_an_spc(self):
         with self.assertRaises(spc.SPCError):
             spc.read(b"RIFF....WAVE")

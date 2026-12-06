@@ -98,11 +98,11 @@ class WrittenSongTests(unittest.TestCase):
     def test_a_written_song_names_its_echo_and_master_channels(self):
         """The module's message says which channels are each sending voice's echo repeats and which is the master
         volume's (counted from 1), so a player can silence a voice with its echo and leave the master playing."""
-        out = written.compose_written(seed=5)
+        _, out = support.written_where(lambda o: any(n.echo for n in o["score"].notes), start=5)   # a song whose band sends to the echo
         with tempfile.TemporaryDirectory() as d:
             song = convert.render(out["score"], os.path.join(d, "s.it"))
         echoes, channels = song["info"]["echo_channels"], song["info"]["channels"]
-        self.assertTrue(echoes)                                # this seed's band sends to the echo
+        self.assertTrue(echoes)
         lines = song["message"].split("\r")
         said = ", ".join(f"{v + 1}={chs[0] + 1}-{chs[-1] + 1}" for v, chs in sorted(echoes.items()))
         self.assertEqual(lines[-2:], [f"echo channels: {said}", f"master channel: {channels}"])
@@ -137,6 +137,39 @@ class WrittenSongTests(unittest.TestCase):
             raw = open(path, "rb").read()
             self.assertEqual(raw[:4], b"IMPM")
             self.assertIn(info["title"].encode("latin-1"), raw[:30])
+
+    def test_options_only_classic_reads_are_named_for_a_written_song(self):
+        """A written song reads of Classic's options only --echo off; the others were dropped without a word. One line on
+        stderr names those given, the same song is written with the same exit, and under --classic nothing is said."""
+        import subprocess
+        import sys
+        from bitcomposer.cli import unread_note
+        parser = build_parser()
+        for argv in ([], ["-s", "3"], ["--echo", "off"], ["--pack", "ffvi", "-o", "x.it", "-n", "2", "-v", "--bare"],
+                     ["--pack-file", "p.json", "--name", "timestamp", "--prefix", "a", "--suffix", "b", "-d", "d"]):
+            self.assertIsNone(unread_note(parser, argv), argv)
+        for argv, said in ((["--tempo", "fast", "--sound", "chip"], "--tempo, --sound; --classic reads them"),
+                           (["--tempo", "random"], "--tempo; --classic reads it"),                 # given at its default: given
+                           (["--echo", "on", "-s", "4", "--no-fills", "--score"], "--no-fills, --echo on, --score; --classic reads them"),
+                           (["--lead-shift", "0", "--keys", "moving", "--echo-wet", "wet"], "--echo-wet, --lead-shift, --keys;")):
+            self.assertIn(f"bitcomposer: a written song does not read {said}", unread_note(parser, argv) or "", argv)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as d:
+            def run(*argv):
+                return subprocess.run([sys.executable, "-m", "bitcomposer", *argv], cwd=root, capture_output=True, text=True,
+                                      timeout=600, env=dict(os.environ, PYTHONPATH=root))
+            plain = run("-s", "3", "-o", os.path.join(d, "plain.it"))
+            given = run("-s", "3", "--tempo", "fast", "--sound", "chip", "-o", os.path.join(d, "given.it"))
+            classic = run("--classic", "--tempo", "fast", "-s", "3", "-o", os.path.join(d, "classic.it"))
+            self.assertEqual((plain.returncode, given.returncode, classic.returncode), (0, 0, 0), given.stderr[-2000:])
+            self.assertNotIn("does not read", plain.stderr + classic.stderr)
+            self.assertEqual([line for line in given.stderr.splitlines() if "does not read" in line],
+                             ["bitcomposer: a written song does not read --tempo, --sound; --classic reads them"])
+            with open(os.path.join(d, "plain.it"), "rb") as a, open(os.path.join(d, "given.it"), "rb") as b:
+                self.assertEqual(a.read(), b.read())
+        help_text = parser.format_help()
+        self.assertNotIn("the options above are its", help_text)
+        self.assertNotIn("Overrides --style and --pack", help_text)
 
 
     def test_a_title_takes_its_keys_mood(self):
@@ -176,6 +209,25 @@ class WrittenSongTests(unittest.TestCase):
             pitches = [int(round(n[2])) for n in sorted(notes)]
             self.assertEqual((int(said.group(1)), int(said.group(2))),
                              (sum(a == b for a, b in zip(pitches, pitches[1:])), len(pitches) - 1), seed)
+
+    def test_a_written_plan_goes_into_json(self):
+        """Plan.to_json, the plan's record tools/whole.py writes beside each song: the drums' pieces tuned to the key
+        (kit_tuned, round 79) and the slots held as tonal (tonal_slots, round 77) are sets, and json.dump had raised on
+        them and left the record cut short. A set goes in as a sorted list, the same whatever Python's hash seed, and the
+        plan itself keeps its sets."""
+        import json
+        from bitcomposer.translate import roles as R
+        carried = 0
+        for seed in (3, 9, 11):                                         # 3 and 9 tune a kit piece; 9 and 11 hold a slot as tonal
+            p = written.compose_written(seed=seed)["plan"]
+            sets = {k: v for k, v in p.extras.get(R.DRUMS, {}).items() if isinstance(v, set)}
+            carried += len(sets)
+            d = json.loads(json.dumps(p.to_json()))
+            self.assertEqual((d["seed"], d["form"], d["chords"]), (seed, p.letters, p.names))
+            for k, v in sets.items():
+                self.assertEqual(d["extras"][R.DRUMS][k], sorted(v), (seed, k))
+                self.assertIsInstance(p.extras[R.DRUMS][k], set)
+        self.assertGreaterEqual(carried, 4, "these seeds' plans no longer carry the sets this test is for: choose seeds whose do")
 
 
 class LibraryVocabularyTests(unittest.TestCase):
@@ -231,6 +283,38 @@ class LibraryVocabularyTests(unittest.TestCase):
         out = written.compose_written("default", None, 3, pack_file=folder / "pack.json")
         self.assertEqual(out["sounds"], "test_quest")
 
+    def test_each_pack_is_read_once_a_question(self):
+        """The listing had read every library pack twice for the names and twice again for each fact of each name (its
+        label, its songs, whether it is ready), and an imported game's pack file carries its tables, megabytes of them;
+        the command line and the player read the names for every parser they build. Each pack file is read once a call
+        now, and nothing is kept between calls, so a pack changed since is read as it is."""
+        import json
+        from pathlib import Path
+        from bitcomposer.packs import library
+        tables = {"source": {"game": "Test", "label": "Test Game", "songs": 50}, "tables": {"t": {}}}
+        for name, extra in (("alpha", {"bitcomposer_pack": 2, "tables": tables}), ("beta", {"bitcomposer_pack": 2, "tables": tables}),
+                            ("gamma", {"bitcomposer_pack": 1})):
+            (library.packs_dir() / name).mkdir(parents=True)
+            (library.packs_dir() / name / "pack.json").write_text(json.dumps({"name": name, "label": name.title(), "palette": "snes", **extra}))
+        reads = []
+        real = Path.read_text
+
+        def counted(path, *args, **kwargs):
+            if path.name == "pack.json":
+                reads.append(path.parent.name)
+            return real(path, *args, **kwargs)
+        with mock.patch.object(Path, "read_text", counted):
+            for ask in (vocabularies.listing, vocabularies.names, lambda: vocabularies.raw("pack:alpha"),
+                        lambda: vocabularies.label("pack:beta"), lambda: vocabularies.ready("pack:alpha")):
+                reads.clear()
+                ask()
+                self.assertEqual(sorted(reads), ["alpha", "beta", "gamma"], ask)
+        listed = {v["name"]: v for v in vocabularies.listing()}
+        self.assertEqual((listed["pack:alpha"]["label"], listed["pack:alpha"]["songs"], listed["pack:alpha"]["ready"]), ("Alpha", 50, True))
+        changed = dict(tables, source=dict(tables["source"], songs=3))                 # a pack changed between calls is read as it is now
+        (library.packs_dir() / "alpha" / "pack.json").write_text(json.dumps({"name": "alpha", "palette": "snes", "bitcomposer_pack": 2, "tables": changed}))
+        self.assertEqual((vocabularies.songs("pack:alpha"), vocabularies.ready("pack:alpha")), (3, False))
+
 
 class ImportCountsAVocabularyTests(unittest.TestCase):
     """What an import does after the pack is written (pack._make): the game's tables into the pack as format 2 and the
@@ -285,9 +369,10 @@ class SustainedVoicesTests(unittest.TestCase):
             self.assertNotIn(name, samples.SAMPLE_ENVELOPES)
         self.assertEqual(bit.PACK["voices"]["lead"].count("bit_square"), 1)
         with mock.patch.object(written, "OWN_VOICES", False):   # the first set: the voices that took its place carry each game sample's own envelope
-            out = written.compose_written(seed=68555, pack="bit")   # a band with a kit (seed 68554 lost its drums when round 98 moved its loop point and the plan's draws after it)
+            _, out = support.written_where(lambda o: "drums" in whole.voice_map(o["plan"], o["written"]), start=68555, pack="bit")   # a band with a kit
         first = whole.voice_map(out["plan"], out["written"])
-        drums = set(range(first["drums"], first["drums"] + out["plan"].voices.get("drums", 1))) if "drums" in first else set()
+        drums = set(range(first["drums"], first["drums"] + out["plan"].voices.get("drums", 1)))
+        self.assertTrue(any(n.voice in drums for n in out["score"].notes) and any(n.voice not in drums for n in out["score"].notes))   # both kinds are there to check
         for n in out["score"].notes:
             if n.voice in drums:
                 self.assertEqual((n.adsr, n.gain), ((0, 0), 0x7F), "a drum stays flat")
@@ -296,9 +381,9 @@ class SustainedVoicesTests(unittest.TestCase):
 
     def test_a_written_song_s_sustaining_voices_loop_in_the_module(self):
         """The render carries each voice's loop into the module: a sustaining voice's sample loops (the preset's sustain
-        loop, the chip's one loop), a one-shot's does not, and the file on disk says the same. Every written render had
+        loop, the SNES chip's one loop), a one-shot's does not, and the file on disk says the same. Every written render had
         gone out with no looped sample, the imports' too (2026-10-30)."""
-        out = written.compose_written(seed=68555, pack="bit")   # a band with a kit (seed 68554 lost its drums when round 98 moved its loop point and the plan's draws after it)
+        _, out = support.written_where(lambda o: "drums" in whole.voice_map(o["plan"], o["written"]), start=68555, pack="bit")   # a band with a kit
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "song.it")
             song = convert.render(out["score"], path)

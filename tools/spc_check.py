@@ -67,12 +67,17 @@ companies' games shares 0.26 to 0.5 with Nintendo's own, and Square's two
 drivers 0.17: a share says the code has a common ancestor, the traits whether
 it behaves alike. It needs neither the emulator nor libopenmpt.
 
-Needs the emulator (bitcomposer-emu, CONTRIBUTING.md) and libopenmpt.
+Needs the emulator (bitcomposer-emu, CONTRIBUTING.md) and libopenmpt, and
+numpy for the measures (voice, sweep); traits, doc, family and report run
+without numpy.
 docs/SPC-IMPORT.md records what these measurements found.
 """
+from __future__ import annotations           # the annotations name numpy's types, imported only where it is used
+
 import argparse
 import array
 import ctypes
+import functools
 import glob
 import json
 import math
@@ -83,8 +88,6 @@ import time
 import traceback
 from collections import defaultdict
 from multiprocessing import Pool
-
-import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -205,10 +208,13 @@ def render_channels(song: dict, keep: set, seconds: float) -> array.array:
 
 # Measures ------------------------------------------------------------------
 # numpy for the arithmetic (a song's measures took ~19 s in plain Python and
-# take a fraction of a second); the tools and tests need it, the package not.
+# take a fraction of a second); the measures and their tests need it, the
+# package not. It is imported where it is used, so the rest of the tool (and
+# the tests of it) runs without it.
 
 def _f(x) -> np.ndarray:
     """Samples as float64: an array('h') from a render, a list, or an ndarray."""
+    import numpy as np
     if isinstance(x, np.ndarray):
         return x.astype(np.float64, copy=False)
     if isinstance(x, array.array):
@@ -243,6 +249,7 @@ def contour(side, w: int = WINDOW) -> np.ndarray:
     """RMS in w-sample windows, from every sample: a stride lands on the same
     points of a loop whose period it divides (a BRR loop of 8 or 16 samples
     read every fourth sample measured a softened square 4 dB low)."""
+    import numpy as np
     x = _windows(side, w)
     return np.sqrt((x * x).mean(axis=1)) if len(x) else np.zeros(0)
 
@@ -268,6 +275,7 @@ def active_sides(stereo) -> tuple[int, ...]:
 def gap_db(rc, ic) -> float | None:
     """The median gap in dB between two contours, over the windows where the
     original (rc) sounds."""
+    import numpy as np
     rc, ic = _f(rc), _f(ic)
     n = min(len(rc), len(ic))
     rc, ic = rc[:n], ic[:n]
@@ -296,16 +304,21 @@ def compare(ref, it, sides=(0, 1)) -> dict:
             "level": rms(it) / r if r else None}
 
 
-_WIN = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(N) / N)
+@functools.lru_cache(maxsize=None)
+def _hann():
+    """The Hann window a spectrum's frames are taken through, N samples."""
+    import numpy as np
+    return 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(N) / N)
 
 
 def spectrum(side) -> np.ndarray:
     """The averaged power spectrum (N/2 bins), a Hann frame every WINDOW samples."""
+    import numpy as np
     x = _f(side)
     starts = np.arange(0, max(0, len(x) - N), WINDOW)
     if not len(starts):
         return np.zeros(N // 2)
-    frames = x[starts[:, None] + np.arange(N)] * _WIN
+    frames = x[starts[:, None] + np.arange(N)] * _hann()
     return (np.abs(np.fft.rfft(frames, axis=1)[:, :N // 2]) ** 2).sum(axis=0)
 
 
@@ -313,6 +326,7 @@ def tone(ref, it, sides=(0, 1), lo_hz: int = 100, hi_hz: int = 12000) -> float |
     """The correlation of the averaged log spectra over `sides`: the timbre, whatever its timing."""
     if not sides:
         return None
+    import numpy as np
     ref, it = _f(ref), _f(it)
     lo, hi = int(lo_hz * N / RATE), int(hi_hz * N / RATE)
     a = np.concatenate([np.log10(1e-9 + spectrum(ref[c::2])[lo:hi]) for c in sides])
@@ -335,6 +349,7 @@ def echo_split(snap, voice: int, seconds: float, solo=None) -> tuple[np.ndarray,
     """The original's dry sound and echo for a voice, interleaved stereo: its
     own output, tapped, times its volumes and the master volume as the driver
     wrote them, and its solo output less that."""
+    import numpy as np
     run = emulate.run(snap, seconds, taps=1 << voice)
     solo = solo if solo is not None else emulated(snap, seconds, voice)
     out = np.frombuffer(solo, dtype=np.int16).astype(np.int64) if isinstance(solo, array.array) \
@@ -501,7 +516,7 @@ def measure(path: str) -> dict:
         song = convert.convert(snap, None, it_path)
         info = song["info"]
         rec.update({k: info.get(k) for k in ("notes", "samples", "instruments", "baked", "bakes", "unbaked", "off_keys",
-                                             "repeats", "row_hz", "on_ticks", "seconds", "channels")})
+                                             "repeats", "row_hz", "on_ticks", "seconds", "channels", "cut")})
         rec["size"] = os.path.getsize(it_path)
         unfaded = info["seconds"] - info.get("fade", 0.0)
         secs = min(_SECONDS, unfaded if unfaded > 1 else info["seconds"])
@@ -599,7 +614,7 @@ def song_traits(path: str) -> dict:
     snap = spc.read(path)
     t = snap.tags
     run = emulate.run(snap, min(60.0, float(t.length_s or 60)))
-    ns = [n for n in notes.decode(snap, run.writes, keyons=run.keyons) if n.pitch or n.noise]
+    ns = notes.played(snap, run.writes, keyons=run.keyons)
     hz, aligned = convert.tick_rate(snap, run.writes)
     e = echo_settings(snap, run.writes, int(run.seconds * emulate.CLOCK))
     masters, since = defaultdict(int), 0                     # each master volume weighed by how long it holds
@@ -1028,10 +1043,11 @@ def cmd_report(args) -> int:
     for r in sorted(scored, key=lambda r: r["contour"])[:args.top]:
         print(f"  contour {r['contour']:5.2f}  gap {_fmt(r['gap_db'], '4.1f')} dB  level {r['level']:4.2f}  {r['game']}/{r['song']}")
     limits = [r for r in ok if (r.get("instruments") or 0) >= convert.MAX_INSTRUMENTS or (r.get("samples") or 0) >= 255
-              or r.get("unbaked") or r.get("off_keys")]
-    print(f"\nAt an IT limit, with pitch-modulated notes left unbaked, or notes off IT's keys: {len(limits)}")
+              or r.get("unbaked") or r.get("off_keys") or r.get("cut")]
+    print(f"\nAt an IT limit, with pitch-modulated notes left unbaked, notes off IT's keys, or cut short by IT's patterns: {len(limits)}")
     for r in limits:
-        print(f"  {r['game']}/{r['song']}: {r['instruments']} instruments, {r['samples']} samples, {r['unbaked']} unbaked, {r.get('off_keys') or 0} off the keys")
+        print(f"  {r['game']}/{r['song']}: {r['instruments']} instruments, {r['samples']} samples, {r['unbaked']} unbaked, {r.get('off_keys') or 0} off the keys"
+              + (f", {r['cut']:.1f} s past IT's patterns left out" if r.get("cut") else ""))
     if silent:
         print("\nNear-silent in the emulator: " + ", ".join(f"{r['game']}/{r['song']}" for r in silent))
     for r in failed:

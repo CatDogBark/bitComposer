@@ -1,5 +1,5 @@
 """The counts across games (stage 4 of docs/TRANSLATOR.md): per game, the
-headline numbers of the harmony and rhythm counts (vocab.py, rhythm.py),
+headline numbers of the harmony and rhythm counts (vocab.py, the rhythm package),
 then how far they spread across games, and whether a game's driver or its
 composer explains the wide ones; which says whether the vocabulary should
 be one for SNES music, or a game's, a composer's or a driver's own.
@@ -249,7 +249,8 @@ def report(table: list[Game], shuffles: int = 200) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m bitcomposer.translate.games", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--db", help="the readings database (default: ~/.local/share/bitcomposer/readings.db)")
+    ap.add_argument("--db", help="the readings database (default: readings.db in the data folder: BITCOMPOSER_DATA_DIR, "
+                                 "else bitcomposer under XDG_DATA_HOME or ~/.local/share, bitComposer under LOCALAPPDATA on Windows)")
     ap.add_argument("--shuffles", type=int, default=200, help="shufflings of the labels for the chance share (default 200)")
     ap.add_argument("--phrases", action="store_true", help="the progressions' and phrases' headline numbers too (phrases.py)")
     args = ap.parse_args(argv)

@@ -1,7 +1,26 @@
-"""The vocabulary from the readings (stage 4 of docs/TRANSLATOR.md), the
-rhythm half, counted: each part's rhythms bar by bar, the bass's and the
-drums' figures as played, and the melody's intervals and lengths, over a
-game's songs in the readings database.
+"""The readings as songs to count, and the rhythm half of the vocabulary
+counted from them (stage 4 of docs/TRANSLATOR.md).
+
+This section holds the Song a reading gives the counts and the songs to
+count (load), with a sample's loudness (set_loudness, loudness_factor);
+an onset's place in its bar and a bar's pattern (position, place, draw,
+pattern, onsets, bars_of); the bass's bar as a figure (figure, bass_units)
+and the drums' (drum_figure, drum_units, the kit's slots and strike
+classes); the chord parts' voicings and motion; the habits a song has in
+each of these; the beat cells under a bar's pattern (cells, BarCells); and
+the tune's note values (value_units). A function named `..._units` gives
+one table its units: an outcome with the values it is counted under, from
+one place in one song.
+
+The package's other sections: cells.py (the tune's cells and what a tune
+comes back to, the parts' registers, samples and speeds), chords.py (the
+harmony), form.py (the form), arrangement.py (the band, the sections, the
+balance token), fields.py (the token's fields by name) and own.py (a
+song's own answers). Each section's docstring says what it holds.
+
+What follows is the account of what is counted and how a bar is read,
+from when this was one module. Its report, the three tables as text, is
+at the end of arrangement.py (rhythms, bass, drums, melody, report, main):
 
     python -m bitcomposer.translate.rhythm [--db PATH] [--game NAME] [--top N] [--spc DIR]
 
@@ -63,27 +82,23 @@ sixth, a seventh, an octave, more) and direction, and the semitones
 themselves; its notes' lengths as the time to the next note, in beats (the
 value a score would write), on the song's grid, and how much of that the
 note sounds (a note cut short of three quarters of it is detached).
-against.py sets songs composed with a pack beside these counts."""
+against.py sets songs composed with a pack beside these counts.
+"""
 from __future__ import annotations
-import argparse
 import bisect
 import json
 import math
 from fractions import Fraction
 import statistics
-import bisect
-import statistics
-import sys
 from array import array
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field, replace
-from fractions import Fraction
 
-from .. import drums as drums_mod, roles as R, store, tables, vocab
-from ..vocab import FIT, MARKS, SOUNDS, Span, _beats_at, _buckets, _median, _pct, _sounding, tone_of
+from .. import roles as R, store, tables
+from ..vocab import FIT, MARKS, SOUNDS, Span, _beats_at, _buckets, _sounding, tone_of
 from ..vocab import TONES as CHORD_TONES
 
-from . import cells as cells_mod, chords as chords_mod, arrangement as arrangement_mod   # noqa: E402  the package's other sections
+from . import cells as cells_mod, arrangement as arrangement_mod   # noqa: E402  the package's other sections
 
 
 NEAR = 0.06                          # beats: onsets this close are one, and this close to an eighth is on it
@@ -91,7 +106,7 @@ PARTS = (R.BASS, R.HARMONY, R.ACCOMP, R.ARP, R.COUNTER, R.MELODY, R.DRUMS)
 PITCHED = PARTS[:-1]
 DENSE = 6                            # hits a bar a drum sound plays, where it plays, to be the hat
 PIECES = ("kick", "snare", "hat", "tom", "cymbal", "other")     # drums.PIECES; a sample named "none" is no drum
-PERCUSSION = frozenset(PIECES[:-1])   # the pieces that are percussion samples: their struck "note" is the chip's rate, not a tuning (round 78)
+PERCUSSION = frozenset(PIECES[:-1])   # the pieces that are percussion samples: their struck "note" is the SNES chip's rate, not a tuning (round 78)
 LETTERS = dict(zip(PIECES, "KShtco"))
 SHORT = 0.75                         # a melody note sounding less of its length than this is detached
 TONE_MARKS = {"root": "R", "third": "3", "sus": "s", "fifth": "5", "seventh": "7", "other": "+"}
@@ -161,23 +176,23 @@ class Song:
                                       # level a piece, the part's one median being the hat's where the hat is the most frequent piece)
     kit_holds: dict = field(default_factory=dict)     # a drum sample's key -> the median length in beats the song keys it for (round 77: a
                                                       # kit piece on a tonal sample is a drone or a tap, not a one-beat hit)
-    kit_rates: dict = field(default_factory=dict)     # a drum sample's key -> the rate the chip strikes it at most, as a note (round 78: 60 as
+    kit_rates: dict = field(default_factory=dict)     # a drum sample's key -> the rate the SNES chip strikes it at most, as a note (round 78: 60 as
                                                       # recorded, 48 an octave under), for a piece the namer called a drum (PERCUSSION)
     kit_pitches: dict = field(default_factory=dict)   # a drum sample's key -> the note the song strikes it at most (round 75: a kit piece on a
                                       # tonal sample plays at the game's pitch, not the kit's one note)
     voice_pans: dict = field(default_factory=dict)    # voice -> the median pan of its notes, the right side's share 0 (left) to 1 (right)
                                       # (round 84: the balance token carries each part's voices' pans, so a song's stereo picture is its own)
     kit_pans: dict = field(default_factory=dict)      # a drum sample's key -> the median pan of the hits struck on it (round 84: a kit slot's pan)
-    kit_hit_rates: dict = field(default_factory=dict)   # a percussion sample's key -> [(the hit's onset, the rate the chip strikes it at, as a
+    kit_hit_rates: dict = field(default_factory=dict)   # a percussion sample's key -> [(the hit's onset, the rate the SNES chip strikes it at, as a
                                       # note)], every hit (round 176: a piece struck at several rates, by its place in the bar)
     voice_pan_moves: dict = field(default_factory=dict)   # voice -> (A, bars at A, B, bars at B or None) where the voice sits in two places,
                                       # staying a bar or more in each (round 85, pan_moves); absent for a voice in one place
     loudness: float | None = None                    # the song's rendered loudness, RMS dBFS over its first minute through the player (the
                                       # readings' feature render/loudness_dbfs, round 59); None where it was not measured
-    echo: tuple | None = None                        # the song's echo as the chip had it (round 70; the readings' features of source "echo",
+    echo: tuple | None = None                        # the song's echo as the SNES chip had it (round 70; the readings' features of source "echo",
                                       # reading.echo_of_notes): (volume of full, delay in ms, feedback); None where never read
     echo_sends: dict = field(default_factory=dict)   # voice -> the share of its notes that send to the echo
-    echo_sample_sends: dict = field(default_factory=dict)   # sample key -> the share of its notes that send (round 82: the chip toggles echo note by note)
+    echo_sample_sends: dict = field(default_factory=dict)   # sample key -> the share of its notes that send (round 82: the SNES chip toggles echo note by note)
     beat: int = 1                                    # 2 for a song counted in double time (round 131, double_time): its bars are half the reading's
     vibrato: dict = field(default_factory=dict)      # voice -> its vibrato on its held notes (round 72; the readings' features of source
                                       # "vibrato", reading.vibrato_of_notes): {"held": [by length class], "vib": [by class], "depth",
@@ -391,7 +406,7 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
                             if not math.isnan(r[3]):
                                 kit_rows.setdefault(keys.get(int(r[5]), "noise"), []).append(r[3])
                             key = keys.get(int(r[5]), "noise")
-                            if song.pieces.get(key) in PERCUSSION:   # a piece the namer called a drum: the rate the chip strikes it at
+                            if song.pieces.get(key) in PERCUSSION:   # a piece the namer called a drum: the rate the SNES chip strikes it at
                                 if len(r) > 6 and not math.isnan(r[6]):   # (round 78: 60 as recorded, 48 an octave under)
                                     kit_rate_rows.setdefault(key, []).append(int(round(r[6])))
                                     song.kit_hit_rates.setdefault(key, []).append((r[0], int(round(r[6]))))   # hit by hit (round 176)
@@ -413,7 +428,7 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
         song.kit_pans = {key: statistics.median(ps) for key, ps in kit_pan_rows.items()}   # a kit slot's pan (round 84)
         row = db.execute("SELECT value FROM features WHERE song = ? AND source = 'render' AND name = 'loudness_dbfs'", (sid,)).fetchone()
         song.loudness = float(row[0]) if row else None   # the song's rendered loudness (round 59)
-        echo = dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'echo'", (sid,)).fetchall())   # the chip's echo
+        echo = dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'echo'", (sid,)).fetchall())   # the SNES chip's echo
         if all(k in echo for k in ("volume", "delay_ms", "feedback")):                                                      # (round 70)
             song.echo = (float(echo["volume"]), float(echo["delay_ms"]), float(echo["feedback"]))
             song.echo_sends = {int(k[6:]): float(v) for k, v in echo.items() if k.startswith("voice_")}

@@ -3,7 +3,7 @@ song in place of the song's own, the rest as decoded, rendered through
 the same back end (phase 3's acceptance by ear, docs/idiom/phase-3-tables.md).
 
 The song is one of the readings; the table is fitted on every other song
-in the database. The writer (writer.py) gives the part's figures and
+in the database. The writer (the writer package) gives the part's figures and
 notes in beats; this module chooses the song's voices for them and sets
 each note in the voice's own sample, settings and register.
 
@@ -726,12 +726,23 @@ def write_upper(ctx: Context, seed: int = 1) -> Written | None:
     return Written("upper", all_notes, replaced, all_figures, all_own, log)
 
 
-REFERENCE = os.path.expanduser("~/diags/bitcomposer/idiom/phase3/reference/phrases-4bar.json")   # the tune-copy reference set, machine-local
+REFERENCE_ENV = "BITCOMPOSER_REFERENCE"   # the environment variable that names the tune-copy reference set's file: the set is kept outside the repository
 _reference = {}
 
 
-def reference_index(path: str = REFERENCE):
-    """The reference set's index, loaded once; None where the file is not on this machine."""
+def reference_path() -> str | None:
+    """Where this machine keeps the tune-copy reference set: the file BITCOMPOSER_REFERENCE names; None where the
+    variable is unset or empty."""
+    named = os.environ.get(REFERENCE_ENV)
+    return os.path.expanduser(named) if named else None
+
+
+def reference_index(path: str | None = None):
+    """The reference set's index, loaded once; None where no file is named (reference_path) or the one named is not on
+    this machine."""
+    path = path or reference_path()
+    if path is None:
+        return None
     if path not in _reference:
         from . import reference
         _reference[path] = reference.Index(reference.load(path)) if os.path.exists(path) else None

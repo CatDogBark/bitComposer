@@ -70,6 +70,19 @@ class TableTests(unittest.TestCase):
         self.assertAlmostEqual(share, t.p("x", ("A",)) / sum(t.p(o, ("A",)) for o in t.vocabulary), delta=0.05)
         self.assertIn("y", drawn)                                        # never the mode alone
 
+    def test_a_table_fitted_from_no_units_says_so_when_drawn_from(self):
+        # random.choice's IndexError ("Cannot choose from an empty sequence") had said neither which table nor why
+        rng = random.Random(7)
+        state = rng.getstate()
+        empty = Table(("meter",), "bass").fit([])
+        for t in (empty, Table.from_json(json.loads(json.dumps(empty.to_json())), "bass")):
+            for floored in (True, False):
+                with self.assertRaisesRegex(ValueError, "table bass: fitted from no units"):
+                    t.draw((4,), rng, floored=floored)
+        self.assertEqual(rng.getstate(), state)                          # nothing drawn on the way to saying so
+        with self.assertRaisesRegex(ValueError, "table bass: fitted from no units"):
+            tables.Cache.fit([], ("meter",), name="bass").draw(Unit("s1", "A", "", {"meter": 4}), None, Counter(), rng)
+
     def test_half_is_phase_ones_split(self):
         # a fixed hash of the name (sha1, as tools/bar_phase_check.py splits), never Python's hash(), which changes with PYTHONHASHSEED
         self.assertEqual({g: tables.half(g) for g in ("Final Fantasy VI", "Chrono Trigger", "EarthBound", "Star Fox", "Plok")},
@@ -659,7 +672,7 @@ class BalanceLevelTests(unittest.TestCase):
         s.voice_levels = {1: 0.5, 2: 0.1}
         s.levels = {"melody": 0.5, "drums": 0.1}
         s.kit_levels = {"k": 0.8, "o": 0.2}
-        s.kit_pitches, s.kit_rates = {"o": 62}, {"k": 48}                           # round 78: a drum piece's note slot is the chip's rate, "r48"
+        s.kit_pitches, s.kit_rates = {"o": 62}, {"k": 48}                           # round 78: a drum piece's note slot is the SNES chip's rate, "r48"
         self.assertEqual(rhythm.kit_token(s, 0.5), "K=k@1.60@r48@@m,o=o@0.40@62@@s")      # since round 81 the strike class ends the slot
         self.assertEqual(rhythm.kit_token(s), "K=k@@r48@@m,o=o@@62@@s")                 # no top, no level: the note still
         del s.kit_rates["k"]
@@ -863,7 +876,7 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertEqual(rhythm.pan_field(s, "melody"), "0.35x4>0.65")
 
     def test_the_kits_echo_rides_the_token(self):
-        """Round 82: a slot whose sample's hits sit on drum voices that send to echo carries an e after its class (the chip's
+        """Round 82: a slot whose sample's hits sit on drum voices that send to echo carries an e after its class (the SNES chip's
         echo is per channel: Wild West sends its blip and keeps its kick dry), and the balance token carries the song's echo
         word before the key, as the echo table counts it."""
         chords = [Span(0.0, 8.0, 0, "", 1.0)]
@@ -924,7 +937,7 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertEqual(rhythm.kit_token(s, 0.5), "K=k@@@@m,S=s@@@@m,h=h@@@@d")
 
     def test_the_songs_echo_is_a_counted_word(self):
-        """Round 70: the song's echo as the chip had it at key-on (reading.echo_of_notes: the volume of full, the delay in
+        """Round 70: the song's echo as the SNES chip had it at key-on (reading.echo_of_notes: the volume of full, the delay in
         ms, the feedback, each voice's share of notes that send) is kept with the readings and counted as the `echo`
         word, one unit a song: the triple with the parts that send and the parts that stay dry. FFVI's echo volume is
         0.20 of full in 70 of 82 songs and its delay 80 ms in every one; the written songs had sent at 0.4."""

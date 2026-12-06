@@ -28,6 +28,7 @@ PACKAGE = "bitcomposer"
 EXTRA = "import"             # the extra that brings the emulator (pyproject.toml)
 EMULATOR = "bitcomposer-emu"
 BUILD_HELP = "https://github.com/CatDogBark/bitComposer/blob/main/CONTRIBUTING.md"   # building it from source
+DOWNLOAD_TIMEOUT = 30        # seconds the installer's download waits for its next bytes before it gives up
 
 
 def parse_version(text: str) -> tuple:
@@ -67,7 +68,7 @@ def local_release(path: str, current: str) -> dict:
 def newer_release(current: str, fetch=None, prereleases: bool = False) -> dict | None:
     """The newest release above `current`, as {"version", "tag", "page",
     "installer"} or None: release candidates too when `current` is one, or
-    when asked (SET > PLAYER > CANDIDATES). fetch(url) -> bytes is
+    when asked (SET > CANDIDATES). fetch(url) -> bytes is
     replaceable for tests."""
     fetch = fetch or (lambda url: urllib.request.urlopen(url, timeout=6).read())
     try:
@@ -155,11 +156,41 @@ def clean_line(line: str) -> str:
     return _PICTOGRAPHS.sub("", _PIPX_PREFIX.sub("", line.rstrip())).rstrip()
 
 
-def apply_update(release: dict, report, restart=None) -> bool:
+def download(url: str, target: Path, report, stop=None, opener=None) -> bool:
+    """url into target, each 5% said to report as the update screen's
+    progress. A connection that sends nothing for DOWNLOAD_TIMEOUT seconds
+    raises: urlretrieve, used before, has no timeout, so a stalled download
+    held the update screen, which had no way out while it ran, until the
+    player was quit from the tray. stop (an Event, STOP on the screen) ends
+    it between blocks: False. opener(url, timeout=) is replaceable for tests."""
+    opener = opener or urllib.request.urlopen
+    with opener(url, timeout=DOWNLOAD_TIMEOUT) as resp, open(target, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        got, shown = 0, -1
+        while True:
+            if stop is not None and stop.is_set():
+                return False
+            block = resp.read(1 << 16)
+            if not block:
+                break
+            out.write(block)
+            got += len(block)
+            if total > 0:
+                pct = int(min(got, total) * 100 / total)
+                if pct >= shown + 5 or pct == 100:
+                    shown = pct
+                    report(f"  {pct:3d}%   {got / 1e6:5.1f} of {total / 1e6:.1f} MB", min(got, total) / total)
+    if total > 0 and got < total:             # as urlretrieve did: a download cut short is not an installer
+        raise OSError(f"the download ended at {got} of {total} bytes")
+    return True
+
+
+def apply_update(release: dict, report, restart=None, stop=None) -> bool:
     """Do the update. report(text, progress) gives the update screen a log
     line and, when known, how far along it is (0 to 1; None: still going).
-    Returns True when the player should quit (an installer or a restart is
-    taking over)."""
+    stop, an Event, ends the Windows build's download (download); pipx is
+    never stopped part way. Returns True when the player should quit (an
+    installer or a restart is taking over)."""
     kind = install_kind()
     if kind == "frozen":
         url = release.get("installer")
@@ -169,16 +200,9 @@ def apply_update(release: dict, report, restart=None) -> bool:
         try:
             target = Path(tempfile.gettempdir()) / INSTALLER_NAME
             report(f"downloading {url}", 0.0)
-            shown = [-1]
-
-            def hook(blocks, block_size, total):
-                if total > 0:
-                    got = min(total, blocks * block_size)
-                    pct = int(got * 100 / total)
-                    if pct >= shown[0] + 5 or pct == 100:
-                        shown[0] = pct
-                        report(f"  {pct:3d}%   {got / 1e6:5.1f} of {total / 1e6:.1f} MB", got / total)
-            urllib.request.urlretrieve(url, target, reporthook=hook)
+            if not download(url, target, report, stop):
+                report("download stopped; the player is unchanged", None)
+                return False
             report("starting the installer: it shows its own progress, then reopens bitComposer", 1.0)
             # Quietly (a progress window, no questions), closing this player,
             # then starting the new one (installer.iss). startfile, not Popen:
