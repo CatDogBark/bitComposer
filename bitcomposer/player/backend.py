@@ -595,11 +595,15 @@ class Backend(QObject):
 
     # ── LIBRARY and SOUNDS ──
     def _load_packs(self):
+        left_out = []                                       # packs whose pack file is broken: listed without them, said when new
         try:
-            self._packs = library.listing()
+            self._packs = library.listing(left_out)
         except OSError as e:
             self._packs = []
             self._set_notice(f"cannot read the packs folder: {e}")
+        if left_out and left_out != getattr(self, "_left_out", None):
+            self._set_notice(f"a pack left out: {_short(left_out[0])}" + (f" (and {len(left_out) - 1} more)" if len(left_out) > 1 else ""))
+        self._left_out = left_out
         self.packsChanged.emit()
 
     def _pack_action(self, fn, done: str = ""):
