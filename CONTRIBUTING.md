@@ -274,7 +274,8 @@ it from there and the publish workflow refuses a tag that does not match it.
    If the shipped vocabulary changed since the last release, run the copy
    check on a machine that holds the games' reference phrases
    (`tools/copycheck.py`; the reference set is kept outside the
-   repository): `python3 tools/copycheck.py --seeds 1-200 --carry-theme --band-returns`
+   repository, and the environment variable `BITCOMPOSER_REFERENCE` names
+   its file): `python3 tools/copycheck.py --seeds 1-200 --carry-theme --band-returns`
    must find no copy.
 4. The listening page (`docs/index.html`, which GitHub Pages serves from
    main's `docs`) plays the songs in `docs/tracks/`, listed in

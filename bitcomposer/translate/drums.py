@@ -55,7 +55,6 @@ import argparse
 import cmath
 import math
 import os
-import statistics
 import sys
 from collections import Counter as _Counter
 from collections import Counter

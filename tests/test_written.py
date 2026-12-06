@@ -98,11 +98,11 @@ class WrittenSongTests(unittest.TestCase):
     def test_a_written_song_names_its_echo_and_master_channels(self):
         """The module's message says which channels are each sending voice's echo repeats and which is the master
         volume's (counted from 1), so a player can silence a voice with its echo and leave the master playing."""
-        out = written.compose_written(seed=5)
+        _, out = support.written_where(lambda o: any(n.echo for n in o["score"].notes), start=5)   # a song whose band sends to the echo
         with tempfile.TemporaryDirectory() as d:
             song = convert.render(out["score"], os.path.join(d, "s.it"))
         echoes, channels = song["info"]["echo_channels"], song["info"]["channels"]
-        self.assertTrue(echoes)                                # this seed's band sends to the echo
+        self.assertTrue(echoes)
         lines = song["message"].split("\r")
         said = ", ".join(f"{v + 1}={chs[0] + 1}-{chs[-1] + 1}" for v, chs in sorted(echoes.items()))
         self.assertEqual(lines[-2:], [f"echo channels: {said}", f"master channel: {channels}"])
@@ -285,9 +285,10 @@ class SustainedVoicesTests(unittest.TestCase):
             self.assertNotIn(name, samples.SAMPLE_ENVELOPES)
         self.assertEqual(bit.PACK["voices"]["lead"].count("bit_square"), 1)
         with mock.patch.object(written, "OWN_VOICES", False):   # the first set: the voices that took its place carry each game sample's own envelope
-            out = written.compose_written(seed=68555, pack="bit")   # a band with a kit (seed 68554 lost its drums when round 98 moved its loop point and the plan's draws after it)
+            _, out = support.written_where(lambda o: "drums" in whole.voice_map(o["plan"], o["written"]), start=68555, pack="bit")   # a band with a kit
         first = whole.voice_map(out["plan"], out["written"])
-        drums = set(range(first["drums"], first["drums"] + out["plan"].voices.get("drums", 1))) if "drums" in first else set()
+        drums = set(range(first["drums"], first["drums"] + out["plan"].voices.get("drums", 1)))
+        self.assertTrue(any(n.voice in drums for n in out["score"].notes) and any(n.voice not in drums for n in out["score"].notes))   # both kinds are there to check
         for n in out["score"].notes:
             if n.voice in drums:
                 self.assertEqual((n.adsr, n.gain), ((0, 0), 0x7F), "a drum stays flat")
@@ -298,7 +299,7 @@ class SustainedVoicesTests(unittest.TestCase):
         """The render carries each voice's loop into the module: a sustaining voice's sample loops (the preset's sustain
         loop, the chip's one loop), a one-shot's does not, and the file on disk says the same. Every written render had
         gone out with no looped sample, the imports' too (2026-10-30)."""
-        out = written.compose_written(seed=68555, pack="bit")   # a band with a kit (seed 68554 lost its drums when round 98 moved its loop point and the plan's draws after it)
+        _, out = support.written_where(lambda o: "drums" in whole.voice_map(o["plan"], o["written"]), start=68555, pack="bit")   # a band with a kit
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "song.it")
             song = convert.render(out["score"], path)

@@ -457,5 +457,35 @@ class MelodyTests(unittest.TestCase):
         self.assertEqual(len([n for n in new.notes if n.voice in w.replaced]), len(w.notes))
 
 
+class ReferenceSetTests(unittest.TestCase):
+    """The tune-copy reference set is kept outside the repository, and the code names no path of its own for it."""
+
+    def test_the_set_is_the_file_the_environment_names(self):
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        from bitcomposer.translate import harness
+        with mock.patch.dict(os.environ), tempfile.TemporaryDirectory() as folder:
+            os.environ.pop(harness.REFERENCE_ENV, None)
+            self.assertIsNone(harness.reference_path())
+            self.assertIsNone(harness.reference_index())      # no file named: none is looked for, in a home folder or anywhere
+            os.environ[harness.REFERENCE_ENV] = ""
+            self.assertIsNone(harness.reference_path())       # named empty is not named
+            missing = os.path.join(folder, "none.json")
+            os.environ[harness.REFERENCE_ENV] = missing
+            self.assertEqual(harness.reference_path(), missing)
+            self.assertIsNone(harness.reference_index())      # named, and not on this machine
+            held = os.path.join(folder, "phrases.json")
+            with open(held, "w", encoding="utf-8") as fh:
+                json.dump({"about": "a set of one", "phrases": [{"song": "s", "game": "g", "title": "t", "bar": 0, "rhythm": [0, 12], "intervals": [2]}]}, fh)
+            os.environ[harness.REFERENCE_ENV] = held
+            index = harness.reference_index()
+            self.assertEqual(len(index.rows), 1)
+            self.assertTrue(index.matches([0, 12], [2]))
+            self.assertIs(harness.reference_index(held), index)   # loaded once
+        self.assertFalse(hasattr(harness, "REFERENCE"))           # the home path the code once held
+
+
 if __name__ == "__main__":
     unittest.main()

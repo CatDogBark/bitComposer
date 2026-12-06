@@ -105,6 +105,8 @@ def main(argv=None) -> int:
     os.makedirs(a.out, exist_ok=True)
     print(f"{label}: {len(models)} tables; writing seeds {a.seeds} as {game}")
     reference = harness.reference_index()
+    if reference is None and not a.quiet:   # said, since the same seed then writes another tune than on a machine that holds the set
+        print("no reference set on this machine (BITCOMPOSER_REFERENCE names its file): no tune is drawn again for copying a game's phrase", file=sys.stderr)
     rows = []
     for seed in seeds_of(a.seeds):
         title = f"{a.title_prefix} {seed:02d}"

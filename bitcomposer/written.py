@@ -2,7 +2,7 @@
 writer of the idiom on a shipped vocabulary's tables and one of the built-in
 sound sets, the way `tools/whole.py` writes for the Song Checks, under the
 product's performance (`performance.py`: what the player asks for and adds,
-kept out of the writer). Classic (`composer.py`) stays the generator without
+kept out of the writer). Classic (`classic/composer.py`) stays the generator without
 a vocabulary."""
 from __future__ import annotations
 

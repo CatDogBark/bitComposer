@@ -1,4 +1,28 @@
-"""A part written from the tables into a real song, in place of the song's
+"""The bass and the drums written, and a figure made into notes (a section
+of writer).
+
+This section holds the two backing writers (bass, drums) and what they
+share: the figures drawn a bar at a time, for a part that follows a
+song's own (_figures) and for a part with no original to follow
+(_free_figures, on form_spans); a figure's tokens made into notes
+(realize, tone, profile_tone, passing, place, pedal); a line held to its
+token song's places in the beat and to its shares with the kit
+(on_the_places, on_the_kit); and whether a figure keeps a lock (locked).
+
+The package's other sections: figures.py (the manner a part is written
+in, its envelopes and its spans: Manner, DrumManner, FreeManner),
+upper.py (the chord parts) and tune.py (the tune, the counter-line, a
+voice beside a line).
+
+What follows is the account of the first writer, from when this was one
+module: a part written into a real song in place of the song's own
+(phase 3; the harness, the tools and the tests still write this way). A
+whole written song (phase 4, whole/plan.py) has no original and goes
+through the same functions as a free part: a FreeManner in place of the
+song's own manner, the form's spans in place of the song's own, the
+plan's habit and bars in place of what the song's own part plays.
+
+A part written from the tables into a real song, in place of the song's
 own (phase 3's acceptance by ear, docs/idiom/phase-3-tables.md): the bass,
 and the drums the same way (DrumManner, drums()): the drums' figures are
 each hit's position and piece, written a limb at a time (rhythm.DRUM_GROUPS:
@@ -108,12 +132,11 @@ Johnny C. Bad's bass vanished for four bars the beat reader had put in
 from __future__ import annotations
 import math
 import random
-from types import SimpleNamespace
 import statistics
 from collections import Counter
 from fractions import Fraction
 
-from .. import harmony, phrases, rhythm, roles as R, tables
+from .. import harmony, rhythm, roles as R, tables
 from ..vocab import FIT, tone_of
 
 from . import figures as figures_mod, upper as upper_mod, tune as tune_mod   # noqa: E402  the package's other sections
