@@ -3,7 +3,8 @@ Style packs: an instrument set paired with the arrangement habits of the
 game scores it imitates. A pack sits inside a palette (the sound chip) and
 narrows what the composer draws. Each pack is one module holding its voices
 and its PACK table; importing this package registers every pack's voices with
-the sample registry. The composer reads habits through pack_weights().
+the sample registry. A pack's habits are Classic's to read (its own copy of this package); a written song takes a
+pack's voices, and its echo habits where the vocabulary has no echo word.
 """
 from .. import samples as _samples
 from . import bit, ffvi, mana, evermore, megamanx
@@ -47,16 +48,3 @@ def profile(name: str) -> dict | None:
     floor = next((c for c in _FLOOR_CLASSES if c >= need), _FLOOR_CLASSES[-1])
     _profiles[name] = {"range": (int(rng[0]), int(rng[1])), "speed": speed, "floor": floor, "struck": bool(inst["struck"])}
     return _profiles[name]
-
-
-def pack_weights(pack: str | None, habit: str):
-    """The pack's weights for a habit, or None to draw the plain way."""
-    if not pack:
-        return None
-    return PACKS[pack]["habits"].get(habit)
-
-
-def pack_value(pack: str | None, habit: str, default):
-    if not pack:
-        return default
-    return PACKS[pack]["habits"].get(habit, default)
