@@ -23,9 +23,12 @@ said otherwise. Counting code: `translate/rhythm/` and
 `translate/phrases.py`; the plan: `translate/whole/`; the parts:
 `translate/writer/`.
 
-The words are grouped by where the writing draws them, in the order the song is written: the plan's one-draw-a-song words, the figure tables the parts' writers share, then the drums, the bass, the upper parts, the tune and the render; last, the words counted for the measures and never drawn. Under each word a line from the code gives its shape, the function that draws it and the tables it conditions (`tools/vocab_map.py`; the map page draws the same as a graph).
+The words are grouped by where the writing draws them, in the order the song is written: the plan's one-draw-a-song words, the figure tables the parts' writers share, then the drums, the bass, the upper parts, the tune and the render; last, the words that are counted and kept and that nothing reads. Under each word a line from the code gives its shape, the functions that read it off the tables and the tables it conditions. `tools/vocab_map.py` writes those lines (`--trailers`) and its check fails where one is not the code's (`--check`); the map page draws the same as a graph.
 
 ## Terms
+
+The table mechanics. The other words the code and the docs use in a sense of their own (habit, word, part, voice,
+echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`](../GLOSSARY.md).
 
 - **unit** — one counted thing: a song, a bar, a phrase, a note, an onset. A table is a count of one kind of unit.
 - **outcome** — what the unit was: a figure, a class, a token. The table's vocabulary is the set of outcomes it has seen.
@@ -66,14 +69,17 @@ The words are grouped by where the writing draws them, in the order the song is 
 
 - **length_habits** — a song's part-length habit (short, medium, long).
   Drawn once; conditions `lengths`.
-  *`length_habits`: shape (part); drawn in plan_form; conditions cadences, part_entries, periods.*
+  *`length_habits`: shape (part); drawn in plan_form; conditions lengths.*
 
 - **top_levels** — a song's loudest part's median note level of full
   (the readings' scale, the SNES chip's voice volume over 128), to 0.05,
-  one unit a song (round 52, 2026-10-28). Drawn once a song on its own
-  stream (`Plan.top_level`); every part's share from the balance token is
-  a share of it (`whole.note_level`), the TOP_LEVEL constant (0.85)
-  standing without the word. Why: rendered through the same player as
+  one unit a song (round 52, 2026-10-28). Since round 59 the balance
+  token carries its song's own top (`top=`), and a song is written at its
+  token's: every token of the shipped vocabulary says it, so this pooled
+  word is drawn (once a song, on its own stream, `Plan.top_level`) only
+  for a token counted before that round. Every part's share from the
+  balance token is a share of the top (`whole.note_level`), the TOP_LEVEL
+  constant (0.85) standing without either. Why: rendered through the same player as
   FFVI's converted songs, the written songs sat 5 dB hotter (-19.6
   against -24.5 dBFS over the first minute) because the loudest part
   always played at 0.85 of full where FFVI's sits at 0.2 to 0.4.
@@ -1140,7 +1146,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   move (one piece's median is the part's).
   Since round 75 a slot carries the note the piece is struck at (a tonal
   piece's as a degree of the song's key since round 79, `d-7`, `c+11`; a
-  drum piece's chip rate as a note, `r48`, `r63t` where the game tunes it
+  drum piece's SNES chip rate as a note, `r48`, `r63t` where the game tunes it
   from song to song), since round 77 how long the song keys it for, since
   round 80 the sample the kit leans on (the loudest with a fifth of the
   letter's hits, the most struck within a decibel), and since round 81
@@ -1148,7 +1154,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   half, an accent under one, sparse to two, medium to six, dense over),
   and since round 82 an echo mark where the game sends the slot's sample
   (`@e`: the sample's own share of notes that send, which the readings
-  keep beside the voices' since the chip toggles a channel's echo note by
+  keep beside the voices' since the SNES chip toggles a channel's echo note by
   note), and since round 84 its pan after the mark (`@0.45`: the median
   right-side share of the hits struck on the sample, kept to twentieths,
   `rhythm.PAN_BIN`; `@m@@0.45` where the slot is dry), and since round 88 a
@@ -1187,7 +1193,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   beat, half to one, one to two, two to four, a bar or more; `-` where
   the class has fewer than two notes), which the plan keeps for the part's
   only and line voices over the `gap_sounds` draws.
-  *`balance`: shape (part); drawn in _plan_once, kit_piece_hold; conditions bass, bass_habits, cell_handoffs, changes, counter_figures, counter_pairs, counter_shares, drum_group_habits, drums, drums-KSt, drums-KSt@2, drums-c, drums-c@2, drums-h, drums-h@2, drums-o, drums-o@2, drums@2, echo_habits, habits, half_recall, kit_pieces, lengths, melody_recall, moves, pair_bar_recall, pair_recall, part_entries, part_speeds, part_textures, parts, periods, recall_continues, recall_sources, relations, rhythm, second_figures, tempos, tune_grain, values, voice_intervals, voice_moves, voices, voicings.*
+  *`balance`: shape (part); drawn in _plan_once; conditions bass, bass_habits, counter_figures, counter_pairs, counter_shares, drum_group_habits, drums, drums-KSt, drums-KSt@2, drums-c, drums-c@2, drums-h, drums-h@2, drums-o, drums-o@2, drums@2, echo_habits, habits, kit_pieces, part_entries, part_speeds, part_textures, parts, periods, rhythm, second_figures, tempos, tune_grain, voice_intervals, voice_moves, voices.*
   Since round 103 a chord part's token carries two more fields, its
   line's own motion class and its own off-chord tier
   (`rhythm.line_motion`, `rhythm.line_tone_tier`: the line alone, by the
@@ -1301,9 +1307,11 @@ The words are grouped by where the writing draws them, in the order the song is 
   token's `key=` word says.
 
 - **parts**, **voices** — whether a song has each part by the band's size;
-  how many voices a song uses. The fallbacks for the band and its voice
-  count when the balance table is missing.
-  *`parts`: shape (part, band); drawn in compose; conditions voices · `voices`: shape (part, band); drawn in compose.*
+  how many voices a song uses. Counted and kept, and read by nothing: the
+  band and its voices are the balance token's, and without a balance
+  table the plan takes a fixed band (`plan.DEFAULTS["balance"]`: bass,
+  drums and melody), not these.
+  *`parts`: shape (part, band); read by nothing (counted and kept) · `voices`: shape (part, band); read by nothing (counted and kept).*
 
 - **registers** — the register a part plays in (midi low–high; a layered
   part's line voice's, not the span of all its voices: FFVI's layered
@@ -1318,19 +1326,23 @@ The words are grouped by where the writing draws them, in the order the song is 
 
 - **sounds** — the share of its gap a part's note sounds. Drawn once a part;
   the writers' note lengths.
-  *`sounds`: shape (part); drawn in _plan_once, struck_with.*
+  *`sounds`: shape (part); drawn in _plan_once.*
 
 - **habits** — a part's density and repetition habit (sparse / medium /
   dense × repeating / mixed / varied), by the tempo band and the part's
-  weight. Drawn once a part; conditions the figure tables (`rhythm`,
-  `drums`) so a dense part draws dense bars.
-  *`habits`: shape (part, tempo, weight); drawn in _plan_once, compose, game_habits, habit_near, melody_models, write_melody, write_upper; conditions bass, cell_handoffs, changes, drum_group_habits, drums, drums@2, half_recall, kit_pieces, lengths, melody_recall, moves, pair_bar_recall, pair_recall, part_entries, part_speeds, part_textures, recall_continues, recall_sources, relations, rhythm, tune_grain, values, voicings.*
+  weight. Since round 62 the balance token carries each of its song's
+  parts' habits, and a part is written at its token's; this pooled word
+  is drawn once a part for a part the token says nothing of, and for a
+  second line drawn apart (`habit_near`). It conditions the parts' bar
+  table (`rhythm`) so a dense part draws dense bars; the bass and the
+  kit have habits of their own (`bass_habits`, `drum_habits`).
+  *`habits`: shape (part, tempo, weight); drawn in _plan_once, habit_near, melody, melody_models, write_melody, write_upper; conditions part_speeds, rhythm, tune_grain.*
 
 - **bass_habits**, **drum_habits**, **drum_group_habits** — the bass's
   habit (density, tones, octaves); the kit's density habit; each drum
   group's own habit given its backbone slot's strike class (round 81) and
   the kit's. Drawn once; condition `bass`, `drums` and the group figures.
-  *`bass_habits`: shape (part, tempo, weight); drawn in _plan_once, write, write_bass; conditions bass, cell_handoffs, changes, drum_group_habits, drums, drums@2, half_recall, kit_pieces, lengths, melody_recall, moves, pair_bar_recall, pair_recall, part_entries, part_speeds, part_textures, recall_continues, recall_sources, relations, rhythm, tune_grain, values, voicings · `drum_habits`: shape (part); drawn in _plan_once; conditions bass, cell_handoffs, changes, drum_group_habits, drums, drums@2, half_recall, kit_pieces, lengths, melody_recall, moves, pair_bar_recall, pair_recall, part_entries, part_speeds, part_textures, recall_continues, recall_sources, relations, rhythm, tune_grain, values, voicings · `drum_group_habits`: shape (part, classes, habit); drawn in _plan_once; conditions bass, cell_handoffs, changes, drums, drums@2, half_recall, kit_pieces, lengths, melody_recall, moves, pair_bar_recall, pair_recall, part_entries, part_speeds, part_textures, recall_continues, recall_sources, relations, rhythm, tune_grain, values, voicings.*
+  *`bass_habits`: shape (part, tempo, weight); drawn in _plan_once, write, write_bass; conditions bass, part_speeds · `drum_habits`: shape (part); drawn in _plan_once, drums, write_drums; conditions drum_group_habits, drums, drums@2, kit_pieces, part_entries, part_textures · `drum_group_habits`: shape (part, classes, habit); drawn in _plan_once.*
 
 - **voicing_habits**, **motions** — an upper part's richness (thin, full,
   rich) and how it moves through its tones (block, mixed, arpeggiated).
@@ -1340,7 +1352,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   own motion class (the token's twelfth field, `rhythm.line_motion`)
   takes it in place of the draw for the line's walk; the voices beside
   the line keep the draw, and a part without the field draws as before.
-  *`voicing_habits`: shape (part); drawn in _plan_once, write_upper; conditions tone_degrees, voicings, widths · `motions`: shape (part); drawn in _plan_once, write_upper.*
+  *`voicing_habits`: shape (part); drawn in _plan_once, write_upper; conditions voicings · `motions`: shape (part); drawn in _plan_once, write_upper.*
 
 - **layers** — what each voice of a part beside its line does, by its rank
   (the busiest first): doubling at an interval, alternating, or apart (how
@@ -1402,7 +1414,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   double's note there. Overture (part 3)'s is the one such bass (a tenth
   as long, a fourth below at the half of the gap). This word's own
   outcome is as it was, and no other part's doubling is asked.
-  *`layers`: shape (part, rank); drawn in _plan_once, layers_of; conditions second_figures, voice_intervals, voice_moves.*
+  *`layers`: shape (part, rank); drawn in _plan_once; conditions second_figures, voice_intervals, voice_moves.*
 
 - **articulation**, **step_habits**, **repeat_habits**, **echo_habits**,
   **chord_tones**, **repeat_rates** — the tune's habits: held or detached,
@@ -1421,7 +1433,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   (`hold_shares`, as the tune's draw_move holds it); the written counter,
   its notes the voice words' intervals from the tune with no chord word,
   had sat at 0.37, and sits at 0.51 over sixty seeds.
-  *`articulation`: shape (part); drawn in _plan_once, melody_models, write_melody · `step_habits`: shape (part); drawn in _plan_once, melody_models, write_melody · `repeat_habits`: shape (part); drawn in _plan_once, melody_models, write_melody · `echo_habits`: shape (part, tempo, weight); drawn in _plan_once, melody_models, write_melody · `chord_tones`: shape (part); drawn in _plan_once, write · `repeat_rates`: shape (part); drawn in _plan_once.*
+  *`articulation`: shape (part); drawn in _plan_once, melody, melody_models, write_melody; conditions values · `step_habits`: shape (part); drawn in _plan_once, melody, melody_models, write_melody; conditions moves, relations · `repeat_habits`: shape (part); drawn in _plan_once, melody, melody_models, write_melody · `echo_habits`: shape (part, tempo, weight); drawn in _plan_once, melody, melody_models, write_melody; conditions cell_handoffs, half_recall, melody_recall, pair_bar_recall, pair_recall, recall_continues, recall_sources · `chord_tones`: shape (part); drawn in _plan_once · `repeat_rates`: shape (part); drawn in _plan_once.*
 
 - **tune_sounds** — the share of its gap a tune's or counter-line's note
   sounds, its held notes and its detached ones apart (round 98; the
@@ -1435,7 +1447,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   0.9 and 0.4, 0.9 and 0.4 after). The chord parts and
   the bass have had theirs since round 26 (`gap_sounds`, by the gap
   class) and the token's own since round 95.
-  *`tune_sounds`: shape (part, note); drawn in _plan_once, write.*
+  *`tune_sounds`: shape (part, note); drawn in _plan_once.*
 
 - **off_scale** — a part's share of notes off the song's natural scale
   (major, or natural minor), by the part, the mode and the beat (strong:
@@ -1471,7 +1483,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   line stays at 0.06 to 0.08 (its voice words put it on scale steps from
   the tune's note; only a counter written as a line of its own holds the
   draw), and the voices beside the tune stay on the scale (LIMITS).
-  *`off_scale`: shape (part, mode, place); drawn in _plan_once, write; conditions nothing.*
+  *`off_scale`: shape (part, mode, place); drawn in _plan_once.*
 
 - **clashes** — a part's share of onsets that fall under a sounding
   note of a part written before it and sit a semitone (one or eleven, mod
@@ -1507,7 +1519,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   lines: a parallel at a third follows its line into the band's semitones
   with no word of its own, and an apart voice in a dense band finds no
   clear tone in VOICE_TRIES draws (LIMITS).
-  *`clashes`: shape (part, place); drawn in _plan_once, late_stretch_notes, write; conditions nothing.*
+  *`clashes`: shape (part, place); drawn in _plan_once.*
 
 - **tune_grain** — the tune's grain, since round 66: the share of its
   onsets off the beat as a class (`rhythm.GRAINS`: on-beat under 0.25,
@@ -1660,7 +1672,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   1.4 times the accompaniment and the pads at 0.6 of it, a lead over a
   backing (round 25). Drawn a part at a time the shares were independent
   across the band, which FFVI's are not (the `balance` entry).
-  *`levels`: shape (part); drawn in _plan_once; conditions counter_pairs, counter_shares.*
+  *`levels`: shape (part); drawn in _plan_once; conditions counter_shares.*
 
 - **layer_levels** — a layered part's second voice's (the busiest beside
   the line) level against its line voice's, in tenths, capped at 1.5
@@ -1787,7 +1799,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   on their own stream, and stand for a vocabulary counted before the
   field. Pooled, the word put a level step where its song has none: a
   tune on Fanfare's token, 0.8 and then 2.0.
-  *`section_levels`: shape (part, form); drawn in plan_section_levels.*
+  *`section_levels`: shape (part, form); drawn in _plan_once, plan_section_levels.*
 
 - **section_fills** — what a voice does in a section's last bar against
   the section's bars before, by its part, whether it is the part's line
@@ -1810,7 +1822,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   Since round 125 a song whose form is its token song's takes that
   song's own (the balance token's twenty-second field) and does not
   draw this word.
-  *`section_fills`: shape (part, voice, place); drawn in plan_section_fills.*
+  *`section_fills`: shape (part, voice, place); drawn in _plan_once, plan_section_fills.*
 - **section_densities** — a part's density tier in each own section of
   the form against its song density, by the part and the step the
   section's level makes, round 101: `d+` where the part's notes a bar in
@@ -1857,7 +1869,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   Since round 125 a song whose form is its token song's takes that
   song's own (the balance token's twenty-second field) and does not
   draw this word.
-  *`section_densities`: shape (part, step); drawn in plan_section_densities.*
+  *`section_densities`: shape (part, step); drawn in _plan_once, plan_section_densities.*
 
 - **part_entries** — where inside a section a part present in it enters
   and leaves: `whole` (its first bar to its last), `enters:k` (its first
@@ -1885,7 +1897,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   Since round 124 a song whose form is its token song's takes that
   song's own entrances (the balance token's twenty-first field); the
   word is drawn all the same and stands for a song whose form is drawn.
-  *`part_entries`: shape (part, habit, form, length); drawn in plan_texture.*
+  *`part_entries`: shape (part, habit, form, length); drawn in _plan_once, entrances, plan_texture.*
 
 - **sample_lengths** — the shortest note a song plays a sample at, as a
   class of its tenth-percentile note length in ms (40, 60, 80, 120, 160,
@@ -1944,11 +1956,11 @@ The words are grouped by where the writing draws them, in the order the song is 
 
 - **letters** — a song's form as its parts' letters in order (`A B A B C`),
   drawn whole. The form's shape: which parts repeat which.
-  *`letters`: shape (part); drawn in _plan_once, carry_theme, plan_form, write; conditions part_entries, part_textures, phrase_letters, section_levels.*
+  *`letters`: shape (part); drawn in plan_form; conditions part_entries, part_textures, phrase_letters, section_levels.*
 
 - **form** — a part of the form as new, again or back, by its index. The
   fallback chain when no `letters` table exists.
-  *`form`: shape (part, meter, index); drawn in plan_form, plan_loop; conditions part_entries, part_textures, phrase_letters, section_levels.*
+  *`form`: shape (part, meter, index); drawn in plan_form; conditions part_entries, part_textures, phrase_letters, section_levels.*
 
 - **lengths** — a part's length in bars, by the meter and the song's length
   habit. Drawn a part; a repeated part is as long as the part it repeats.
@@ -1995,7 +2007,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   Since round 106 the chain holds a chord at the token song's share of
   bar lines (`holds=0.53`, Battle Theme) on an own stream, its own draw
   still made.
-  *`chords`: shape (part, mode, previous); drawn in plan_chords.*
+  *`chords`: shape (part, mode, previous); drawn in plan_chords; conditions tone_degrees, voicings, widths.*
 
 - **period_holds** — inside a period, whether a bar plays the bar a period
   before again (held) or varies (a fill, a turnaround), by the part and
@@ -2117,7 +2129,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   (root, fifth, octave, passing). Drawn a bar as a mixture under the bass
   habit, realized on the bar's chord in the bass's register; a second bass
   line apart (from `layers`) is written the same way in its own register.
-  *`bass`: shape (part, meter, tempo, habit, feel, previous); drawn in fit, write, write_bass.*
+  *`bass`: shape (part, meter, tempo, habit, feel, previous); drawn in bass, write, write_bass.*
 
 - **rhythm** — a part's bar as an onset pattern; for an upper part holding
   two voices or more, its own line's bar (the voice with the most notes),
@@ -2128,7 +2140,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   the line's figures. (Counted merged, a dense bar held two voices'
   onsets, and a line written to it with a second line beside struck 10.3
   times a bar against FFVI's 7.3.)
-  *`rhythm`: shape (part, meter, tempo, habit, feel, previous); drawn in melody_models, write, write_upper.*
+  *`rhythm`: shape (part, meter, tempo, habit, feel, previous); drawn in melody, melody_models, upper, write, write_upper.*
 
 - **second_figures** — a voice beside a layered part's line, bar by bar,
   where the part holds two voices or more, by the voices' note share over
@@ -2166,7 +2178,7 @@ The words are grouped by where the writing draws them, in the order the song is 
 - **voicings** — which chord tones an upper part holds in a span, by the
   chord's shape and the part's richness. Drawn a span as a mixture; the
   tones are stacked on the voices, lowest first.
-  *`voicings`: shape (part, shape, habit); drawn in write, write_upper.*
+  *`voicings`: shape (part, shape, habit); drawn in upper, write, write_upper.*
 
 - **tone_tiers**, **tone_figures**, **tone_degrees** — where a chord part's
   line leaves the chord, and to which tone (round 96). `tone_figures`: a
@@ -2226,7 +2238,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   a table only while the tune is under its rate (with no weighting at all
   the written tunes landed on the chord 0.48 against FFVI's 0.56; steps
   inside a bar 0.67 against 0.65; with the gate 0.57 and 0.61).
-  *`moves`: shape (part, mode, habit, place, tone, previous); drawn in melody_models, write.*
+  *`moves`: shape (part, mode, habit, place, tone, previous); drawn in melody, melody_models, write.*
 
 - **melody_recall** — the tune's urn: a bar the same as the one before, an
   earlier one again, or new, by the song's echo habit. Drawn a bar: an
@@ -2295,7 +2307,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   apart (its layer word is drawn and logged, the voice not written: no
   word counts a voice beside a counter that follows the tune); the
   articulation, echo and sounds draws stay in the plan as they were.
-  *`counter_figures`: shape (part, weight, feel, tempo, onsets, line); drawn in write.*
+  *`counter_figures`: shape (part, weight, feel, tempo, onsets, line); drawn in counter_mask, write.*
 
 ## The drums
 
@@ -2319,7 +2331,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   token is counted so (`Plan.beat`) draws its kit's bars from it: the
   table as read holds such a song's bars at half speed, a march's
   snare as rolls.
-  *`drums`: shape (part, meter, kit, tempo, habit, feel, previous); drawn in compose, drums, samples_for, write.*
+  *`drums`: shape (part, meter, kit, tempo, habit, feel, previous); drawn in drums, kit_table_reaches, write.*
 
 - **drums-KSt**, **drums-h**, **drums-c**, **drums-o** — the kick, snare and
   toms' bar; the hat's; the cymbals'; the other sounds'. The group figures,
@@ -2335,7 +2347,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   (`drums-KSt@2`, `drums-h@2`, `drums-c@2`, `drums-o@2`); a table that
   comes out as the one as read is left out of the fit (FFVI's
   `drums-o@2`).
-  *`drums-KSt`: shape (part, meter, limb1, limb2, limb3, tempo, feel, previous); drawn in _plan_once, drums, write, write_drums · `drums-h`: shape (part, meter, classes, tempo, feel, previous); drawn in _plan_once, drums, write, write_drums · `drums-c`: shape (part, meter, classes, tempo, feel, previous); drawn in _plan_once, drums, write, write_drums · `drums-o`: shape (part, meter, classes, tempo, feel, previous); drawn in _plan_once, drums, write, write_drums.*
+  *`drums-KSt`: shape (part, meter, limb1, limb2, limb3, tempo, feel, previous); drawn in drums, write, write_drums · `drums-h`: shape (part, meter, classes, tempo, feel, previous); drawn in drums, write, write_drums · `drums-c`: shape (part, meter, classes, tempo, feel, previous); drawn in drums, write, write_drums · `drums-o`: shape (part, meter, classes, tempo, feel, previous); drawn in drums, write, write_drums.*
 
 ## The bass
 
@@ -2370,7 +2382,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   `voice_moves` now weighs the move the entry's note would make from the
   voice's own last note, as the word counts it (it had taken the move from
   the voice's last note with the line).
-  *`voice_intervals`: shape (part, kind, line, previous); drawn in bass, upper, write.*
+  *`voice_intervals`: shape (part, kind, line, previous); drawn in bass, beside_pitch, upper, write.*
 
 - **voice_moves** — the same voice at every onset (the counter-line beside
   the tune too, since round 29): its move from its own
@@ -2397,7 +2409,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   which had turned a drawn third below into a sixth above. A voice placed
   against the line alone, without its move, had leapt five steps or more
   at 43 % of its onsets, FFVI 11 %; with the product 3 %.
-  *`voice_moves`: shape (part, kind, place); drawn in bass, upper, write.*
+  *`voice_moves`: shape (part, kind, place); drawn in bass, beside_pitch, upper, write.*
 
 - **parallel_intervals** — where a parallel voice's note sits against the chord at each onset it
   shares with the voice it follows (round 97): the chord tone it lands on
@@ -2472,7 +2484,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   under a line that keeps no note): 145 of 231 written voices on their
   line's sample over 400 seeds. Until round 167 a voice on its line's
   sample was held to a hand share of 1.0 and no other voice was held.
-  *`voice_keeps`: shape (sample); drawn in settle_chord_parts; conditions nothing.*
+  *`voice_keeps`: shape (sample); drawn in settle_chord_parts.*
 - **song_answers** — each song's own answer to the once-a-song words, by the
   song, the word and the word's context (round 172). The words are the
   list `rhythm.OWN`: `clashes`, `off_scale` and `chord_tones` since
@@ -2528,7 +2540,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   (the commonest answer under a context is 0.28 of the songs' for the
   clashes, 0.24 for the off-scale share). A word of the song as a whole
   goes by the song by joining the list.
-  *`song_answers`: shape (song, word, context); looked up, not drawn; conditions nothing.*
+  *`song_answers`: shape (song, word, context); drawn in _plan_once, answer, answers, shares.*
 - **chord_follows** — how far a tune or a counter-line goes with a
   chord that has a tone off the key (round 171). A unit is a song's
   line with sixteen notes or more to count; its outcome two shares to a
@@ -2541,7 +2553,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   as often. A song's own pairs ride its balance token (`follows=`);
   this table is drawn, once a line on a stream of its own, for a line
   whose token song has too few such notes.
-  *`chord_follows`: shape (part); drawn in follow_share; conditions nothing.*
+  *`chord_follows`: shape (part); drawn in follow_share.*
 
 ## The upper parts (accompaniment, harmony, arp)
 
@@ -2559,7 +2571,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   Since round 106 a backing part whose balance token carries its period
   (`p2/83`) takes the token's lag where the pooled draw gives the part
   of the form a period, and its holds at the token's share.
-  *`periods`: shape (part, length, tempo); drawn in _free_figures, _plan_once, song_of, upper; conditions period_holds.*
+  *`periods`: shape (part, length, tempo); drawn in _plan_once; conditions period_holds.*
 
 ## The tune
 
@@ -2641,7 +2653,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   (rising, arch, falling…); how far it goes in semitones by its shape;
   where it peaks. The contour and its size steer a new phrase's line
   (`contour_targets`); the peaks are counted, not yet drawn.
-  *`contours`: shape (part, mode); drawn in melody, melody_models, write; conditions contour_sizes, peaks · `contour_sizes`: shape (part, mode, contour); drawn in melody · `peaks`: shape (part, mode, contour); drawn in no writer (counted for the measures).*
+  *`contours`: shape (part, mode); drawn in melody, melody_models, write; conditions contour_sizes, peaks · `contour_sizes`: shape (part, mode, contour); drawn in melody · `peaks`: shape (part, mode, contour); read by nothing (counted and kept).*
 
 - **relations**, **phrase_shifts** — how a phrase stands to the one before
   (new, repeated, moved up or down, answered); how far it sits above or
@@ -2650,7 +2662,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   shift says and the line is steered there over its first third (taken as
   a jump, the phrase-start moves had been a quarter steps against FFVI's
   half).
-  *`relations`: shape (part, mode, habit); drawn in melody, melody_models, write; conditions phrase_shifts · `phrase_shifts`: shape (part, mode, relation); drawn in melody.*
+  *`relations`: shape (part, mode, habit); drawn in habit_rel, melody, melody_models, write; conditions phrase_shifts · `phrase_shifts`: shape (part, mode, relation); drawn in melody.*
 
 - **endings** — the note a phrase ends on, against the key. Drawn a phrase;
   the last note is placed on the degree.
@@ -2714,18 +2726,21 @@ The words are grouped by where the writing draws them, in the order the song is 
 
 ## The render
 
-- **echo** — the song's echo as the chip had it at key-on, since round 70
+- **echo** — the song's echo as the SNES chip had it at key-on, since round 70
   (2026-10-30): its volume of full (EVOL), its delay in ms (EDL), its
   feedback (EFB), the parts that send to it and the parts that stay dry
   (`0.20:80:0.78:accompaniment+counter+melody:bass+drums`; a part sends
   when half its voices or more send on half their notes or more), one
   unit a song. The readings keep it as features of source `echo`
   (`reading.echo_of_notes`, written at import by `store.keep`; FFVI's 82
-  were added from the SPCs after the fact). Drawn once a song on its own
-  stream (`whole:SEED:echo`) by the writer bare (`whole.compose`'s
+  were added from the SPCs after the fact). Since round 82 the balance
+  token carries its song's own echo word, and a song takes its token's
+  with no draw: every token of the shipped vocabulary says it, so this
+  pooled word is drawn only for a token without one. Drawn then once a
+  song on its own stream (`whole:SEED:echo`) by the writer bare (`whole.compose`'s
   "habit" echo, `render.echo_word`) where the vocabulary has the word, the
   sound set's habits standing where not (`whole.echo_of`, Classic's way);
-  the delay is the chip's nearest 16 ms step, and `score_of` sends a part
+  the delay is the SNES chip's nearest 16 ms step, and `score_of` sends a part
   as the word says, a part the word's song lacked by the old rule (the
   upper parts). Why: FFVI's echo volume is 0.20 of full in 70 of 82 songs,
   its delay 80 ms in every one, its feedback 0.78 at the median, and the
@@ -2738,7 +2753,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   density over `score.ECHO_WET`, which had sent 0.24 to 0.6 of full; the
   sound set's habits stand where a vocabulary has no echo word, and the
   song's message says which.
-  *`echo`: shape (part); drawn in _plan_once, compose, echo_of, echo_word, hand_off_cells, write_melody.*
+  *`echo`: shape (part); drawn in compose, echo_for, echo_word.*
 
 - **attacks** — whether a part's line plays a struck sample or a
   sustaining one, since round 73 (2026-10-31): `struck` where the sample's
@@ -2843,7 +2858,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   them, so the slot keeps the key's move where the game struck the sample
   there and stops at the game's nearest rate where it did not; a pair the
   game never struck has no wall.
-  *`kit_rates`: shape (part, piece); read in _plan_once, kit_piece_rate, kit_rate_wall.*
+  *`kit_rates`: shape (part, piece); drawn in kit_rate_wall.*
 
 - **kit_seconds** — whether a kit letter's hit takes the slot's second
   sample or the slot's own, by the letter and the hit's place in the beat
@@ -2871,7 +2886,7 @@ The words are grouped by where the writing draws them, in the order the song is 
   the guitar's chugging. The written kit had played the slot's one sample
   on every hit (round 80's pick of the loudest), so a third of kit songs
   lost the open-hat lift.
-  *`kit_seconds`: shape (part, place); drawn in _plan_once, kit_second, kit_second_pick, write.*
+  *`kit_seconds`: shape (part, place); drawn in kit_second_pick, write.*
 
 - **part_samples** — the sample a part's line plays (the melody, bass,
   accompaniment, harmony, arp; the counter's is `counter_samples` and
@@ -2892,32 +2907,33 @@ The words are grouped by where the writing draws them, in the order the song is 
   samples for the part. The better fix is in the pack build: importing
   the instruments FFVI's parts use (s9e298a0e24, s5d5fe2fd48, sb498c05828
   among the missing).
-  *`part_samples`: shape (part, speed); drawn in samples_for.*
+  *`part_samples`: shape (part, speed); drawn in part_sample_for, samples_for; conditions counter_pairs.*
 
-## Counted, drawn nowhere: the measures' words
+## Counted and kept, read by nothing
 
-- **weights** — a part's weight in the band (minor, half, main). The
-  fallback for a part the balance did not name; a weight conditions the
-  rhythm, bass and echo habits.
-  *`weights`: shape (part); drawn in no writer (counted for the measures); conditions bass_habits, counter_figures, echo_habits, habits.*
+- **weights** — a part's weight in the band (minor, half, main). Counted
+  and kept, and read by nothing: a part's weight is the balance token's,
+  and a part the token does not name is taken as "half". The weight a
+  song's part has conditions the rhythm, bass and echo habits.
+  *`weights`: shape (part); read by nothing (counted and kept).*
 
 - **doubles** — what a song's double voices double and how. Counted; the
   plan's second voices are drawn from `layers` instead.
-  *`doubles`: shape (part); drawn in no writer (counted for the measures).*
+  *`doubles`: shape (part); read by nothing (counted and kept).*
 
 - **texture**, **presence** — which parts sound in a bar after the bar
   before's; a part playing or resting in a bar. Counted; the whole-song
   writer uses `part_textures` (a part keeps its texture) instead.
-  *`texture`: shape (part, meter, previous); drawn in no writer (counted for the measures) · `presence`: shape (part, meter, previous); drawn in no writer (counted for the measures).*
+  *`texture`: shape (part, meter, previous); read by nothing (counted and kept) · `presence`: shape (part, meter, previous); read by nothing (counted and kept).*
 
 - **changes**, **cadences** — where in the bar the chord changes; how a
   part's progression ends. Counted, not yet drawn (the written chords
   change on the bar line).
-  *`changes`: shape (part, meter, habit); drawn in no writer (counted for the measures) · `cadences`: shape (part, mode, length); drawn in no writer (counted for the measures).*
+  *`changes`: shape (part, meter, habit); read by nothing (counted and kept) · `cadences`: shape (part, mode, length); read by nothing (counted and kept).*
 
 - **widths** — how wide the upper voicing sits. Counted; the stack's spread
   is set by the register for now.
-  *`widths`: shape (part, shape, previous); drawn in no writer (counted for the measures).*
+  *`widths`: shape (part, shape, previous); read by nothing (counted and kept).*
 
 ## Measures and passes, not tables
 

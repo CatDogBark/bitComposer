@@ -21,8 +21,7 @@ from .. import roles as R
 class Token:
     """A balance token's facts, each an attribute under the name the plan uses for it: `band` the parts in the token's
     order, `token_song` the id of the song it is, `token_form` its form's letters, and so on, as read_token leaves
-    them (its last statement lists every one). The names are attributes and never text here: a kept table's name as a
-    string in the writer's source reads as a draw site to tools/vocab_map.py."""
+    them (its last statement lists every one)."""
 
     def __init__(self, **facts):
         self.__dict__.update(facts)
