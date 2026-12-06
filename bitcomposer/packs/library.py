@@ -22,7 +22,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from .packfile import KIT, POOLS, PackError, check_name, parse, unload, _NAME
+from .packfile import KIT, POOLS, TABLES, PackError, check_name, check_voices, parse, stays_inside, unload, _NAME
 
 PACK = "pack.json"
 WHY = "translator.json"              # translate.pack.WHY, kept beside an imported pack
@@ -85,7 +85,8 @@ def _load(name: str) -> dict:
 def _save(name: str, data: dict) -> None:
     """Write a pack's pack.json in place, once it checks."""
     folder = packs_dir() / name
-    parse(data, folder, source=name)
+    pack, own = parse(data, folder, source=name)
+    check_voices(pack["name"], own, source=name)            # RENAME gives the voices new registered names
     tmp = folder / (PACK + ".tmp")
     tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, folder / PACK)
@@ -114,22 +115,71 @@ def is_drum(spec: dict) -> bool:
     return bool(spec.get("percussion")) or ("note" not in spec and "hz" not in spec)
 
 
-def listing() -> list[dict]:
-    """The packs here, by name: what the panel shows of each."""
+def _broken(data) -> str | None:
+    """What keeps a pack file's data from being listed, as "where: problem", or None: the fields the panel and the
+    vocabularies read (the label, the voices by part, the samples, the tables), in the shapes they read them.
+    packfile.parse checks the rest when the pack is used."""
+    if not isinstance(data, dict):
+        return "file: a pack file is one JSON object"
+    if not isinstance(data.get("label", ""), str):
+        return "label: a short name to show for the pack"
+    voices = data.get("voices", {})
+    if not isinstance(voices, dict):
+        return "voices: an object of roles"
+    for pool in POOLS:
+        if pool in voices and (not isinstance(voices[pool], list) or not all(isinstance(v, str) for v in voices[pool])):
+            return f"voices.{pool}: a list of voice names"
+    drums = voices.get("drums", {})
+    if not isinstance(drums, dict) or not all(isinstance(v, str) for v in drums.values()):
+        return "voices.drums: an object of kit pieces, each a voice name"
+    samples = data.get("samples", {})
+    if not isinstance(samples, dict) or not all(isinstance(s, dict) for s in samples.values()):
+        return "samples: an object of the pack's own voices, by name, each an object"
+    tables = data.get(TABLES)
+    if tables is not None and (not isinstance(tables, dict) or not isinstance(tables.get("source"), dict)
+                               or not isinstance(tables.get("tables"), dict)):
+        return f"{TABLES}: an object with \"source\" (the game, its songs) and \"tables\" (the tables by name)"
+    return None
+
+
+def read_packs(faults: list | None = None) -> list[tuple[Path, dict]]:
+    """The packs here, by name, each pack file read once: [(its folder, its pack file's data)]. A pack whose pack
+    file cannot be read, or is not in the shape of one, is left out, so that one broken pack costs only itself; it
+    had stopped every run of the command line and every song the player wrote. Where `faults` is given, a line is
+    added to it for each pack left out: its folder and what was wrong."""
     root = packs_dir()
     out = []
     for folder in sorted(root.iterdir()) if root.is_dir() else []:
         if folder.name.startswith(".") or not (folder / PACK).is_file():
             continue
         try:
-            data = _load(folder.name)
-        except PackError:
+            data = json.loads((folder / PACK).read_text(encoding="utf-8"))
+        except RecursionError:                              # said in words of our own: the interpreter's say how much stack was
+            why = f"{PACK}: cannot be read (nested deeper than a pack file is)"   # used, which differs from one run to the next
+        except (OSError, ValueError) as e:
+            why = f"{PACK}: cannot be read ({e})"
+        else:
+            why = _broken(data)
+        if why:
+            if faults is not None:
+                faults.append(f"{folder}: {why}")
             continue
+        out.append((folder, data))
+    return out
+
+
+def listing(faults: list | None = None) -> list[dict]:
+    """The packs here, by name: what the panel shows of each (read_packs leaves a broken one out, and says why in
+    `faults`)."""
+    out = []
+    for folder, data in read_packs(faults):
         why = {}
         if (folder / WHY).is_file():
             try:
                 why = json.loads((folder / WHY).read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                why = {}
+            if not isinstance(why, dict):
                 why = {}
         tonal, kit, left = parts(data)
         samples = data.get("samples") or {}
@@ -200,7 +250,7 @@ def _files(base: Path, data: dict) -> list[str]:
     names = [PACK] + ([WHY] if (base / WHY).is_file() else [])
     for key, spec in (data.get("samples") or {}).items():
         f = spec.get("file") if isinstance(spec, dict) else None
-        if not isinstance(f, str) or Path(f).is_absolute() or ".." in Path(f).parts or "\\" in f:
+        if not isinstance(f, str) or not stays_inside(f) or "\\" in f:
             raise PackError(f"samples.{key}.file: a file beside the pack file, in it or a folder under it")
         names.append(f)
     return list(dict.fromkeys(names))
@@ -227,7 +277,7 @@ def _unzip(src: Path, into: Path) -> Path:
             raise PackError(f"{src.name}: too big for a pack")
         for m in members:
             parts_ = Path(m.filename).parts
-            if Path(m.filename).is_absolute() or ".." in parts_ or "\\" in m.filename:
+            if not stays_inside(m.filename) or "\\" in m.filename:   # a drive-relative name (a:b.wav) joins outside on Windows
                 raise PackError(f"{src.name}: {m.filename}: not a file a pack holds")
             target = into.joinpath(*parts_)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -260,8 +310,9 @@ def add(src, replace: bool = False) -> str:
             data = json.loads(file.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
             raise PackError(f"{src}: not a pack ({e})") from None
-        pack, _ = parse(data, base, source=str(src))
+        pack, own = parse(data, base, source=str(src))
         name = check_name(pack["name"], source=str(src))
+        check_voices(name, own, source=str(src))
         target = root / name
         if target.exists() and not replace:
             raise Exists(name)

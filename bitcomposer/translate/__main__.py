@@ -7,7 +7,7 @@ Each song's tempo, bar, key and the part each voice plays, one line a song
 (~ before the tempo: followed loosely, on no grid); --show adds its chords
 and form (its parts, each a letter and its bars, and where it loops; its
 sections, a short part and its repeats as one). The readings are kept in a database on this machine
-(~/.local/share/bitcomposer/readings.db unless --db says), a song read
+(readings.db in bitComposer's data folder, ~/.local/share/bitcomposer on Linux, unless --db says), a song read
 again only when the translator has changed. Needs the emulator.
 
 --against PACK (the name of one of Classic's own sounds; more than one allowed)
@@ -93,8 +93,9 @@ def table(columns: dict) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m bitcomposer.translate", description=__doc__.split("\n\n")[0])
     ap.add_argument("paths", nargs="+", metavar="FILE.spc|FOLDER")
-    ap.add_argument("--db", help="the readings database (default: ~/.local/share/bitcomposer/readings.db)")
-    ap.add_argument("--show", action="store_true", help="each song's chords too")
+    ap.add_argument("--db", help="the readings database (default: readings.db in the data folder: BITCOMPOSER_DATA_DIR, "
+                                 "else bitcomposer under XDG_DATA_HOME or ~/.local/share, bitComposer under LOCALAPPDATA on Windows)")
+    ap.add_argument("--show", action="store_true", help="each song's chords and form too")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--against", action="append", default=[], metavar="PACK",
                     help="measure Classic songs composed on PACK (one of its own sounds, by name) beside the songs read")
