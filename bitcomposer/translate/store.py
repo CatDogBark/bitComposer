@@ -15,9 +15,9 @@ from pathlib import Path
 
 SCHEMA = 5                           # 2: songs.loose; 3: songs.loop_*, form; 4: form.level; 5: samples.piece
 VERSION = "14"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
-# 14 (round 90): a voice doubling the tune or parallel with it for half its notes, stretch by stretch, is the melody's
                                      # 11: round 82's echo send a sample; 12: round 83's melodic kit pieces as voices; 13: round 89's second
-                                     # instruments as voices, and the pad on a drum-named sample no kit)
+                                     # instruments as voices, and the pad on a drum-named sample no kit; 14: round 90, a voice doubling
+                                     # the tune or parallel with it for half its notes, stretch by stretch, is the melody's)
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS form (song TEXT, idx INTEGER, label TEXT, bar INTEGER
 CREATE INDEX IF NOT EXISTS chords_song ON chords (song);
 """
 NOTE_FIELDS = 7                      # start and length in beats, midi (NaN: unpitched), level, pan, sample index (-1: noise), rate
-                                      # (the chip's pitch register as a note: 60 the sample at 32 kHz, 48 an octave under; NaN unknown)
+                                      # (the SNES chip's pitch register as a note: 60 the sample at 32 kHz, 48 an octave under; NaN unknown)
 
 
 def default_path() -> Path:
@@ -97,12 +97,13 @@ def unpack(blob: bytes) -> list[tuple]:
 
 
 def keep(db, reading) -> None:
-    """Keep a song's reading, replacing an older one."""
+    """Keep a song's reading, replacing an older one, and the lead pass's marks on it (LEAD_MARKS)."""
     r = reading
     sid = r.id
     for table in ("songs", "samples", "voices", "beats", "chords", "form"):
         db.execute(f"DELETE FROM {table} WHERE {'id' if table == 'songs' else 'song'} = ?", (sid,))
     db.execute("DELETE FROM features WHERE song = ? AND source = 'soundtrack'", (sid,))
+    db.execute(f"DELETE FROM features WHERE song = ? AND ({LEAD_MARKS})", (sid,))
     g = r.grid
     f = r.form
     db.execute("INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
@@ -144,6 +145,14 @@ def keep(db, reading) -> None:
     keep_vibrato(db, sid, getattr(r, "vibrato", None) or {})
     db.commit()
 
+
+# The lead pass's marks (lead.py): each voice's loudness rendered alone (source "render", "voice_lufs_<voice>") and the
+# relabel (source "lead"). They were made on the old reading's voices, a newer reader may number the voices otherwise, and
+# the relabel is undone as the voices' roles are written again, so a song kept again loses them. Left in, they had
+# lead.passed say the pass had run on a game read again since, and the tables counted on the reader's label say so in
+# their source. The song's rendered loudness (render/loudness_dbfs, round 59) is the converted song's, not the reader's,
+# and is kept.
+LEAD_MARKS = "source = 'lead' OR (source = 'render' AND name LIKE 'voice_lufs_%')"
 
 ECHO = "echo"                        # the features source the song's echo is kept under (reading.echo_of_notes's dict; round 70)
 VIBRATO = "vibrato"                  # and each voice's vibrato on its held notes (reading.vibrato_of_notes's dict; round 72)

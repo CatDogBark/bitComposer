@@ -1,5 +1,6 @@
 """The lead by salience (bitcomposer.translate.lead): the tune is the labelled melody where heard, else the most varied heard voice."""
 import os
+import sys
 import tempfile
 import time
 import types
@@ -39,23 +40,6 @@ class LeadTests(unittest.TestCase):
         v = self.voices(-14.0, -14.0, acc_lufs=-14.0)
         self.assertEqual(lead.lead_of(v)[1], "nothing heard")                               # nothing but the bass within the window: the label stands
         self.assertEqual(lead.lead_of({3: v[3]}), (None, "no melody"))
-
-    def test_whether_the_pass_has_run_on_a_games_readings(self):
-        """The tables' source keeps what `passed` says: a game read again has no voice heard and no tune moved, and its
-        tables count the reader's label (rounds 102 to 151 were counted so, the pass not run after the re-read)."""
-        import sqlite3
-        db = sqlite3.connect(":memory:")
-        db.execute("CREATE TABLE songs (id INTEGER PRIMARY KEY, game TEXT)")
-        db.execute("CREATE TABLE features (song INTEGER, source TEXT, name TEXT, value REAL)")
-        db.executemany("INSERT INTO songs VALUES (?, ?)", [(1, "a"), (2, "a"), (3, "a"), (4, "b")])
-        self.assertEqual(lead.passed(db, "a"), {"heard": 0, "relabelled": 0})
-        db.executemany("INSERT INTO features VALUES (?, ?, ?, ?)",
-                       [(1, "render", "voice_lufs_0", -20.0), (1, "render", "voice_lufs_3", -31.0), (2, "render", "voice_lufs_1", -18.0),
-                        (2, "lead", "was_melody", 1.0), (2, "lead", "now_melody", 4.0), (3, "echo", "delay", 5.0),
-                        (4, "render", "voice_lufs_0", -9.0), (4, "lead", "now_melody", 2.0)])
-        self.assertEqual(lead.passed(db, "a"), {"heard": 2, "relabelled": 1})                # a song counts once, whatever its voices
-        self.assertEqual(lead.passed(db, "b"), {"heard": 1, "relabelled": 1})
-        self.assertEqual(lead.passed(db), {"heard": 3, "relabelled": 2})                     # every game's: the library's
 
     def test_the_features_the_rule_reads(self):
         f = lead.features_of([(0.0, 1.0, 60.0, "a"), (1.0, 1.0, 64.0, "a"), (2.0, 1.0, 67.0, "a"), (3.0, 1.0, 72.0, "a")], 8)
@@ -127,6 +111,96 @@ class LeadPassTests(unittest.TestCase):
         self.assertIn(("a", 0, R.MELODY, None, None, None), voices)
         self.assertIn(("b", "lead", "now_melody", 1.0), features); self.assertIn(("a", "render", "voice_lufs_3", -3.0), features)
         self.assertEqual(len(features), 3 + 3 + 2)                   # each heard voice's loudness, and b's two lead rows
+
+    def reading_of(self, s, game="Test Quest", file=None, folder="spc"):
+        """The song's reading as the translator keeps it (store.keep): its voices' notes, on the parts the reader gave them."""
+        from bitcomposer.translate import events, reading
+        sample = events.Sample((0x200, 0x200), "k", 440.0, 100, True)
+        notes = sorted((events.Played(v, t, t + n, sample, m, 0.8, 0.5, None) for v, (_, ns) in s.voice_notes.items() for t, n, m, _ in ns),
+                       key=lambda p: (p.start, p.voice))
+        file = file or f"{s.sid}.spc"
+        return reading.Reading(s.sid, file, folder, game, s.title, "", None, events.Song(file, 8.0, notes, {sample.addr: sample}), None,
+                               [R.Role(v, role) for v, role, _, _ in s.voices])
+
+    def test_a_game_read_again_has_not_been_through_the_pass(self):
+        """What `passed` says, the readings kept as the translator keeps them (store.keep) and the pass run over them: a
+        song read again loses the pass's marks with its relabel, its voices on the reader's parts again, so a game read
+        again says the pass has not run on it, and the tables counted from it say so in their source (rounds 102 to 151
+        were counted on the reader's label, the pass not run after the re-read). The song's rendered loudness (round 59)
+        is the converted song's, not the reader's, and stays."""
+        db = store.connect(os.path.join(self.tmp.name, "kept.db"))
+        self.addCleanup(db.close)
+        other = types.SimpleNamespace(**{**vars(self.songs[1]), "sid": "e", "title": "Song E"})   # another game's, read as b is
+        open(os.path.join(self.spc, "e.spc"), "w").close()
+        for s in self.songs:
+            store.keep(db, self.reading_of(s))
+        store.keep(db, self.reading_of(other, "Other Quest"))
+        db.execute("INSERT INTO features VALUES ('b', 'render', 'loudness_dbfs', -25.0)")
+        db.commit()
+        self.assertEqual(lead.passed(db, "Test Quest"), {"heard": 0, "relabelled": 0})
+
+        def heard(game, songs):
+            with unittest.mock.patch.object(lead.rhythm, "load", lambda db, g: (songs, {})), \
+                    unittest.mock.patch.object(lead, "_render", self.render), \
+                    unittest.mock.patch.dict(self.LUFS, {"e": self.LUFS["b"]}), unittest.mock.patch.dict(self.WAIT, {"e": 0.0}):
+                lead.run(db, game, self.spc, say=lambda line: None, workers=1)
+        heard("Test Quest", self.songs)
+        heard("Other Quest", [other])
+        role = lambda sid, v: db.execute("SELECT role FROM voices WHERE song = ? AND voice = ?", (sid, v)).fetchone()[0]
+        self.assertEqual(lead.passed(db, "Test Quest"), {"heard": 2, "relabelled": 1})       # a song counts once, whatever its voices
+        self.assertEqual(lead.passed(db), {"heard": 3, "relabelled": 2})                     # every game's: the library's
+        self.assertEqual((role("b", 0), role("b", 1)), (R.COUNTER, R.MELODY))
+        store.keep(db, self.reading_of(self.songs[1]))                                       # b read again (by a newer translator)
+        self.assertEqual((role("b", 0), role("b", 1)), (R.MELODY, R.COUNTER))                # the reader's label again,
+        self.assertEqual(lead.passed(db, "Test Quest"), {"heard": 1, "relabelled": 0})       # and no mark of the pass says otherwise
+        self.assertEqual(db.execute("SELECT source, name, value FROM features WHERE song = 'b' AND source IN ('render', 'lead')").fetchall(),
+                         [("render", "loudness_dbfs", -25.0)])
+        for s in self.songs:                                                                 # the whole game read again
+            store.keep(db, self.reading_of(s))
+        self.assertEqual(lead.passed(db, "Test Quest"), {"heard": 0, "relabelled": 0})
+        self.assertEqual(lead.passed(db, "Other Quest"), {"heard": 1, "relabelled": 1})      # another game's marks stand
+
+    def test_a_songs_file_is_found_by_its_own_name_in_its_own_folder(self):
+        """The pass finds a song's SPC file by the name the readings keep, taken as it is (a glob of the bare name read
+        "Battle [Boss].spc" as a pattern, found nothing and skipped the song) and, where a root of several games holds
+        more than one of that name, the one in the song's own game folder."""
+        root = os.path.join(self.tmp.name, "sets [all]")
+        names = ["Battle [Boss].spc"] + (["Ending * 2.spc"] if os.name != "nt" else [])     # Windows allows no * in a name
+        for game in ("Other Quest", "Test Quest", "Zeta Quest"):
+            os.makedirs(os.path.join(root, game))
+            for n in names:
+                open(os.path.join(root, game, n), "w").close()
+        db = store.connect(os.path.join(self.tmp.name, "found.db"))
+        self.addCleanup(db.close)
+        songs = [types.SimpleNamespace(**{**vars(self.songs[0]), "sid": f"s{i}", "title": n}) for i, n in enumerate(names)]
+        for s, n in zip(songs, names):
+            store.keep(db, self.reading_of(s, file=n, folder="Test Quest"))
+        handed = []
+
+        def render(job):
+            handed.append(job[0])
+            return "error", "not rendered here"
+        with unittest.mock.patch.object(lead.rhythm, "load", lambda db, game: (songs, {})), unittest.mock.patch.object(lead, "_render", render):
+            lead.run(db, "Test Quest", root, say=lambda line: None, workers=1)
+        self.assertEqual(handed, [os.path.join(root, "Test Quest", n) for n in names])
+        self.assertEqual(lead.find_spc(root, names[0], "Gone Quest"), os.path.join(root, "Other Quest", names[0]))   # no folder of its
+        self.assertEqual(lead.find_spc(os.path.join(root, "Zeta Quest"), names[0], "Test Quest"),                   # own: the first of
+                         os.path.join(root, "Zeta Quest", names[0]))                                                # its name
+        self.assertIsNone(lead.find_spc(root, "Battle [Bos].spc", "Test Quest"))
+        self.assertIsNone(lead.find_spc(root, None, "Test Quest"))
+
+    @unittest.skipUnless(os.name == "posix", "the stand-in ffmpeg is a script")
+    def test_ffmpegs_report_is_read_whatever_bytes_it_holds(self):
+        """lead.lufs reads ffmpeg's report as UTF-8, a byte that is not replaced: read strictly in the locale's encoding,
+        a byte that did not decode (the report prints the module's metadata too) raised, and the song went unheard."""
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_dir)
+        fake = os.path.join(bin_dir, "ffmpeg")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(f"#!{sys.executable}\nimport sys\nsys.stderr.buffer.write(b'  title : Battle \\x81\\xfe\\n    I:         -23.4 LUFS\\n')\n")
+        os.chmod(fake, 0o755)
+        with unittest.mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", "")}):
+            self.assertEqual(lead.lufs("song.it"), -23.4)
 
     def test_a_dry_run_stores_nothing(self):
         db = store.connect(os.path.join(self.tmp.name, "dry.db"))

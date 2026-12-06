@@ -169,9 +169,11 @@ the last one:
 A log is only as true as its source. For VGM it was recorded from the
 real sound chip. For SPC it is what the emulator's SNES sound CPU wrote,
 which equals what the real SNES chip received exactly when the emulator
-behaves as the real SNES sound CPU does: the instruction tests and the
-hardware test ROMs are what make that a checked claim. A new console is a
-new source and chip decoder; everything from the events on comes free.
+behaves as the real SNES sound CPU does: the instruction tests are what
+make that a checked claim (the hardware test ROMs above would add the
+hardware's own timing; nothing in the repository runs them yet). A new
+console is a new source and chip decoder; everything from the events on
+comes free.
 
 ## The pieces
 
@@ -205,11 +207,11 @@ its loop in `samples.json`.
 
 Three things the research tools did not need and an import does:
 
-- **The chip's arithmetic exactly.** The research decoder ran the filters
-  at half scale and clipped where the chip wraps: a sum past 15 bits loses
-  its top bit on the SNES, which flips its sign. The reader wraps, as the
-  chip does; a random-block test checks it against a second decoder
-  written the way bsnes does it.
+- **The SNES chip's arithmetic exactly.** The research decoder ran the
+  filters at half scale and clipped where the SNES chip wraps: a sum past 15
+  bits loses its top bit on the SNES, which flips its sign. The reader
+  wraps, as the SNES chip does; a random-block test checks it against a
+  second decoder written the way bsnes does it.
 - **Loops as they sound on the repeats.** A loop whose first block
   predicts from the samples before it decodes differently on its first
   pass and on the repeats, so a tracker looping the first pass clicks.
@@ -243,9 +245,12 @@ driver and recording what it tells the SNES chip:
   has them (a running song does not wait for the game).
 - **The IPL ROM** (64 bytes) for drivers that jump into it.
 
-How long to run: the ID666 length when the tag has one, otherwise until
-the song's register writes repeat (the loop point), capped at a few
-minutes of song time.
+How long to run: the ID666 length and its fade where the tag gives them,
+otherwise a minute and a half; the translator reads no song past four
+minutes of song time, whatever its tag says (`translate/events.py`,
+`song_seconds`). Nothing finds the loop point by the register writes
+repeating: the length is the tag's, and `--to-it` takes `--seconds` to set
+it by hand.
 
 **The prototype that chose the language** (2026-10-18; kept outside the
 repository). A complete SNES sound CPU core in plain Python, with the sound
@@ -283,7 +288,9 @@ window (`tools/windows/launch_player.py`, `packs/library.py`), and the
 Windows build job checks that on the built executable.
 
 The core is checked instruction by instruction against the SingleStepTests
-cases and the gilyon hardware tests before it runs a song.
+cases (`emu/tests/single_step.rs`, which `emu.yml` runs on every emulator
+release; CONTRIBUTING.md). The gilyon hardware tests were planned beside
+them and are not run: nothing in the repository or in CI runs them.
 
 **Built so far** (`emu/`): the SNES sound CPU, every instruction, passing
 all 254,000 SingleStepTests cases; the sound unit around it (RAM, the I/O
@@ -505,20 +512,22 @@ For the SNES chip:
   baked and loops kept, the way `samples.dsp` finishes the SNES voices),
   the roles from the translator with the user's corrections, the habits
   measured over every song. The generator composes new songs with it,
-  as with any built-in pack; it is chosen in the player's PACKS panel
-  (below), kept apart from the built-in sounds. Built in the 1.2.0 release
+  as with any built-in pack; it is chosen in the player's LIBRARY (the
+  PACKS panel of the 1.x window, below), kept apart from the built-in
+  sounds. Built in the 1.2.0 release
   candidates as the translator's thin first pack (`translate/pack.py`):
   the samples each part plays most, a kit by brightness and ring, and
   only the habits the readings give straight (tempo, scale family, songs
-  without drums, echo); the user's corrections are the panel's MOVE TO,
-  kept in the pack. Since then the kit is chosen by the drum namer
+  without drums, echo); the user's corrections are MOVE TO (on SOUNDS
+  since 2.0), kept in the pack. Since then the kit is chosen by the drum namer
   (1.2.0rc2) and an import counts the game's tables into the pack (2.0rc1;
   `idiom/phase-5-packs.md`, `idiom/phase-6-generator.md`).
 
 ### 6. The player: PACKS
 
 Imported packs get their own place, apart from the built-in sounds and
-SET (decided 2026-10-18):
+SET (decided 2026-10-18; the plan below is the 1.x window's PACKS panel,
+two screens of their own since 2.0, as the end of this step says):
 
 - **A PACKS tile** after MIX in the tool row (AUTO, SET, MIX, PACKS),
   opening a panel inside the window the way SET and MIX do. Room for it
@@ -562,6 +571,12 @@ file), and GET THE EMULATOR on a pipx install without it. Importing a
 game again starts its pack fresh (decided 2026-10-20): EXPORT keeps one
 as it is.
 
+Since 2.0 the panel is two of the window's four screens: LIBRARY, the
+games read (IMPORT, ADD A PACK, GET THE EMULATOR, and for each game USE
+ITS SOUNDS, SOUNDS, WRITE FROM IT, EXPORT, RENAME and DELETE), and SOUNDS,
+a game's samples by part with its kit and what is left out (a click hears
+one, HEAR IT again, MOVE TO puts it elsewhere).
+
 ## Checking each step
 
 Measured, as everything here is:
@@ -569,13 +584,14 @@ Measured, as everything here is:
 - **Reader (done):** over the 258 snapshots the four packs were built
   from, the 4,728 samples the research tools found decode to exactly twice
   their values in 3,414; the other 1,313 differ only where the research
-  decoder let a sum run past 15 bits, which the chip wraps. Of the 262
+  decoder let a sum run past 15 bits, which the SNES chip wraps. Of the 262
   samples the voices were playing, the plausibility test keeps 259 (all
   262 are listed, being played) and drops 70% of the directory's other
   entries. 56 of the 61 played loops that never repeat exactly settle
   within the seam tolerance.
-- **Emulator:** every SingleStepTests case (done: all 254,000) and every
-  gilyon hardware test passes; then the onsets in its key-on log line up with the onsets in
+- **Emulator:** every SingleStepTests case passes (done: all 254,000; the
+  gilyon hardware tests were planned too, and nothing runs them); then the
+  onsets in its key-on log line up with the onsets in
   the reference player's audio of the same snapshot, within a few ms, for
   every driver in the test set (the four built-in packs' games: three
   Square titles, each on a driver of its own in `drivers/`, and Capcom's
@@ -611,7 +627,7 @@ Each step is its own branch and pull request, shippable on its own:
    first pack, the 1.2.0 release candidates; the vocabulary in 2.0,
    through `IDIOM.md`, which took over `TRANSLATOR.md` stage 4).
 6. The player's PACKS panel: the list, IMPORT, the role picker, USE
-   (built, the 1.2.0 release candidates).
+   (built, the 1.2.0 release candidates; LIBRARY and SOUNDS since 2.0).
 
 ## Risks
 
