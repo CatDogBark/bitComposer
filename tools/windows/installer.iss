@@ -1,7 +1,8 @@
 ; Inno Setup script for bitComposer on Windows: the player's folder build
 ; (bitComposer.exe with Qt and libopenmpt beside it in _internal), the command
-; line (bitcomposer-cli.exe), a Start menu entry and an uninstaller. Built by
-; .github/workflows/windows.yml with the version passed in from the package.
+; line (bitcomposer-cli.exe), libopenmpt's license, a Start menu entry and an
+; uninstaller. Built by .github/workflows/windows.yml with the version passed
+; in from the package.
 ;
 ; Installs for the current user by default (no administrator prompt, and the
 ; player's UPDATE button can run the next installer quietly); the first
@@ -69,7 +70,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "dist\bitComposer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\bitComposer\*"; DestDir: "{app}"; Excludes: "\LICENSE-libopenmpt.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+; libopenmpt's BSD license goes with its DLLs. The workflow copies it into the
+; folder from libopenmpt's own zip; named here, a build without it fails.
+Source: "dist\bitComposer\LICENSE-libopenmpt.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\bitComposer"; Filename: "{app}\bitComposer.exe"
