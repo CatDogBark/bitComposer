@@ -357,7 +357,7 @@ moved on from itself, the peak placed between whole lags), so a note has
 a name: FFVI's battle bass is an A1 ostinato, Secret of Mana's opening an
 F major chord, every instrument of it within a cent of the same offset
 (-8 cents: the game's own tuning, which the translator will calibrate
-out). `python -m bitcomposer.spc --notes FILE.spc` lists them.
+out). `python -m bitcomposer.spc FILE.spc --notes` lists them.
 
 **SPC to IT** (`bitcomposer/spc/convert.py`, with `snes_chip.py` for the
 SNES chip's sound and `it_song.py` for the IT song; `python -m

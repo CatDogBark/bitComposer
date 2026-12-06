@@ -100,7 +100,8 @@ _NOTHING = _Nothing()
 class Grid:
     """The song's patterns, `channels` wide, `seconds` long at `row_hz` rows a
     second: to its last row exactly (the last pattern short), since notes
-    still held at a rounded-up end rang on past it. A cell is made when
+    still held at a rounded-up end rang on past it, or to IT's MAX_PATTERNS
+    patterns where the song is longer (`cut`). A cell is made when
     something is written to it (itf.ITSparsePattern): a song's grid is a
     million cells and more, of which one in twenty is ever written."""
 
@@ -110,6 +111,7 @@ class Grid:
         self.patterns = [itf.ITSparsePattern(rows=min(ROWS_PER_PATTERN, total - i * ROWS_PER_PATTERN), channels=channels)
                          for i in range(n)]
         self.last_row = min(total, n * ROWS_PER_PATTERN) - 1
+        self.cut = total > n * ROWS_PER_PATTERN     # longer than IT's MAX_PATTERNS patterns hold: the song stops there
         self.channels = channels
         self._pans, self._surround = {}, {}
 

@@ -170,6 +170,25 @@ def decode(snapshot, writes, until: float | None = None, keyons=None) -> list[No
     return [n for n in notes if id(n) not in silent] if silent else notes
 
 
+def played(snapshot, writes, until: float | None = None, keyons=None) -> list[Note]:
+    """The notes that sound, as the translator, SPC to IT, the driver traits
+    (tools/spc_check.py) and --notes all take them: decode()'s, a note keyed
+    at pitch 0 given the pitch written just after (EarthBound sweeps up from
+    0), a note with no pitch at all left out (noise has none and stays), and
+    each note's sample the SNES chip's own reading (from `keyons`), else the
+    snapshot's directory entry. The one copy of this step: three of the four
+    had drifted from the translator's, which this is, moved."""
+    found = []
+    for n in decode(snapshot, writes, until=until, keyons=keyons):
+        if not n.pitch and not n.noise and n.bends:
+            n.pitch = n.bends.pop(0)[1]      # keyed at pitch 0, its pitch written just after
+        if n.pitch or n.noise:
+            if n.brr is None and not n.noise:
+                n.brr = snapshot.entry(n.sample)
+            found.append(n)
+    return found
+
+
 def master_volume(snapshot, writes) -> list[tuple[float, int, int]]:
     """The SNES chip's master volume over the run: (time, left, right), the
     snapshot's first, then each change (a driver fades a song out here)."""

@@ -198,7 +198,7 @@ def read(path_or_data, source: str = "") -> Snapshot:
     pc = data[0x25] | data[0x26] << 8
     return Snapshot(ram=data[RAM:RAM + 0x10000], dsp=data[DSP:DSP + 0x80], extra_ram=data[EXTRA:EXTRA + 0x40],
                     pc=pc, a=data[0x27], x=data[0x28], y=data[0x29], psw=data[0x2A], sp=data[0x2B],
-                    tags=_tags(data) if data[0x23] == 26 else Tags(), source=source, raw=data)
+                    tags=_tags(data, where) if data[0x23] == 26 else Tags(), source=source, raw=data)
 
 
 def _text(b: bytes) -> str:
@@ -210,7 +210,19 @@ def _digits(b: bytes) -> bool:
     return all(c in b"0123456789 \0" for c in b)
 
 
-def _tags(data: bytes) -> Tags:
+def _number(b: bytes, what: str, where: str) -> int | None:
+    """A text-format number (_digits), None where blank. A space inside it
+    passes _digits but is no number ("1 2"): an SPCError, as any other fault
+    of the file is, where it was a ValueError the command line and a sweep
+    did not expect."""
+    text = _text(b)
+    try:
+        return int(text) if text else None
+    except ValueError:
+        raise SPCError(f"{where}: its ID666 tag's {what} is not a number ({text!r})") from None
+
+
+def _tags(data: bytes, where: str = "data") -> Tags:
     """ID666 comes in a text and a binary layout that differ from 0x9E on
     and say nothing about which they are; the usual test is whether the
     length and fade fields read as digits."""
@@ -219,8 +231,8 @@ def _tags(data: bytes) -> Tags:
     length, fade = data[0xA9:0xAC], data[0xAC:0xB1]
     if _digits(length) and _digits(fade) and _digits(data[0x9E:0xA9].replace(b"/", b"0").replace(b"-", b"0")):
         t.date = _text(data[0x9E:0xA9])
-        t.length_s = int(_text(length)) if _text(length) else None
-        t.fade_ms = int(_text(fade)) if _text(fade) else None
+        t.length_s = _number(length, "length", where)
+        t.fade_ms = _number(fade, "fade", where)
         t.artist = _text(data[0xB1:0xD1])
     else:
         t.binary = True

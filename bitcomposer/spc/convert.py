@@ -81,6 +81,7 @@ both; render() makes the module from either, convert() is the two in one.
 import bisect
 import math
 import struct
+import warnings
 from array import array
 from dataclasses import dataclass, field
 
@@ -90,6 +91,10 @@ from .emulate import CLOCK, run as emulate_run
 from .it_song import KEYS, MAX_CHANNELS, MAX_INSTRUMENTS, MAX_SAMPLES, MAX_TICK_RATE, Line
 
 FINE_GRID = 100.0                     # rows a second when the driver's clock cannot be the grid
+LONGEST = 1200.0                      # seconds a snapshot is run for on its tag's word, at most. A text tag can say 999 s
+                                      # and 99.999 of fade and is run as it says (the games' longest songs, an ending or a
+                                      # last battle played through, run eleven minutes); a binary tag can claim 0xFFFFFF s
+                                      # and 0xFFFFFFFF ms, and the driver was run for all of it
 ALIGNED = 0.6                         # how closely key-ons must line up with a timer to be its ticks
 TAPS = 24                             # echo repeats a voice can have, at most
 QUIET = 1 / 32                        # an echo repeat quieter than this against its note (-30 dB) is left out
@@ -334,22 +339,16 @@ class _Song:
 def score_of(snap, seconds: float | None = None, fade: float = 0.0) -> Score:
     """A snapshot's song as a score: its driver run, its notes decoded.
     Without `seconds`, the song as an SPC player plays it: the tag's length,
-    then its fade (most songs loop, and a player fades them out); with it,
-    that long, faded over its last `fade` seconds."""
+    then its fade (most songs loop, and a player fades them out), at most
+    LONGEST seconds, the fade kept whole at the end (a binary tag can claim
+    days, and the emulator would run them); with it, that long, faded over
+    its last `fade` seconds."""
     if seconds is None:
         fade = (snap.tags.fade_ms or 0) / 1000
-        seconds = float(snap.tags.length_s or 90) + fade
+        seconds = min(LONGEST, float(snap.tags.length_s or 90) + fade)
     fade = max(0.0, min(fade, seconds))
     run = emulate_run(snap, seconds)
-    found = []
-    for n in notes_mod.decode(snap, run.writes, keyons=run.keyons):
-        if not n.pitch and not n.noise and n.bends:
-            n.pitch = n.bends.pop(0)[1]  # keyed at pitch 0, its pitch written just after (EarthBound's sweeps up)
-        if n.pitch or n.noise:
-            found.append(n)
-    for n in found:                      # what each note played: the SNES chip's own reading, else the snapshot's
-        if n.brr is None and not n.noise:
-            n.brr = snap.entry(n.sample)
+    found = notes_mod.played(snap, run.writes, keyons=run.keyons)
     hz, aligned = tick_rate(snap, run.writes)
     on_ticks = aligned >= ALIGNED and 0 < hz <= MAX_TICK_RATE and _keeps_pace(hz, run.seconds)
     tempo, row_hz = it_song.tempo_for(hz if on_ticks else FINE_GRID)
@@ -371,8 +370,14 @@ def render(score: Score, path: str | None = None) -> dict:
     _add_echo_copies(song)
     _add_at_once_copies(song)
     grid = it_song.Grid(score.seconds, score.row_hz, channels)
+    seconds = score.seconds
+    if grid.cut:                         # past IT's patterns: the module stops at their end, and its fade comes before it
+        seconds = (grid.last_row + 1) / score.row_hz
+        warnings.warn(f"{score.title}: {score.seconds:.1f} s at {score.row_hz:g} rows a second is past IT's "
+                      f"{it_song.MAX_PATTERNS} patterns of {it_song.ROWS_PER_PATTERN} rows; the module stops at {seconds:.1f} s"
+                      + (f", faded over its last {score.fade:g} s" if score.fade > 0 else ""), stacklevel=2)
     placed, repeats, baked = _place_notes(song, grid)
-    _master_channel(song, grid, channels - 1, score.fade)
+    _master_channel(song, grid, channels - 1, score.fade, seconds)
 
     head = score.message or [
         f"{score.title}{' - ' + score.game if score.game else ''}{' - ' + score.artist if score.artist else ''}",
@@ -393,7 +398,8 @@ def render(score: Score, path: str | None = None) -> dict:
                     "fade": score.fade, "baked": baked, "unbaked": song.unbaked, "off_keys": song.off_keys, "lift": song.lift,
                     "bakes": sum(1 for smp in samples if smp.filename.startswith("pmon")), "tick_hz": score.tick_hz,
                     "aligned": score.aligned, "on_ticks": score.on_ticks, "row_hz": score.row_hz,
-                    "samples": len(samples), "instruments": len(instruments), "seconds": score.seconds}}
+                    "samples": len(samples), "instruments": len(instruments), "seconds": seconds,
+                    "cut": score.seconds - seconds}}
     if path:
         it_song.write(path, out)
     return out
@@ -487,26 +493,32 @@ def _bake_pitch_modulation(song: _Song, seconds: float) -> None:
     groups = {}
     for n in modulated:
         groups.setdefault(played_alike(n), []).append(n)
-    baked_ins = None
-    for i, group in enumerate(sorted(groups.values(), key=len, reverse=True)):
-        if song.samples_left <= 0 or (i % KEYS == 0 and song.instruments_left <= 0):
-            song.unbaked += sum(len(g) for g in list(groups.values())[i:])
+    # The commonest first. `slot` counts the recordings kept and places each (its instrument, its key), since a silent
+    # recording is skipped: placed by the walk instead, a silent first group left the first instrument unmade (a
+    # crash), and a silent group at a keyboard's start put the next groups on the first keys of the instrument before,
+    # over recordings other notes play. What did not fit is counted in the same order.
+    ordered = sorted(groups.values(), key=len, reverse=True)
+    baked_ins, slot = None, 0
+    for i, group in enumerate(ordered):
+        if song.samples_left <= 0 or (slot % KEYS == 0 and song.instruments_left <= 0):
+            song.unbaked += sum(len(g) for g in ordered[i:])
             break
         longest = max(group, key=lambda n: end_of(n) - n.start)
         out = tapped[longest.voice]
         pcm = out[max(0, round(longest.start * RATE) - 8):min(len(out), round(end_of(longest) * RATE) + snes_chip.RELEASE)]
         if not any(pcm):
             continue
-        song.samples.append(itf.ITSample(name=f"voice {longest.voice} pitch-modulated", filename=f"pmon{i}",
+        song.samples.append(itf.ITSample(name=f"voice {longest.voice} pitch-modulated", filename=f"pmon{slot}",
                                          data=pcm.tobytes(), length=len(pcm), loop=False, c5_speed=RATE))
-        if i % KEYS == 0:
-            song.instruments.append(itf.ITInstrument(name=f"pitch-modulated {i // KEYS + 1}",
+        if slot % KEYS == 0:
+            song.instruments.append(itf.ITInstrument(name=f"pitch-modulated {slot // KEYS + 1}",
                                                      keyboard=[(k, 0) for k in range(120)]))
             baked_ins = len(song.instruments)
-        key = 1 + i % KEYS
+        key = 1 + slot % KEYS
         song.instruments[baked_ins - 1].keyboard[key] = (60, len(song.samples))
         for n in group:
             song.baked_of[id(n)] = (baked_ins, key)
+        slot += 1
 
 
 def _channel_lines(song: _Song, channels: int) -> list[str]:
@@ -776,10 +788,12 @@ def _lift(song: _Song) -> None:
     song.lift = song.master.lift = min(lift, max(1.0, 128 / master))
 
 
-def _master_channel(song: _Song, grid: it_song.Grid, ch: int, fade: float) -> None:
+def _master_channel(song: _Song, grid: it_song.Grid, ch: int, fade: float, seconds: float) -> None:
     """On the last channel, the master volume's changes (a driver's own fades)
-    and the fade over the song's last `fade` seconds, as a player fades it."""
-    row_hz, fade_from = song.row_hz, song.score.seconds - fade
+    and the fade over the module's last `fade` seconds, as a player fades it:
+    the song's, or where IT's patterns stop it, theirs (`seconds`; its fade
+    had lain past them, and the module stopped at full volume)."""
+    row_hz, fade_from = song.row_hz, seconds - fade
     rows = {round(t * row_hz) for t, _, _ in song.master.changes[1:]}
     if fade > 0:
         rows |= set(range(round(fade_from * row_hz), grid.last_row + 1))
