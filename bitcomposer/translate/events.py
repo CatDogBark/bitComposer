@@ -86,14 +86,7 @@ def play(snap, seconds: float | None = None) -> Song:
     """Run the snapshot's driver and name its notes."""
     seconds = song_seconds(snap) if seconds is None else seconds
     run = emulate.run(snap, seconds)
-    found = []
-    for n in notes_mod.decode(snap, run.writes, until=seconds, keyons=run.keyons):
-        if not n.pitch and not n.noise and n.bends:
-            n.pitch = n.bends.pop(0)[1]      # keyed at pitch 0, its pitch written just after
-        if n.pitch or n.noise:
-            if n.brr is None and not n.noise:
-                n.brr = snap.entry(n.sample)
-            found.append(n)
+    found = notes_mod.played(snap, run.writes, until=seconds, keyons=run.keyons)
     decoded = lambda addr: brr.decode(snap.ram, *addr) if 0 < addr[0] < 0xFFC0 else None     # noqa: E731
     return of_notes(found, decoded, lambda addr: _key(snap.ram, addr[0]), seconds, snap.source, snap.tags, run.writes)
 

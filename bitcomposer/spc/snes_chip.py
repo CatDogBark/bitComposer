@@ -74,8 +74,8 @@ def _advance(env: int, mode: str, hidden: int, step, boundary: int) -> tuple[int
             env -= env >> 8
         elif g == 2:
             env += 0x20
-        else:
-            env += 0x20 if hidden < 0x600 else 8
+        else:                               # the bent line: unsigned, as the SNES chip compares (emu/src/dsp.rs), so
+            env += 0x20 if 0 <= hidden < 0x600 else 8   # a level a linear decrease left below 0 reads as past 0x600
     if mode == "decay" and (env >> 8) == boundary:
         mode = "sustain"
     hidden = env
@@ -134,10 +134,10 @@ def envelope_track(adsr1: int, adsr2: int, gain: int, changes, length: int,
     env, mode, hidden, n = 0, "attack", 0, 0
     track = [(0, 0)]
     changes = sorted(changes, key=lambda c: c[0])     # by sample only: writes in one sample keep their order
-    regs, ci = (adsr1, adsr2, gain), 0
+    regs, ci, since = (adsr1, adsr2, gain), 0, 0
     while n < length:
         while ci < len(changes) and changes[ci][0] <= n:
-            regs, ci = changes[ci][1:], ci + 1
+            regs, since, ci = changes[ci][1:], changes[ci][0], ci + 1
         upto = changes[ci][0] if ci < len(changes) else length
         rate, step, boundary = _rule(*regs, mode)
         period = RATE_PERIOD[rate]
@@ -150,7 +150,12 @@ def envelope_track(adsr1: int, adsr2: int, gain: int, changes, length: int,
         if not period or at >= upto:
             n = upto
             continue
-        state = _advance(env, mode, hidden, step, boundary)
+        # The SNES chip works the next level out in every sample, stepping or not (a step keeps it), and the bent
+        # line compares the one it worked out in the sample before. A level a linear decrease left below 0 is still
+        # there only when these registers step in the first sample they are seen; after that they have worked it out
+        # again from 0, and the line steps 0x20 (GAIN 0x9F then 0xFA: 8 where the switch is seen in a sample the rate
+        # steps in, else 0x20, the emulator's levels). Only the bent line reads it.
+        state = _advance(env, mode, hidden if at == since else max(0, hidden), step, boundary)
         if state == (env, mode, hidden):     # held: nothing moves until the registers do
             n = upto
             continue

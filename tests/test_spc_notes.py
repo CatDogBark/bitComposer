@@ -81,6 +81,55 @@ class Notes(unittest.TestCase):
         self.assertEqual([n.voice for n in notes.decode(snap, writes)], [0])
 
 
+class Played(unittest.TestCase):
+    """notes.played, the one step from decoded notes to the notes that sound: the translator's own (events.play), moved,
+    which SPC to IT, the driver traits and --notes take too. Pinned on writes built in code, so the translator's notes
+    are seen to be what they were."""
+
+    # (voice, start in samples, pitch, sample addresses, noise, the bends left): voice 0 keyed at pitch 0 takes its
+    # first bend's pitch; voice 1, keyed at pitch 0 and never given one, is left out; voice 2's noise stays, with no
+    # sample; voice 3 plays the sample the SNES chip read as it keyed it on; voice 4 the snapshot's directory entry,
+    # with no such word
+    WANT = [(0, 326, 0x1000, (0x0400, 0x0409), False, [0x1100]), (2, 1286, 0, None, True, []),
+            (3, 1606, 0x0800, (0x0600, 0x0609), False, []), (4, 1926, 0x1000, (0x0500, 0x0509), False, [])]
+
+    def built(self):
+        smp = (bytes([0xA0] + [0x55, 0x55, 0xBB, 0xBB] * 2) + bytes([0xA3] + [0x55, 0x55, 0xBB, 0xBB] * 2))
+        snap = snapshot(dsp={0x5D: 0x10, 0x04: 0, 0x14: 0, 0x24: 0, 0x34: 1, 0x44: 1, 0x32: 0x00, 0x33: 0x08, 0x43: 0x10,
+                             notes.NON: 0x04, 0x00: 50, 0x01: 50, 0x30: 50, 0x31: 50, 0x40: 50, 0x41: 50})
+        data = bytearray(snap.raw)
+        for at in (0x0400, 0x0500, 0x0600):
+            data[spc.RAM + at:spc.RAM + at + len(smp)] = smp
+        data[spc.RAM + 0x1000:spc.RAM + 0x1008] = bytes([0x00, 0x04, 0x09, 0x04, 0x00, 0x05, 0x09, 0x05])
+        snap = spc.read(bytes(data))
+        t = lambda s: int(s * CLOCK)                  # noqa: E731
+        writes = [Write(t(0.010), notes.KON, 0x01), Write(t(0.020), 0x03, 0x10), Write(t(0.025), 0x03, 0x11),
+                  Write(t(0.030), notes.KON, 0x02), Write(t(0.040), notes.KON, 0x04), Write(t(0.050), notes.KON, 0x08),
+                  Write(t(0.060), notes.KON, 0x10)]
+        keyons = [emulate.KeyOn(0.050 + notes.KEY_ON_DELAY, 3, 1, 0x0600, 0x0609)]
+        return snap, writes, keyons
+
+    @staticmethod
+    def seen(ns):
+        return [(n.voice, round(n.start * 32000), n.pitch, n.brr, n.noise, [p for _, p in n.bends]) for n in ns]
+
+    def test_the_step_from_decoded_notes_to_played_ones(self):
+        snap, writes, keyons = self.built()
+        self.assertEqual(self.seen(notes.played(snap, writes, keyons=keyons)), self.WANT)
+        self.assertEqual(len(notes.decode(snap, writes, keyons=keyons)), 5)     # what it took them from: voice 1's too
+
+    def test_the_translator_s_notes_are_what_they_were(self):
+        # events.play, its run stood in for: these are the notes it read before the step moved out of it
+        from unittest import mock
+        from bitcomposer.translate import events
+        snap, writes, keyons = self.built()
+        run = emulate.Run(writes=writes, keyons=keyons, seconds=0.2, instructions=0, audio=None)
+        with mock.patch.object(emulate, "run", lambda *a, **k: run):
+            song = events.play(snap, 0.2)
+        self.assertEqual(self.seen(p.note for p in song.notes), self.WANT)
+        self.assertEqual([p.midi is None for p in song.notes], [False, True, False, False])
+
+
 class Tuning(unittest.TestCase):
     def test_a_loop_of_whole_cycles(self):
         # 500 Hz at 32 kHz: 64 samples a cycle, the loop holding ten

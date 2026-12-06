@@ -3,12 +3,15 @@ emulator (synthetic: no game files). Run with: python3 -m unittest discover -s t
 import importlib.util
 import math
 import random
+import subprocess
+import sys
 from array import array
 
 from support import ROOT, os, unittest  # noqa: F401
 
-if importlib.util.find_spec("numpy") is None:                       # the tools' one extra (CONTRIBUTING.md)
-    raise unittest.SkipTest("tools/spc_check.py needs numpy")
+# numpy, the tool's one extra (CONTRIBUTING.md), for its measures alone: the tool imports it where it is used, so the
+# tests of the rest (the driver record, the families, the sweeps' bookkeeping, the traits) run without it
+NUMPY = importlib.util.find_spec("numpy") is not None
 from test_spc_convert import KON0, TINY, _have_openmpt, tiny  # noqa: E402
 from bitcomposer.spc import convert, emulate  # noqa: E402
 
@@ -17,6 +20,7 @@ check = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check)
 
 
+@unittest.skipUnless(NUMPY, "the measures need numpy")
 class Measures(unittest.TestCase):
     def test_the_gap_and_the_sides_a_sound_is_on(self):
         self.assertAlmostEqual(check.gap_db([100.0] * 50, [200.0] * 50), 6.02, places=2)   # twice as loud
@@ -32,6 +36,7 @@ class Measures(unittest.TestCase):
         self.assertLess(check.tone(hiss, beep), 0.5)
 
 
+@unittest.skipUnless(NUMPY, "the measures need numpy")
 @unittest.skipUnless(emulate.available() and _have_openmpt(), "needs the compiled emulator and libopenmpt")
 class Conversion(unittest.TestCase):
     def test_a_voice_alone_leaves_out_the_snapshot_s_echo_tail(self):
@@ -189,7 +194,56 @@ class Sweeps(unittest.TestCase):
         picked = check.smoke_set(results + [{"game": "g", "song": "failed", "error": "x"}], 4)
         self.assertEqual(picked, {("g", "s9"), ("g", "s8"), ("g", "failed")})   # the same songs for both drivers here
 
+    def test_a_song_cut_short_by_it_s_patterns_is_at_a_limit(self):
+        # a song longer than IT's 200 patterns hold stops at their end (info "cut": the seconds left out): the report
+        # lists it with the songs at IT's other limits, where it had gone unsaid
+        import contextlib
+        import io
+        import json
+        import tempfile
+        limits = {"instruments": 10, "samples": 10, "unbaked": 0, "off_keys": 0}
+        recs = [dict(self.rec("long", "k1", 1.0, 0.9), cut=100.0, **limits), dict(self.rec("short", "k2", 1.0, 0.9), cut=0.0, **limits)]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "results.jsonl")
+            with open(path, "w") as fh:
+                fh.write("\n".join(map(json.dumps, recs)))
+            class Args:
+                results, against, top = path, None, 15
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(check.cmd_report(Args), 0)
+        lines = out.getvalue().splitlines()
+        at = next(i for i, line in enumerate(lines) if line.startswith("At an IT limit"))
+        self.assertTrue(lines[at].endswith(": 1"))
+        self.assertIn("g/long", lines[at + 1])
+        self.assertIn("100.0 s past IT's patterns left out", lines[at + 1])
 
+
+class WithoutNumpy(unittest.TestCase):
+    def test_the_tool_runs_without_numpy_but_for_its_measures(self):
+        # numpy is the measures' alone: imported at the top, it kept the whole tool (and every test of it) from a
+        # machine without it, though traits, doc, family and report never use it
+        program = (
+            "import importlib.util, sys\n"
+            "sys.modules['numpy'] = None\n"                       # as on a machine without it: importing it fails
+            f"sys.path.insert(0, {ROOT!r})\n"
+            f"spec = importlib.util.spec_from_file_location('spc_check', {os.path.join(ROOT, 'tools', 'spc_check.py')!r})\n"
+            "check = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(check)\n"
+            "text = '<!-- generated: x -->\\nold\\n<!-- end generated -->\\n'\n"
+            "assert check.fill(text, 'x', 'new') == '<!-- generated: x -->\\nnew\\n<!-- end generated -->\\n'\n"
+            "assert check.moved([], [])[0].startswith('Since then: 0 songs')\n"
+            "try:\n"
+            "    check.rms([1.0, 2.0])\n"
+            "except ImportError:\n"
+            "    print('the measures ask for numpy')\n"
+        )
+        done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "the measures ask for numpy")
+
+
+@unittest.skipUnless(NUMPY, "the measures need numpy")
 @unittest.skipUnless(emulate.available() and _have_openmpt(), "needs the compiled emulator and libopenmpt")
 class Reuse(unittest.TestCase):
     def test_a_song_unchanged_is_not_measured_again(self):
