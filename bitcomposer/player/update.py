@@ -67,7 +67,7 @@ def local_release(path: str, current: str) -> dict:
 def newer_release(current: str, fetch=None, prereleases: bool = False) -> dict | None:
     """The newest release above `current`, as {"version", "tag", "page",
     "installer"} or None: release candidates too when `current` is one, or
-    when asked (SET > PLAYER > CANDIDATES). fetch(url) -> bytes is
+    when asked (SET > CANDIDATES). fetch(url) -> bytes is
     replaceable for tests."""
     fetch = fetch or (lambda url: urllib.request.urlopen(url, timeout=6).read())
     try:

@@ -3,7 +3,7 @@ song in place of the song's own, the rest as decoded, rendered through
 the same back end (phase 3's acceptance by ear, docs/idiom/phase-3-tables.md).
 
 The song is one of the readings; the table is fitted on every other song
-in the database. The writer (writer.py) gives the part's figures and
+in the database. The writer (the writer package) gives the part's figures and
 notes in beats; this module chooses the song's voices for them and sets
 each note in the voice's own sample, settings and register.
 

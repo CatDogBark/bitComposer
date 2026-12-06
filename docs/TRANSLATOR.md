@@ -148,7 +148,10 @@ above, with how often a song has no drums (`drumless`, 0.37), which the
 readings give as straight. `python -m bitcomposer.translate FOLDER
 --against PACK` measures songs composed with a pack beside the songs read
 (`translate/measures.py`, the yardsticks from notes): 20 from each pack
-against the 69 FFVI songs read on a beat, medians:
+against the 69 FFVI songs read on a beat, medians (since 2.0 `--against`
+composes Classic songs and takes one of Classic's own sounds by name,
+refusing a pack file, so the imported column cannot be measured this way
+again):
 
 | | FFVI | hand-made `ffvi` | imported |
 |---|---|---|---|
@@ -862,6 +865,8 @@ changes, export the pack first. IMPORT needs the emulator, and says so
 without it: the Windows build carries it, and on a pipx install GET THE
 EMULATOR adds it (`bitcomposer[import]`, from PyPI), which UPDATE then
 keeps current. On Windows the executable runs IMPORT's worker itself.
+Since 2.0 the panel is the window's LIBRARY and SOUNDS screens
+(`SPC-IMPORT.md`, step 6).
 
 ## Later
 

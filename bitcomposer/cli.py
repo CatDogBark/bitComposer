@@ -238,8 +238,9 @@ def build_parser():
     parser.add_argument(
         "--bare",
         action="store_true",
-        help="the writer bare, with none of the player's performance (no theme asked for, the echo as the sound set's "
-             "habit, no vibrato, the loop once): what the Song Checks and tools/whole.py write",
+        help="the writer bare, with none of the player's performance (no theme asked for, no vibrato, the loop once, a "
+             "form of 12 bars or more where the player's is 16 or more, and the echo as the writer draws it: the "
+             "vocabulary's echo word, else the sound set's habit)",
     )
     parser.add_argument(
         "--version",

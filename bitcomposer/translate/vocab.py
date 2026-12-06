@@ -328,7 +328,8 @@ def report(songs: list, left_out: dict, top: int = 25, game: str = "") -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m bitcomposer.translate.vocab", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--db", help="the readings database (default: ~/.local/share/bitcomposer/readings.db)")
+    ap.add_argument("--db", help="the readings database (default: readings.db in the data folder: BITCOMPOSER_DATA_DIR, "
+                                 "else bitcomposer under XDG_DATA_HOME or ~/.local/share, bitComposer under LOCALAPPDATA on Windows)")
     ap.add_argument("--game", help="only this game's songs (the songs table's game)")
     ap.add_argument("--top", type=int, default=25, help="rows of each moves table (default 25)")
     args = ap.parse_args(argv)

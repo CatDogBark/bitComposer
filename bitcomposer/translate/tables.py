@@ -50,7 +50,9 @@ most common one (its ostinato), since a table that predicted well by
 playing the mode would make every song the same. A draw returns from the
 whole distribution with a seed, never the mode.
 
-    python -m bitcomposer.translate.tables rhythm|values [--db PATH] [--split game|song] [--votes songs|shares] [--floor none|cells]
+    python -m bitcomposer.translate.tables TABLE [--db PATH] [--split game|song] [--votes songs|shares] [--floor none|cells]
+
+TABLE is one of the tables in SPECS (--help lists them).
 """
 import argparse
 import hashlib
