@@ -175,6 +175,7 @@ class Library(unittest.TestCase):
             self.assertTrue(line.startswith(f"{library.packs_dir() / name}: "), line)
         self.assertIn("voices: an object of roles", said["voices_list"])
         self.assertIn("pack.json: cannot be read (", said["not_json"])
+        self.assertTrue(said["nested"].endswith("pack.json: cannot be read (nested deeper than a pack file is)"), said["nested"])   # the same words every run
         self.assertIn("file: a pack file is one JSON object", said["a_list"])
         self.assertIn("samples: an object", said["sample_a_name"])
         self.assertIn("label: ", said["label_a_list"])

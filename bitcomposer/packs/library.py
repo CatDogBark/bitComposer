@@ -154,7 +154,9 @@ def read_packs(faults: list | None = None) -> list[tuple[Path, dict]]:
             continue
         try:
             data = json.loads((folder / PACK).read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError) as e:
+        except RecursionError:                              # said in words of our own: the interpreter's say how much stack was
+            why = f"{PACK}: cannot be read (nested deeper than a pack file is)"   # used, which differs from one run to the next
+        except (OSError, ValueError) as e:
             why = f"{PACK}: cannot be read ({e})"
         else:
             why = _broken(data)

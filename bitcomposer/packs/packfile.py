@@ -94,7 +94,9 @@ def load_pack_file(path) -> str:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as e:
         raise PackError(f"{path}: cannot read it ({e.strerror or e})") from None
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:   # RecursionError: nested past what the reader follows
+    except RecursionError:                                  # nested past what the reader follows; the interpreter's own words
+        raise PackError(f"{path}: not a JSON file (nested deeper than a pack file is)") from None   # differ from run to run
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
         raise PackError(f"{path}: not a JSON file ({e})") from None
     name = data.get("name") if isinstance(data, dict) else None
     if not isinstance(name, str):                           # a name of another type is parse's to refuse (a list cannot even be looked up)
