@@ -100,6 +100,33 @@ class Library(unittest.TestCase):
             library.add(bad)
         self.assertFalse((Path(self.dir.name) / "data" / "flute.wav").exists())
 
+    def test_a_file_named_zip_that_is_no_zip_is_refused_as_a_pack_is(self):
+        """ADD of a file that only ends in .zip, or of a zip with a member that cannot be unpacked, raised what zipfile
+        raises (BadZipFile, an error ADD's callers do not catch: the player showed nothing). It is a PackError."""
+        fake = Path(self.dir.name) / "notes.zip"
+        fake.write_text("this is not a zip")
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(fake)
+        self.assertIn("notes.zip: not a zip file", str(cm.exception))
+        whole = Path(self.dir.name) / "whole.zip"
+        with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("pack.json", json.dumps(self.data))
+            for wav in sorted(self.src.glob("*.wav")):
+                z.writestr(wav.name, wav.read_bytes())
+        raw = whole.read_bytes()
+        cut = Path(self.dir.name) / "cut.zip"                          # its last bytes gone: the list of its members with them
+        cut.write_bytes(raw[:len(raw) // 2])
+        with self.assertRaises(packfile.PackError):
+            library.add(cut)
+        at = raw.index(b"flute.wav") + len(b"flute.wav") + 40         # a byte inside the first WAV's packed data turned over
+        hurt = Path(self.dir.name) / "hurt.zip"
+        hurt.write_bytes(raw[:at] + bytes([raw[at] ^ 0xFF]) + raw[at + 1:])
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(hurt)
+        self.assertIn("hurt.zip: cannot unpack", str(cm.exception))
+        self.assertEqual(library.listing(), [])                       # nothing of any of them was added
+        self.assertEqual(library.add(whole), "test_quest")             # and the whole one is
+
     def test_a_zip_or_a_pack_file_naming_a_drive_is_refused(self):
         """A name with a drive (`c:flute.wav`) is relative on POSIX but joins outside the pack's folder on Windows: a zip's
         member is refused before anything is unpacked, and EXPORT refuses a pack file naming one before reading it."""
