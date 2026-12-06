@@ -115,8 +115,15 @@ class PipeOutput:
 
 
 class WaveOutOutput:
-    """winmm waveOut with a ring of prepared buffers."""
+    """winmm waveOut with a ring of prepared buffers.
 
+    While it is open the process asks Windows for a 1 ms timer (timeBeginPeriod). Without it a timed wait is
+    rounded up to the system's tick, about 15.6 ms, and that includes the wait of a thread asking Python for the
+    interpreter back (5 ms by the interpreter's own clock): the decoder asks after each call to winmm and to
+    libopenmpt, five or six times a buffer of 43 ms, so while a song was being written beside it every buffer
+    cost it more than its length, its quarter second ran out and the song playing broke up."""
+
+    TIMER_MS = 1
     WAVE_FORMAT_PCM = 1
     WAVE_MAPPER = 0xFFFFFFFF
     WHDR_DONE = 0x1
@@ -146,6 +153,7 @@ class WaveOutOutput:
         self.headers = []
         self.buffers = []
         self.next = 0
+        self.timer = False                                  # timeBeginPeriod asked, so timeEndPeriod owed
 
     def open(self):
         fmt = self.WAVEFORMATEX(self.WAVE_FORMAT_PCM, CHANNELS, self.rate, self.rate * CHANNELS * 2, CHANNELS * 2, 16, 0)
@@ -153,6 +161,8 @@ class WaveOutOutput:
         if rc != 0:
             raise OutputUnavailable(f"waveOutOpen failed ({rc})")
         self.headers, self.buffers, self.next = [], [], 0
+        if not self.timer:
+            self.timer = self.winmm.timeBeginPeriod(self.TIMER_MS) == 0    # TIMERR_NOERROR
 
     def write(self, data: bytes) -> bool:
         if len(self.headers) < self.BUFFERS:
@@ -190,6 +200,9 @@ class WaveOutOutput:
             except Exception:
                 pass
             self.hwo = ctypes.c_void_p()
+        if self.timer:
+            self.timer = False
+            self.winmm.timeEndPeriod(self.TIMER_MS)
         self.headers, self.buffers = [], []
 
 

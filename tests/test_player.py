@@ -125,6 +125,62 @@ class Pacing(unittest.TestCase):
         self.assertEqual(engine._heard_now(collections.deque(), 5.0, 0.0, [0.3]), [0.3])  # no lag: as rendered
 
 
+class WaveOutTimer(unittest.TestCase):
+    """Windows' output (audio.WaveOutOutput) asks for a 1 ms timer while it is open, and gives it back once on close.
+    winmm is a stand-in, so this runs anywhere."""
+
+    class Winmm:
+        def __init__(self, begin=0, opens=0):
+            self.calls, self.begin, self.opens = [], begin, opens
+
+        def waveOutOpen(self, *a):
+            self.calls.append("open")
+            return self.opens
+
+        def timeBeginPeriod(self, ms):
+            self.calls.append(("begin", ms))
+            return self.begin
+
+        def timeEndPeriod(self, ms):
+            self.calls.append(("end", ms))
+            return 0
+
+        def __getattr__(self, name):                                  # waveOutReset, waveOutClose: nothing to say
+            return lambda *a: 0
+
+    def output(self, winmm):
+        from bitcomposer.player import audio
+        out = audio.WaveOutOutput.__new__(audio.WaveOutOutput)
+        out.rate, out.winmm, out.timer = 48000, winmm, False
+        out.hwo, out.headers, out.buffers, out.next = audio.ctypes.c_void_p(), [], [], 0
+        return out
+
+    def test_the_timer_is_asked_on_open_and_given_back_once_on_close(self):
+        from bitcomposer.player import audio
+        w = self.Winmm()
+        out = self.output(w)
+        out.open()
+        self.assertEqual(w.calls, ["open", ("begin", audio.WaveOutOutput.TIMER_MS)])
+        out.hwo = audio.ctypes.c_void_p(1)                           # as waveOutOpen would have set it
+        out.close()
+        out.close()                                                   # closed twice (the engine may): given back once
+        self.assertEqual(w.calls.count(("end", audio.WaveOutOutput.TIMER_MS)), 1)
+        self.assertEqual(audio.WaveOutOutput.TIMER_MS, 1)
+
+    def test_a_timer_refused_or_an_output_that_did_not_open_owes_nothing(self):
+        w = self.Winmm(begin=97)                                      # TIMERR_NOCANDO
+        out = self.output(w)
+        out.open()
+        out.close()
+        self.assertFalse([c for c in w.calls if c[0] == "end"])
+        w = self.Winmm(opens=2)                                       # no device
+        out = self.output(w)
+        from bitcomposer.player import audio
+        with self.assertRaises(audio.OutputUnavailable):
+            out.open()
+        self.assertEqual(w.calls, ["open"])
+
+
 class EngineHeadless(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
