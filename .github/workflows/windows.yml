@@ -135,6 +135,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path licenses | Out-Null
           Copy-Item $lic.FullName licenses/LICENSE-libopenmpt.txt
           Write-Host "libopenmpt's license: $($lic.FullName)"
+          # The DLLs beside libopenmpt's in the zip (mpg123, ogg, vorbis, zlib)
+          # are other projects' and come with their own licenses, in the zip's
+          # Licenses folder: the whole folder goes along too.
+          $others = Join-Path $lic.DirectoryName 'Licenses'
+          if (-not (Test-Path $others)) { throw "no Licenses folder beside $($lic.FullName) in $zip" }
+          Copy-Item -Recurse $others licenses/LICENSES-libopenmpt
           # Every license file the zip carries, listed for the record.
           Get-ChildItem -Recurse -File libopenmpt | Where-Object { $_.Name -match 'licen[cs]e|copying' } | ForEach-Object { Write-Host "  $($_.FullName)" }
       - name: Build executables
@@ -279,13 +285,14 @@ jobs:
           bitcomposer-cli.exe   the command line, e.g.  bitcomposer-cli -n 10 --classic --sound megamanx -d "%USERPROFILE%\Music\bitComposer"
 
           Songs are Impulse Tracker (.it) files and play in any tracker player as well (XMPlay, OpenMPT).
-          The player plays them through libopenmpt (lib.openmpt.org), under the OpenMPT project's BSD license: LICENSE-libopenmpt.txt.
+          The player plays them through libopenmpt (lib.openmpt.org), under the OpenMPT project's BSD license: LICENSE-libopenmpt.txt. The licenses of the libraries that come with it (mpg123, ogg, vorbis, zlib) are in LICENSES-libopenmpt.
 
           Classic's style packs (--classic): ffvi, mana, evermore, megamanx. Leave the pack on "random" and half of Classic's SNES songs draw one.
           Windows SmartScreen may warn because the executables are not code-signed; "More info" then "Run anyway".
           "@ | Set-Content -Path pkg/README-WINDOWS.txt
           Copy-Item pkg/README-WINDOWS.txt dist/bitComposer/
           Copy-Item licenses/LICENSE-libopenmpt.txt dist/bitComposer/
+          Copy-Item -Recurse licenses/LICENSES-libopenmpt dist/bitComposer/
           Compress-Archive -Path dist/bitComposer -DestinationPath bitComposer-windows.zip -Force
       - name: Installer
         shell: pwsh
@@ -322,6 +329,7 @@ jobs:
           $exe = Join-Path $e.InstallLocation "bitComposer.exe"
           if (-not (Test-Path $exe)) { throw "bitComposer.exe was not installed" }
           if (-not (Test-Path (Join-Path $e.InstallLocation "LICENSE-libopenmpt.txt"))) { throw "libopenmpt's license was not installed" }
+          if (-not (Get-ChildItem (Join-Path $e.InstallLocation "LICENSES-libopenmpt") -File -ErrorAction SilentlyContinue)) { throw "the licenses of libopenmpt's companion libraries were not installed" }
           $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "bitComposer\bitComposer.lnk"
           if (-not (Test-Path $menu)) { throw "no Start menu entry at $menu" }
           $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
