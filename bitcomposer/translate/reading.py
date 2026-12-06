@@ -181,7 +181,7 @@ def manifest(folder: str) -> dict:
     path = os.path.join(parent, "drivers.json")
     if not os.path.exists(path):
         return {}
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:      # JSON is UTF-8: Windows' cp1252 cannot decode a composer's ō
         entry = json.load(fh).get(name, {})
     return entry if isinstance(entry, dict) else {"driver": entry}
 

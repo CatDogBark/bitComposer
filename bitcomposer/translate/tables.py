@@ -274,6 +274,10 @@ class Table:
             return self.floor.draw(values or {}, rng)
         if "" not in self._dist:
             self._dist[""] = sorted(self.vocabulary)
+        # No outcome at all: a table fitted from no units, said so where random.choice's IndexError said nothing. A table
+        # with units always knows an outcome, so the test draws nothing and its draws are as they were.
+        if not self._dist[""]:
+            raise ValueError(f"table {self.name or '(unnamed)'}: fitted from no units, there is nothing to draw")
         return rng.choice(self._dist[""])
 
     def entries(self) -> int:

@@ -210,6 +210,25 @@ class WrittenSongTests(unittest.TestCase):
             self.assertEqual((int(said.group(1)), int(said.group(2))),
                              (sum(a == b for a, b in zip(pitches, pitches[1:])), len(pitches) - 1), seed)
 
+    def test_a_written_plan_goes_into_json(self):
+        """Plan.to_json, the plan's record tools/whole.py writes beside each song: the drums' pieces tuned to the key
+        (kit_tuned, round 79) and the slots held as tonal (tonal_slots, round 77) are sets, and json.dump had raised on
+        them and left the record cut short. A set goes in as a sorted list, the same whatever Python's hash seed, and the
+        plan itself keeps its sets."""
+        import json
+        from bitcomposer.translate import roles as R
+        carried = 0
+        for seed in (3, 9, 11):                                         # 3 and 9 tune a kit piece; 9 and 11 hold a slot as tonal
+            p = written.compose_written(seed=seed)["plan"]
+            sets = {k: v for k, v in p.extras.get(R.DRUMS, {}).items() if isinstance(v, set)}
+            carried += len(sets)
+            d = json.loads(json.dumps(p.to_json()))
+            self.assertEqual((d["seed"], d["form"], d["chords"]), (seed, p.letters, p.names))
+            for k, v in sets.items():
+                self.assertEqual(d["extras"][R.DRUMS][k], sorted(v), (seed, k))
+                self.assertIsInstance(p.extras[R.DRUMS][k], set)
+        self.assertGreaterEqual(carried, 4, "these seeds' plans no longer carry the sets this test is for: choose seeds whose do")
+
 
 class LibraryVocabularyTests(unittest.TestCase):
     """The vocabularies fitted on this machine: the library's over everything imported, and an imported pack's own."""
