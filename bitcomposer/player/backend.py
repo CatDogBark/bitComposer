@@ -62,6 +62,7 @@ class Backend(QObject):
     autostartChanged = Signal()
     mediaKeysChanged = Signal()
     packsChanged = Signal()
+    importChanged = Signal()          # an import's progress, and ADD's "replace?": the packs themselves are unchanged
     packImportRequested = Signal()
     packAddRequested = Signal()
     packExportRequested = Signal(str)
@@ -88,6 +89,7 @@ class Backend(QObject):
         self._upd_state = ""
         self._upd_log = []
         self._upd_progress = -1.0           # 0..1, or -1 while it cannot be known
+        self._upd_stop = None               # set by STOP: the Windows build's download ends at its next block
         # What the update screen is doing: "" (an update to a newer release)
         # or "emulator" (LIBRARY's GET THE EMULATOR: this version again, with
         # the import extra), and the release-like record it runs.
@@ -146,6 +148,8 @@ class Backend(QObject):
             "volume": p.volume, "width": p.width, "level": p.level_on, "levelTrim": p.level_trim(),
             "currentIndex": p.current_index, "generating": p._generating,
             "musicDir": str(p.music_dir), "shortDir": _short(p.music_dir),
+            # the folder chosen, where another stands in for it because it cannot be reached; else ""
+            "unreachableDir": _short(p.chosen_dir) if p.chosen_dir != p.music_dir else "",
         }
         if m:
             st.update({
@@ -284,8 +288,10 @@ class Backend(QObject):
     def _get_packs(self): return self._packs
     packs = Property("QVariantList", _get_packs, notify=packsChanged)
 
+    # Its own signal: on packsChanged, every progress line had the window read every vocabulary again (each pack file
+    # parsed several times) and build LIBRARY's panels anew, which also wiped a name being typed into RENAME.
     def _get_import_state(self): return dict(self._import_state, pendingAdd=self._pending_name)
-    importState = Property("QVariantMap", _get_import_state, notify=packsChanged)
+    importState = Property("QVariantMap", _get_import_state, notify=importChanged)
 
     def _get_can_import(self):
         if self._can_import is None:
@@ -355,6 +361,7 @@ class Backend(QObject):
         self._upd_state = "running"
         self._upd_log = []
         self._upd_progress = -1.0
+        self._upd_stop = stop = threading.Event()
         self.updateChanged.emit()
 
         def report(text, progress):            # from the update thread
@@ -362,7 +369,7 @@ class Backend(QObject):
 
         def work():
             try:
-                quit_now = upd.apply_update(rel, report, restart=None)
+                quit_now = upd.apply_update(rel, report, restart=None, stop=stop)
             except Exception as e:               # never leave the screen spinning
                 report(f"update failed: {e}", None)
                 quit_now = False
@@ -505,7 +512,11 @@ class Backend(QObject):
 
     @Slot()
     def openFolder(self):
-        self.player.music_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.player.music_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as e:                  # gone since the last scan (a drive unplugged): REFRESH finds another
+            self._set_notice(f"cannot open {_short(self.player.music_dir)}: {e.strerror or e}")
+            return
         self.openFolderRequested.emit(str(self.player.music_dir))
 
     @Slot()
@@ -525,6 +536,16 @@ class Backend(QObject):
     def confirmUpdate(self):
         if self._upd_state == "confirm":
             self.start_update()
+
+    @Slot()
+    def stopUpdate(self):
+        """STOP while the Windows build downloads its installer: the download ends at its next block, the player is
+        unchanged and the screen offers CLOSE. The screen had no way out while it ran, so a stalled download held the
+        window until the player was quit from the tray. pipx is never stopped part way (a reinstall cut short can leave
+        the player unable to start): the stop is looked at by the download alone."""
+        if self._updating and self._upd_stop is not None and upd.install_kind() == "frozen":
+            self._upd_stop.set()
+            self._update_line("stopping the download…", None)
 
     @Slot()
     def closeUpdate(self):
@@ -637,11 +658,11 @@ class Backend(QObject):
         self._import = job
         self._import_state = {"busy": True, "done": 0, "total": 0, "name": job.name, "error": "", "stage": "", "step": 0, "steps": 0, "bar": -1.0}
         self._set_notice(f"importing {Path(source).name}…")
-        self.packsChanged.emit()
+        self.importChanged.emit()
 
     def _import_progress(self, done, total):
         self._import_state = dict(self._import_state, done=done, total=total, bar=done / total if total else -1.0)
-        self.packsChanged.emit()
+        self.importChanged.emit()
 
     def _import_stage(self, text):
         # Each stage has the bar to itself: nothing to count until the
@@ -650,7 +671,7 @@ class Backend(QObject):
         step = STAGES.index(text) + 1 if text in STAGES else 0
         self._import_state = dict(self._import_state, stage=text, step=step, steps=len(STAGES) if step else 0,
                                   done=0, total=0, bar=-1.0)
-        self.packsChanged.emit()
+        self.importChanged.emit()
 
     def _import_done(self, name, error):
         job, self._import = self._import, None
@@ -659,7 +680,8 @@ class Backend(QObject):
             self._set_notice(f"imported {name}: {job.songs} songs read")
         else:
             self._set_notice(f"import stopped: {error}")
-        self._load_packs()
+        self.importChanged.emit()
+        self._load_packs()                    # the packs as they are now: packsChanged, and the window reads them again
 
     @Slot()
     def cancelImport(self):
@@ -676,7 +698,7 @@ class Backend(QObject):
             name = library.add(path)
         except library.Exists as e:
             self._pending_add, self._pending_name = path, e.name
-            self.packsChanged.emit()
+            self.importChanged.emit()
             return
         except (PackError, OSError) as e:
             self._set_notice(str(e))
@@ -687,10 +709,9 @@ class Backend(QObject):
     @Slot(bool)
     def confirmReplace(self, yes):
         path, self._pending_add, self._pending_name = self._pending_add, "", ""
+        self.importChanged.emit()
         if yes and path:
             self._pack_action(lambda: library.add(path, replace=True), "replaced")
-        else:
-            self.packsChanged.emit()
 
     @Slot(str)
     def exportPack(self, name): self.packExportRequested.emit(name)
