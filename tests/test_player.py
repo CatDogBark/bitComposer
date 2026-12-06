@@ -625,7 +625,7 @@ class UpdateCheck(unittest.TestCase):
         self.assertEqual(u.newer_release("1.0.0rc2", fetch)["version"], "1.0.0rc3")
         self.assertEqual(u.newer_release("1.0.0rc2", fetch)["installer"], "u")
         self.assertIsNone(u.newer_release("0.9.1", fetch))
-        # ... unless it asks for candidates too (SET > PLAYER > CANDIDATES)
+        # ... unless it asks for candidates too (SET > CANDIDATES)
         self.assertEqual(u.newer_release("0.9.1", fetch, prereleases=True)["version"], "1.0.0rc3")
         rels.append({"tag_name": "v1.0.0", "prerelease": False, "html_url": "r", "assets": []})
         self.assertEqual(u.newer_release("0.9.1", fetch)["version"], "1.0.0")
@@ -1168,9 +1168,10 @@ class WindowHeadless(unittest.TestCase):
         del eng
 
     def test_packs_panel(self):
-        """PACKS: a pack added shows in the panel and in SOUND; USE composes
-        with it; a voice previews (the song pauses for it) and moves; DELETE
-        takes it away and SOUND goes back to random."""
+        """LIBRARY: a pack added is listed there and among the sounds (YOUR
+        GAMES under PLAYED ON); USE ITS SOUNDS composes with it, on the writer
+        only; a voice previews (the song pauses for it) and moves; DELETE
+        takes it away and the sounds go back to the seed's pick ("random")."""
         from pathlib import Path
         from PySide6.QtCore import QUrl
         from PySide6.QtQml import QQmlApplicationEngine

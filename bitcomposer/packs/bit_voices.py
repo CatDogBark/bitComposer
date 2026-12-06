@@ -31,6 +31,7 @@ from . import bit_voices_data as data
 SET = "bit"                           # the sound set the voices belong to: a voice is registered as bit_<sample id>
 DEFAULT_GAME = "ffvi"
 KEPT = b"bitComposer voices 1\n"       # the first line of a file of kept voices; a number that moves when the file's layout does
+LEFT_AFTER = 600                      # seconds after which a half-written file of kept voices is taken for one a killed run left
 _built: dict = {}                     # game -> {"table", "own", "loudness", "strikes"}, once synthesised and registered
 
 
@@ -117,6 +118,7 @@ def _keep(path, game: str, made: dict) -> None:
     import json
     import os
     import tempfile
+    import time
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         audio, voices = b"", []
@@ -141,6 +143,14 @@ def _keep(path, game: str, made: dict) -> None:
                     old.unlink()
                 except OSError:
                     pass
+        # A temporary file never moved onto its place (mkstemp's name, which the glob above does not match) is what a run
+        # killed while writing left, about 730 KB kept for ever; one newer than LEFT_AFTER may be another run's write.
+        for left in path.parent.glob(f"voices-{game}-*.bin.*"):
+            try:
+                if time.time() - left.stat().st_mtime > LEFT_AFTER:
+                    left.unlink()
+            except OSError:
+                pass
     except OSError:
         pass
 

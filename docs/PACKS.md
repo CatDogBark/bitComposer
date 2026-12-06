@@ -135,7 +135,7 @@ frames).
   `tools/pack_tonal.py` adds it to a pack already built.
 - **`volume`**: the default note volume, 1 to 64. Defaults to 60.
 - **`envelope`**: the SNES chip envelope the game plays the sample with,
-  as the chip's own register bytes (0 to 255): `{"adsr": [ADSR1, ADSR2]}`
+  as the SNES chip's own register bytes (0 to 255): `{"adsr": [ADSR1, ADSR2]}`
   or `{"gain": GAIN}`, one of the two. A written song plays the voice's
   notes with it, and the voice's `tonal` reading takes it too; without
   one they play flat at full level. Classic does not use it. The pack
@@ -211,7 +211,8 @@ counted (`python -m bitcomposer.translate.packtables --db READINGS
 
 ```json
 "tables": {
-  "source": {"game": "Final Fantasy VI", "songs": 82, "version": 1, "votes": "shares", "discount": null},
+  "source": {"game": "Final Fantasy VI", "songs": 82, "version": 1, "votes": "shares", "discount": null,
+             "lead": {"heard": 82, "relabelled": 9}},
   "tables": {
     "bass": {"what": "the bass's bar as a figure: positions with chord-tone marks",
              "shape": ["part", "meter", "tempo", "habit", "feel", "previous"], "mixture": true,
@@ -225,7 +226,11 @@ counted (`python -m bitcomposer.translate.packtables --db READINGS
 ```
 
 - **`source`**: the game, how many of its songs were read, the tables'
-  layout version, and how they were counted (share votes, the discount).
+  layout version, how they were counted (share votes, the discount), and
+  whether the lead pass had run on the readings (`lead`: how many songs it
+  heard voice by voice, and in how many it moved the tune to another
+  voice; `heard` is 0 where the pass had not run on the readings as they
+  were, `translate/lead.py`).
 - **`tables`**: by name, the tables `translate/packtables.py` keeps
   (`KEPT`: `rhythm`, `bass`, `chords`, `balance`, `echo` and the rest;
   `docs/idiom/VOCABULARY.md` names and explains every one, and CI checks
