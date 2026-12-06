@@ -19,6 +19,15 @@ workflow can also be started by hand on any branch (`gh workflow run ci.yml
 --ref <branch>`, or `windows.yml`): for a stacked pull request, or when a
 change could break Windows.
 
+The workflows name each action they use by its commit, with the version
+that commit is in a comment beside it (`actions/checkout@11d5960...   #
+v4.4.0`): a version tag can be moved to other code, and three of the
+workflows publish or build what users install. To move one to a newer
+version, take the commit the new version's tag points at (`gh api
+repos/OWNER/REPO/git/ref/tags/vX.Y.Z`, and through `git/tags/SHA` where the
+tag is an annotated one), write it and the version in every workflow that
+uses the action, and start the workflows it touches by hand on the branch.
+
 ## Issues and pull requests
 
 Anyone can open an issue: a problem (the form asks for the version and what
