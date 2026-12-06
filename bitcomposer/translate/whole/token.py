@@ -166,7 +166,8 @@ def lengths_of(text: str) -> dict:
 
 
 def layer_of(extras: dict) -> tuple:
-    """A part's second voice as the plan drew it: ("apart", offset, density), ("doubling", interval) or ("alternating",)."""
+    """A part's second voice as the plan drew it: ("apart", offset, density), ("doubling", interval), or the word alone for
+    any other (("alternating",), and an "apart" or a "doubling" said without its numbers); ("stack",) for a part with no word."""
     words = (extras or {}).get("layer", "").split()
     if not words:
         return ("stack",)
@@ -479,7 +480,7 @@ def read_token(text: str, log: list) -> Token:
                 if any(len(x) > 5 and x[5] for x in parts_):   # and each one's instrument by stretch (round 92; "~" between a sample and its range)
                     token_layer_stretches[role] = [line_stretch_list(x[5].replace("~", "@")) if len(x) > 5 and x[5] else None for x in parts_]
                 if any(len(x) > 6 and x[6] for x in parts_):   # and how a voice struck with another strikes (round 108): its share of the
-                    token_layer_struck[role] = [struck_values_of(x[6]) if len(x) > 6 and x[6] else None for x in parts_]   # followed onsets, its
+                    token_layer_struck[role] = [struck_values_of(x[6]) if len(x) > 6 and x[6] else None for x in parts_]   # followed onsets, its lengths by the line's gap, its longest
                 for i, x in enumerate(parts_, start=1):     # and each one's loops by the form's letters (round 121): "lB1~75!3.7"
                     if len(x) > 7 and x[7].startswith("l") and loops_of(x[7][1:]):
                         token_loops[f"{role}:{i}"] = loops_of(x[7][1:])
@@ -487,7 +488,6 @@ def read_token(text: str, log: list) -> Token:
                         token_layer_onsets.setdefault(role, {})[i] = onsets_of(x[8][1:])
                     if len(x) > 9 and x[9].startswith("v") and layer_of({"layer": x[9][1:].replace("_", " ")})[0] in BASS_LAYER_KINDS:   # and what a
                         token_layer_words.setdefault(role, {})[i] = x[9][1:].replace("_", " ")   # bass's voice does beside the line (round 126)
-                                                                                                                        # lengths by the line's gap, its longest
             if f.kind:               # the counter's kind: on the tune's sample or another (round 39)
                 token_kinds[role] = f.kind
             if f.sample and role == R.DRUMS:   # the song's kit (round 63): a piece letter and its sample, by the comma;
@@ -511,7 +511,7 @@ def read_token(text: str, log: list) -> Token:
                         token_kit_pans[letter] = float(pan)
                     if level and math.isfinite(float(level)):
                         token_kit_levels[letter] = float(level)
-                    if pitch.startswith("r"):               # the chip's rate as a note (round 78), for a piece the namer called a drum;
+                    if pitch.startswith("r"):               # the SNES chip's rate as a note (round 78), for a piece the namer called a drum;
                         if pitch.endswith("t"):              # "t": the game tunes this sample to the key (round 79)
                             token_kit_tuned.add(letter)
                         token_kit_rates[letter] = int(round(float(pitch[1:].rstrip("t"))))

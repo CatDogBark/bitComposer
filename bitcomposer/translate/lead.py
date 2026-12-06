@@ -21,8 +21,6 @@ answer (packtables.build), so a vocabulary counted without the pass says so.
 """
 import argparse
 import glob
-import io
-import json
 import math
 import os
 import re

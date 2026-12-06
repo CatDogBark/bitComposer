@@ -30,10 +30,22 @@ become a score on the pack's samples, rendered by the converter's back
 end as a game's song is (spc.convert.render), and the score is read back
 by the readers for the measures.
 
-What is hand-set here is the rendering, not the writing: the voices'
-levels and pans (LEVELS, PANS), how the eight voices are shared out
-(WANTS, allot) and the pool a part's sample comes from (POOLS); the echo
-follows the pack's own echo habits as the generator's did (score.of_song).
+What is hand-set here is the rendering, not the writing, and only where
+the vocabulary says nothing: a part's level without a levels word (LEVELS),
+a voice's pan for a token without the field (PANS), how the eight voices
+are shared out without the token's counts (WANTS, allot) and the pool a
+part's sample comes from on a sound set that has pools (POOLS, BASS_POOLS).
+The echo is not set here: measures.compose takes it from the vocabulary's
+echo word (render.echo_word), from the sound set's own echo habits where
+the vocabulary has no such word (render.echo_of), or from its caller.
+
+This section holds the plan (plan, the Plan it returns) and the writing of
+the parts on it (write). The package's other sections: token.py reads the
+balance token the plan is drawn around; own.py asks the token's song for
+its own answers; settle.py holds the passes that settle the chord parts
+once every part is written; render.py chooses the samples and makes the
+score; measures.py is one whole song from end to end (compose) and its
+measures.
 """
 from __future__ import annotations
 import bisect
@@ -110,7 +122,7 @@ def slot_letter(slot: str) -> tuple:
 
 def kit_second(plan, slot: str) -> dict | None:
     """The balance token's second sample for the slot's letter (round 99): {"sample": the pack id, "level": its share of the
-    loudest part's or None, "rate": the chip's rate as a note or None, "degree": ("d"/"c", steps) or None, "pitch": an
+    loudest part's or None, "rate": the SNES chip's rate as a note or None, "degree": ("d"/"c", steps) or None, "pitch": an
     absolute note or None, "hold": beats or None, "share": its share of the letter's hits}; None without one."""
     letter, _ = slot_letter(slot)
     return (plan.extras.get(R.DRUMS, {}).get("kit_seconds") or {}).get(letter) if letter else None
@@ -1366,10 +1378,11 @@ def tokens_say_levels(balance) -> bool:
     to step in. False for a table counted before the word, whose songs keep the pooled section_levels draws. `balance`:
     the vocabulary's balance table, or None."""
     table = getattr(balance, "table", balance)
-    return table is not None and any(SECTION_LEVELS_FIELD.search(outcome) for votes in table.votes.values() for outcome in votes)
+    return table is not None and any(SECTION_LEVELS_FIELD.fullmatch(rhythm.PartFields(rest).section_levels) for votes in table.votes.values()
+                                     for outcome in votes for _, rest in rhythm.token_words(outcome)[0])
 
 
-SECTION_LEVELS_FIELD = re.compile(r":v[A-Za-z](?:\d\.\d|-)(?:\+[A-Za-z](?:\d\.\d|-))*(?= |$)")   # a part's token ending in its section levels field
+SECTION_LEVELS_FIELD = re.compile(r"v[A-Za-z](?:\d\.\d|-)(?:\+[A-Za-z](?:\d\.\d|-))*")   # a part's section levels field as the token writes it, read under its name: a field added after it does not hide it
 
 
 def own_section_levels(drawn: dict, token: dict, parts: list, plays: dict, own_form: bool, log: list) -> dict:
@@ -2077,13 +2090,13 @@ def voice_ceiling_at(plan: "Plan", role: str, v: int):
 
 def hold_under_ceilings(plan: "Plan", song: rhythm.Song, written: dict) -> None:
     """No voice plays over what the SNES chip can play of its sample, on the notes as finally written (round 120). The
-    chip's pitch register stops at four times a recording's rate, so a sample sounds no higher than two octaves over the
+    SNES chip's pitch register stops at four times a recording's rate, so a sample sounds no higher than two octaves over the
     note it plays at 32 kHz (score.pitch_ceiling) and a note written higher sounds at that ceiling whatever its pitch
     class. The lines are written where the game plays their samples and round 95 folds a voice written after the lines by
     its relation word (fold_voice), but a voice beside a line written by its layer word alone (a doubling at its
     interval, a pedal at its offset) and one struck with another voice (round 107) are placed from the line and never
     folded: The Wandering Bazaar's third accompaniment voice doubled its line a twelfth up to midi 121 on a sample the
-    chip stops at 87, and sounded that one pitch on 764 notes. Here a voice that holds a note over its ceiling is folded
+    SNES chip stops at 87, and sounded that one pitch on 764 notes. Here a voice that holds a note over its ceiling is folded
     whole, as round 95 folds: into where the token song plays its sample (voice_bound_at without the part's range: the
     voice's stretches, its range, its writing span), cut at the ceiling; where the plan knows no range for the voice, into
     the span it was written over, cut at the ceiling; a line into its own bound. A voice with no note over its ceiling is
@@ -2488,7 +2501,7 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
                     extras[role]["kit_holds"] = token_kit_holds
                 if token_kit_classes:                       # each slot's strike class (round 81): the letter's figure follows its sample's use
                     extras[role]["kit_classes"] = token_kit_classes
-                if token_echo is not None:                  # the slots the game sends to echo (round 82): per piece, as the chip's channels
+                if token_echo is not None:                  # the slots the game sends to echo (round 82): per piece, as the SNES chip's channels
                     extras[role]["kit_echo"] = sorted(token_kit_echo)
                 if token_kit_pans:                          # where each piece sits in the stereo field (round 84)
                     extras[role]["kit_pans"] = token_kit_pans
@@ -2560,6 +2573,9 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
                             "repeat_rate": _maybe(models, "repeat_rates", (R.MELODY,), rng, own=token_song),
                             "grain": (_draw(models, "tune_grain", (role, str(habits[role]).split()[0]), random.Random(f"whole:{seed}:grain:{role}"), log, floor_k=GRAIN_FLOOR, own=token_song)
                                       if "tune_grain" in render_mod.models_or_empty(models) else None)}   # an own stream, floored at the tier (round 66)
+            # A draw that keeps its place: the counter-line's chord_tones above is drawn on the shared stream under the melody's
+            # part, and its value is replaced just below wherever the vocabulary has the word. Taking it out would move every
+            # draw after it.
             if role == R.COUNTER and "chord_tones" in render_mod.models_or_empty(models):   # the counter-line's own chord-tone share (round 96), on an
                 extras[role]["chord_tones"] = float(_draw(models, "chord_tones", (R.COUNTER,), random.Random(f"whole:{seed}:chord_tones:{role}"), log, own=token_song))   # own stream
             if "tune_sounds" in render_mod.models_or_empty(models):   # the share of its gap a held and a detached note sounds (round 98), own streams
@@ -2730,6 +2746,9 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
             f"plays {sum(plays[role])}/{len(plays[role])} bars") if x))
     if themed or band_returns:
         extras.setdefault("options", {}).update({"themed": themed, "band_returns": band_returns})
+    # A draw that keeps its place: _plan_sounds draws these again under the part's speed for every part that has one, so a value
+    # drawn here reaches a note only for a part with no speed. The draws are made all the same: they are on the plan's shared
+    # stream, and one taken out would move every draw after it.
     gap_sounds = {role: {voice: {g: float(_draw(models, "gap_sounds", (role, voice, g), rng, log)) for _, g in rhythm.GAP_CLASSES}
                          for voice in ("only", "line", "second")}
                   for role in band if role in rhythm.UPPER + (R.BASS,)} if "gap_sounds" in render_mod.models_or_empty(models) else {}
@@ -3554,6 +3573,8 @@ def write(plan: Plan, song: rhythm.Song, models: dict, seed: int, reference=None
                          for p in line_pat]                 # plus its own), drawn a bar as the chord parts' are (round 20): one draw a line
                                                             # pattern had given a whole song the doubling mask where FFVI's slap fills half its bars
                 given = [writer.mask_figure(f, m) for f, m in zip(figures, masks)]
+            # A draw that keeps its place: where the vocabulary has the share by the gap (gap_sounds) the second line takes that
+            # and this value goes unused, but rng2 also draws the masks above and the line below, so the draw is made all the same.
             sounds2 = float(_draw(models, "layer_sounds", (R.BASS, "second"), rng2, own=plan.token_song)) if "layer_sounds" in models else plan.sounds[R.BASS]
             floor2 = max(24, plan.registers[R.BASS][0] + offset)
             bound2 = plan.bounds.get(f"{R.BASS}:second", (floor2, floor2 + writer.BESIDE_SPAN))   # where the game plays its sample (round 34)
@@ -3565,7 +3586,7 @@ def write(plan: Plan, song: rhythm.Song, models: dict, seed: int, reference=None
             song.notes[R.BASS] += [(a, b - a, m, "bass") for a, b, m in notes2]
             line += [(a, b, m, 1) for a, b, m in notes2]
             figures = [f"{f} || {g}" for f, g in zip(figures, figures2)]
-            log.append(f"a second line apart: register {bound2} ({offset:+d}), habit {habit2} ({density}), sounds {sounds2:.1f}; "
+            log.append(f"a second line apart: register {bound2} ({offset:+d}), habit {habit2} ({density}), {'sounds by its gap' if gs else f'sounds {sounds2:.1f}'}; "
                        f"{sum(1 for f in figures2 if f != writer.REST)} bars, {len(notes2)} notes" + ("; its figures drawn under the line's" if given else ""))
             if layer[0] in writer.VOICE_KINDS and "voice_intervals" in models and "voice_moves" in models:
                 beside_bass = {1}                           # its pitch drawn beside the line, within its sample's register (writer.bass)
@@ -4242,5 +4263,5 @@ def hold_bass_pitch(plan: Plan, song: rhythm.Song, written: dict, as_written: li
             f"{riders} riding notes (and the voices following them) with them"]
 
 
-from .settle import (HEAR_REACH, STRUCK_OVER, TURNS_STREAM, _bar_places, _on_chord, _repeats_follow, follow_chords, follow_share, follows_another_part, follows_own_line, hear_own_voices, hold_pulse, hold_with_line, keep_voice_pace, lay_turns, settle_chord_parts, strike_where_token_does)   # noqa: E402,F401  the settling passes, in their own section: write calls them,
+from .settle import HEAR_REACH, STRUCK_OVER, TURNS_STREAM, follow_chords, follow_share, follows_another_part, follows_own_line, hear_own_voices, hold_pulse, hold_with_line, keep_voice_pace, lay_turns, settle_chord_parts, strike_where_token_does   # noqa: E402,F401  the settling passes, in their own section: write calls them,
     # and they are this module's names still for what reads them here

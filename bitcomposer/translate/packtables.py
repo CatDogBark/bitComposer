@@ -254,7 +254,6 @@ def main(argv=None) -> int:
     ap.add_argument("--into", help="add the tables to this pack file and mark it format 2")
     args = ap.parse_args(argv)
     from . import store
-    from ..packs import packfile
     db = store.connect(args.db)
     say = lambda line: print(line, file=sys.stderr)   # noqa: E731
     print(f"{args.game}: counting the kept tables", file=sys.stderr)

@@ -40,10 +40,9 @@ import statistics
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from fractions import Fraction
 
 from . import drums as drums_mod, harmony, measures, rhythm, roles as R, store, vocab
-from .rhythm import LETTERS, PARTS, PIECES, PLACES, REST, SIZES, VALUES
+from .rhythm import LETTERS, PARTS, PIECES, REST, SIZES, VALUES
 from .vocab import INVERSIONS, SPREADS, TONES, _median
 
 DIVISION = 12                        # the generator's grid: sixteenths and triplets

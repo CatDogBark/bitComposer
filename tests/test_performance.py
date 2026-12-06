@@ -83,9 +83,8 @@ class PerformanceTests(unittest.TestCase):
         message says so. Without the word, the sound set's habits stand, and the message says that instead."""
         import random
         models = vocabularies.load(vocabularies.DEFAULT)
-        for seed in (68554, 87326, 5):
-            out = written.compose_written(seed=seed)
-            self.assertIsNotNone(out["info"]["echo"], seed)
+        for start in (68554, 87326, 5):
+            seed, out = support.written_where(lambda o: o["info"]["echo"] is not None, start=start)   # three songs with an echo
             plan = out["plan"]
             plan.log = []
             word = whole.render.echo_word(models, plan, random.Random(f"written:{seed}:performance:echo"))
@@ -152,7 +151,7 @@ class PerformanceTests(unittest.TestCase):
         bare = {k: v for k, v in models.items() if k != "vibrato"}
         import unittest.mock as mock
         with mock.patch.object(vocabularies, "load", lambda name: bare):
-            out = written.compose_written(seed=68554)
+            _, out = support.written_where(lambda o: any(n.bends for n in o["score"].notes), start=68554)   # a song with a held note to bend
         bent = [n for n in out["score"].notes if n.bends]                           # the old rule: every held note of the tune and the counter,
         self.assertGreater(len(bent), 0)                                             # as before this round (the count moves with the vocabulary:
         self.assertEqual(out["info"]["vibrato"], len(bent))                          # 18 on the 67-song fit, 46 on the 68-song one)

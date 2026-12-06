@@ -1,87 +1,51 @@
-"""The vocabulary from the readings (stage 4 of docs/TRANSLATOR.md), the
-rhythm half, counted: each part's rhythms bar by bar, the bass's and the
-drums' figures as played, and the melody's intervals and lengths, over a
-game's songs in the readings database.
+"""The arrangement counted, and the balance token (a section of rhythm; the
+account of how a bar is read is readings.py's).
 
-    python -m bitcomposer.translate.rhythm [--db PATH] [--game NAME] [--top N] [--spc DIR]
+Which parts play in which bars: the band, its voices and what they double
+(band_units, voices_units, double_units), the parts sounding through a
+part of the form and where each enters (part_texture_units,
+part_entry_units), and a section's level, density and fills against the
+song's (section_level_units, section_density_units, section_fill_units).
 
-The songs are the harmony counts' (vocab.py): each once through, to where
-it loops; a song in free time, or whose chord beats are mostly unfit or
-silent, is left out. A voice doubling another is left out as everywhere,
-and so is a note at no volume; a voice read as a roll (notes on no grid of
-the song's) is left out of the patterns, since it has none, but counted
-where the onsets fall.
+A line against the chord and the key: a chord part's tones bar by bar
+(tone_figure_units, tone_tier_units, tone_degree_units), the share off the
+scale and the share a semitone from a sounding part (off_scale_units,
+clash_units).
 
-Rhythms. A bar is the song's own, from its bar lines, and only bars of the
-song's meter are counted: a bar of another length is a grid section
-restarting where its timing slipped (stage 1's known gap; most of Dancing
-Mad's bars) or a meter changed for a bar, and is left out, the share said.
-A part's onsets in a bar (its voices together; notes struck within NEAR of
-each other are one onset, so a chord struck in three voices is one) are
-placed on the song's grid, at the nearest multiple of its division
-(sixteenths, triplets, both; a loose song's as it was read), as fractions of
-a beat from the bar line. The bar's pattern is those positions drawn four
-characters a beat: x on a quarter of the beat, t on a third, ~ finer than
-either, at the nearest (so a roll of 32nds reads as sixteenths; the table of
-where onsets fall says how much is finer). Patterns are counted per part
-and per meter, with the share of the part's bars each covers and how many
-songs it is heard in (one song's ostinato covers as many bars as a figure
-forty songs share), a bar the part rests in counting as a rest. How dense each part plays is onsets a
-bar, and where they fall: on the beat, an eighth, a sixteenth, a triplet (a
-third or a sixth of a beat), or finer, which gives the share off the
-eighths and, of those, on a triplet, as stage 2's measures count them
-(measures.py), reckoned their way too for the comparison (every pitched
-part together, within NEAR of an eighth, the median over songs; they count
-a silent note, and a song with nothing off the eighths as none on a
-triplet, so they read a little apart).
+The balance token: one song's line of text, a field for each part of the
+band and a word for each fact of the song as a whole (balance_units; the
+fields' and words' names and order are fields.py's). Each function named
+`..._field` writes one field or word of it: a part's layers, sample, pans
+and stretches, its loops by the form's letters, its onsets a bar, where
+its notes fall in the beat and with the kit, the kit itself (kit_token),
+the form (form_field), the chords' shapes and qualities, and the rest.
+token_song is the song as its token counts it.
 
-Bass figures. The bass's bar as its rhythm with the chord tone of each
-note in its place, the chord from the song's chord spans at the note's
-onset (R root, 3 third, s a sus chord's tone, 5 fifth, 7 seventh, + another
-tone, ? no chord read or an unfit one), r a root an octave or more above
-the bar's lowest bass note (the octave bass; the other tones are not told
-apart by octave). Of notes struck together the lowest is the bass's line,
-and its moves from note to note are counted by size, as the melody's.
+Voices beside a line: the interval a voice strikes with its line and its
+own moves (voice_interval_units, voice_move_units), and the counter-line
+beside the tune (counter_with_units, counter_interval_units).
 
-Drum figures. The drums' bar as which sound plays where. The readings keep
-each hit's sample, not what it is; a sound is named by its sound (drums.py:
-kick, snare, hat or another) when the game's SPC files are at hand (--spc),
-its hits settling only a bodiless burst between a hat and a cymbal. Without
-them it is named by how the game plays it, over all its songs: one playing
-DENSE hits a bar or more where it plays is the hat (hi-hats and rides keep
-time); of the rest, one landing on the bar's first beat more than on its
-backbeats is the kick, the other way the snare, as often one as the other
-another sound; which misnames an open hat on the off-eighths a snare and a
-cymbal held long a kick (FFVI's did, checked by ear 2026-10-20). The sounds
-are listed with their profiles so the names can be judged. A bar's figure
-is each sound's positions, drawn as the parts' are.
+The sound: the echo, the vibrato, a part's sample and attack, the kit's
+rates, a sample's range (echo_units, vibrato_units, part_sample_units,
+attack_units, kit_rate_units, sample_range_units), and the levels: the
+song's mix level, its loudest part's, each part's and each layer's.
 
-Melody. The melody as one line (of notes struck together, the highest, as
-measures.py takes it), its moves from note to note in semitones by size
-(a repeat, a step of one or two, a third, a fourth, a tritone, a fifth, a
-sixth, a seventh, an octave, more) and direction, and the semitones
-themselves; its notes' lengths as the time to the next note, in beats (the
-value a score would write), on the song's grid, and how much of that the
-note sounds (a note cut short of three quarters of it is detached).
-against.py sets songs composed with a pack beside these counts."""
+Last, the report of stage 4, the three tables as text (rhythms, bass,
+drums, melody, report, main): what `python -m bitcomposer.translate.rhythm`
+prints.
+"""
 from __future__ import annotations
 import argparse
 import bisect
-import json
 import math
 from fractions import Fraction
 import statistics
-import bisect
-import statistics
 import sys
-from array import array
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from fractions import Fraction
 
 from .. import drums as drums_mod, roles as R, store, tables, vocab
-from ..vocab import FIT, MARKS, SOUNDS, Span, _beats_at, _buckets, _median, _pct, _sounding, tone_of
-from ..vocab import TONES as CHORD_TONES
+from ..vocab import FIT, Span, _median, _pct, tone_of
 
 from . import readings as readings_mod, cells as cells_mod, chords as chords_mod   # noqa: E402  the package's other sections
 from .fields import part_fields_text, song_words_text   # noqa: E402  the balance token's fields and words, written by name
@@ -1332,7 +1296,7 @@ def kit_token(s, top: float = 0.0, tuned: frozenset = frozenset()) -> str:
     heard one (`o=sf89f5aedfd@0.38@62`; `o=sid@@62` without a level): FFVI's "other" pieces are tonal samples in ten
     tokens of eleven (a lead struck as an accent once in eight bars in The Phantom Forest, bells, pads), and the
     written kit had hammered them at the kit's one note two octaves under. A piece the namer called a drum carries the
-    chip's rate instead, as a note with an r (`c=s3bfa4539ca@0.96@r48`: 60 as recorded, 48 an octave under; round 78: FFVI
+    SNES chip's rate instead, as a note with an r (`c=s3bfa4539ca@0.96@r48`: 60 as recorded, 48 an octave under; round 78: FFVI
     plays its crash an octave down in all 22 songs that use it, and a pad the namer took for a kick keeps its pitch through
     the rate, its own rate's note plus the offset). Since round 77 each piece carries the median
     length the song keys it for, in beats, after the note's slot (`o=sf89f5aedfd@0.38@62@0.25`; `K=s48bab384c7@1.00@27@6.95`
@@ -1346,7 +1310,7 @@ def kit_token(s, top: float = 0.0, tuned: frozenset = frozenset()) -> str:
     tier whatever the slot's sample did in its own song, so Strago's click, struck on beat two every other bar, played
     the hat's eighths (Song Check 65: "a smacking noise"), and Wild West's pitched blip, two a bar there, five a bar.
     Since round 82 a slot the game sends to echo carries an e after the class (`o=s5d5fe2fd48@1.21@d4@0.23@m@e`,
-    kit_echo): the chip's echo is per channel, and the written kit had sent every piece or none by the echo word's
+    kit_echo): the SNES chip's echo is per channel, and the written kit had sent every piece or none by the echo word's
     one say for the drums part, drawn from another song; Wild West's blip is wet in the game and its kick dry. Since round 84 each slot carries its pan after the mark
     (`K=s48bab384c7@1.00@27@6.95@m@@0.45`: the median right-side share of the hits struck on the sample, PAN_BIN), so the kit
     sits in the stereo field where the game's did; FFVI pans a kit voice 0.1 or more off centre in 37 of 115. Since round
@@ -1366,7 +1330,7 @@ def kit_token(s, top: float = 0.0, tuned: frozenset = frozenset()) -> str:
     classes = readings_mod.kit_classes(s)                        # each slot's strike class (round 81; over both samples since round 99)
     echo_marks = kit_echo(s)                                     # the slots the game sends to echo (round 82)
     pitches = getattr(s, "kit_pitches", None) or {}
-    rates = getattr(s, "kit_rates", None) or {}               # a piece the namer called a drum: the chip's rate as a note, "r48" (round 78)
+    rates = getattr(s, "kit_rates", None) or {}               # a piece the namer called a drum: the SNES chip's rate as a note, "r48" (round 78)
     holds = getattr(s, "kit_holds", None) or {}
     pans = getattr(s, "kit_pans", None) or {}                 # where each piece sits in the stereo field (round 84)
     out = []
@@ -3129,11 +3093,11 @@ def echo_outcome(s) -> str:
 
 def kit_echo(s) -> set:
     """The kit slots the game sends to echo (round 82): the letters whose slot's sample has ECHO_SEND of its hits or more on
-    drum voices that send (Song.echo_sends, the chip's per-voice send at key-on). FFVI's echo is per channel, so a kit's
+    drum voices that send (Song.echo_sends, the SNES chip's per-voice send at key-on). FFVI's echo is per channel, so a kit's
     pieces split: Wild West sends its pitched blip and keeps its kick, hat and toms dry; Cyan sends its sizzle. {} where
     the readings hold no sends."""
     sends = getattr(s, "echo_sends", None) or {}
-    by_sample = getattr(s, "echo_sample_sends", None) or {}   # the sample's own share where the readings hold it (the chip toggles
+    by_sample = getattr(s, "echo_sample_sends", None) or {}   # the sample's own share where the readings hold it (the SNES chip toggles
     if not sends and not by_sample:                          # echo note by note: Wild West's channel 4 holds its hat dry, its blip wet)
         return set()
     slots = readings_mod.kit_slots(s)
@@ -3258,7 +3222,7 @@ def attack_units(songs) -> list:
 
 
 def kit_rate_units(songs) -> list:
-    """Each percussion kit sample a song strikes, as a unit: its outcome the rate the chip strikes it at most, as a note
+    """Each percussion kit sample a song strikes, as a unit: its outcome the rate the SNES chip strikes it at most, as a note
     (60 as recorded, 48 an octave under; Song.kit_rates), its values the sample's id as a pack names it and the piece
     the namer called it (round 88). The wall a tuned slot's moved rate stays inside: round 79 moves a tuned sample's rate
     with the written key, by up to a tritone, and over FFVI's tuned slots and the twelve keys a written song can land in
@@ -3716,7 +3680,6 @@ def layer_units(songs) -> list:
     its value the part. FFVI's second accompaniment voice is apart in 65 %
     of its songs with two, its second counter-line in 79 % (2026-10-23):
     the orchestration a song written whole was missing."""
-    from .. import harness                                  # harness imports this module
     out = []
     for s in songs:
         by_role = {}

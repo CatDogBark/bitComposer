@@ -1,87 +1,39 @@
-"""The vocabulary from the readings (stage 4 of docs/TRANSLATOR.md), the
-rhythm half, counted: each part's rhythms bar by bar, the bass's and the
-drums' figures as played, and the melody's intervals and lengths, over a
-game's songs in the readings database.
+"""The tune's bar cells, and what the vocabulary counts of a song beyond its
+bars (a section of rhythm; the account of how a bar is read is
+readings.py's).
 
-    python -m bitcomposer.translate.rhythm [--db PATH] [--game NAME] [--top N] [--spc DIR]
+The tune a bar at a time: its cell, the bar's rhythm and intervals
+(melody_cells), half-bar cells and the part that takes one up (half_cells,
+cell_handoff_units), and what each bar, pair of bars or half is to the
+tune so far: the same again, one from earlier, or new (the recall units),
+where a recalled cell is moved to (recall_move), the tune's phrases and
+its theme (phrase_windows, phrase_heads, _theme_of) and which of the band
+comes back with it or doubles it.
 
-The songs are the harmony counts' (vocab.py): each once through, to where
-it loops; a song in free time, or whose chord beats are mostly unfit or
-silent, is left out. A voice doubling another is left out as everywhere,
-and so is a note at no volume; a voice read as a roll (notes on no grid of
-the song's) is left out of the patterns, since it has none, but counted
-where the onsets fall.
+A song's facts, one unit a song or a part: its key, tempo and feel, a
+part's register, weight and fastest bars, the share of its gap a note
+sounds (sound_units, gap_sound_units, tune_sound_units).
 
-Rhythms. A bar is the song's own, from its bar lines, and only bars of the
-song's meter are counted: a bar of another length is a grid section
-restarting where its timing slipped (stage 1's known gap; most of Dancing
-Mad's bars) or a meter changed for a bar, and is left out, the share said.
-A part's onsets in a bar (its voices together; notes struck within NEAR of
-each other are one onset, so a chord struck in three voices is one) are
-placed on the song's grid, at the nearest multiple of its division
-(sixteenths, triplets, both; a loose song's as it was read), as fractions of
-a beat from the bar line. The bar's pattern is those positions drawn four
-characters a beat: x on a quarter of the beat, t on a third, ~ finer than
-either, at the nearest (so a roll of 32nds reads as sixteenths; the table of
-where onsets fall says how much is finer). Patterns are counted per part
-and per meter, with the share of the part's bars each covers and how many
-songs it is heard in (one song's ostinato covers as many bars as a figure
-forty songs share), a bar the part rests in counting as a rest. How dense each part plays is onsets a
-bar, and where they fall: on the beat, an eighth, a sixteenth, a triplet (a
-third or a sixth of a beat), or finer, which gives the share off the
-eighths and, of those, on a triplet, as stage 2's measures count them
-(measures.py), reckoned their way too for the comparison (every pitched
-part together, within NEAR of an eighth, the median over songs; they count
-a silent note, and a song with nothing off the eighths as none on a
-triplet, so they read a little apart).
+A layered part's voices: which is the line (line_voice, line_notes), the
+second voice's bar as a mask over the line's (second_mask, apply_mask,
+second_figure_units), the counter-line beside the tune (its kind, its
+sample, its level's share) and the samples a layered part pairs.
 
-Bass figures. The bass's bar as its rhythm with the chord tone of each
-note in its place, the chord from the song's chord spans at the note's
-onset (R root, 3 third, s a sus chord's tone, 5 fifth, 7 seventh, + another
-tone, ? no chord read or an unfit one), r a root an octave or more above
-the bar's lowest bass note (the octave bass; the other tones are not told
-apart by octave). Of notes struck together the lowest is the bass's line,
-and its moves from note to note are counted by size, as the melody's.
+The samples as the game plays them: the shortest note and the fastest
+bars it plays each at (sample_length_units, sample_speed_units).
 
-Drum figures. The drums' bar as which sound plays where. The readings keep
-each hit's sample, not what it is; a sound is named by its sound (drums.py:
-kick, snare, hat or another) when the game's SPC files are at hand (--spc),
-its hits settling only a bodiless burst between a hat and a cymbal. Without
-them it is named by how the game plays it, over all its songs: one playing
-DENSE hits a bar or more where it plays is the hat (hi-hats and rides keep
-time); of the rest, one landing on the bar's first beat more than on its
-backbeats is the kick, the other way the snare, as often one as the other
-another sound; which misnames an open hat on the off-eighths a snare and a
-cymbal held long a kick (FFVI's did, checked by ear 2026-10-20). The sounds
-are listed with their profiles so the names can be judged. A bar's figure
-is each sound's positions, drawn as the parts' are.
-
-Melody. The melody as one line (of notes struck together, the highest, as
-measures.py takes it), its moves from note to note in semitones by size
-(a repeat, a step of one or two, a third, a fourth, a tritone, a fifth, a
-sixth, a seventh, an octave, more) and direction, and the semitones
-themselves; its notes' lengths as the time to the next note, in beats (the
-value a score would write), on the song's grid, and how much of that the
-note sounds (a note cut short of three quarters of it is detached).
-against.py sets songs composed with a pack beside these counts."""
+The backing parts' periods: the lag at which a part's bars repeat through
+a part of the form, and the bars held inside it (period_units,
+period_hold_units).
+"""
 from __future__ import annotations
-import argparse
 import bisect
-import json
 import math
 from fractions import Fraction
 import statistics
-import bisect
-import statistics
-import sys
-from array import array
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
-from fractions import Fraction
 
-from .. import drums as drums_mod, roles as R, store, tables, vocab
-from ..vocab import FIT, MARKS, SOUNDS, Span, _beats_at, _buckets, _median, _pct, _sounding, tone_of
-from ..vocab import TONES as CHORD_TONES
+from .. import roles as R, tables
 
 from . import readings as readings_mod, chords as chords_mod, form as form_mod, arrangement as arrangement_mod   # noqa: E402  the package's other sections
 
