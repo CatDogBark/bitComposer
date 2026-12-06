@@ -21,7 +21,7 @@ the repeats, and a tracker that loops the first pass clicks at the seam.
 decode() appends repeat passes until one decodes the same as the last
 (within SEAM_TOLERANCE: the filters' rounding can leave a pass drifting by
 a few steps for ever), and loops that one: the sample then sounds as the
-chip plays it, every time round. Over the 258 snapshots the built-in packs
+SNES chip plays it, every time round. Over the 258 snapshots the built-in packs
 came from, 56 of the 61 played loops that never repeat exactly settle
 within the tolerance; the rest drift by most of the range, and loop with a
 seam (seamless False).

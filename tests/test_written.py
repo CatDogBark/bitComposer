@@ -296,7 +296,7 @@ class SustainedVoicesTests(unittest.TestCase):
 
     def test_a_written_song_s_sustaining_voices_loop_in_the_module(self):
         """The render carries each voice's loop into the module: a sustaining voice's sample loops (the preset's sustain
-        loop, the chip's one loop), a one-shot's does not, and the file on disk says the same. Every written render had
+        loop, the SNES chip's one loop), a one-shot's does not, and the file on disk says the same. Every written render had
         gone out with no looped sample, the imports' too (2026-10-30)."""
         out = written.compose_written(seed=68555, pack="bit")   # a band with a kit (seed 68554 lost its drums when round 98 moved its loop point and the plan's draws after it)
         with tempfile.TemporaryDirectory() as d:

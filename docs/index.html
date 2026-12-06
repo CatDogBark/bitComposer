@@ -337,13 +337,13 @@ footer p { margin: 0; max-width: 90ch; }
 
     <section aria-labelledby="h-writer">
       <div class="heading"><span class="px label" id="h-writer">THE WRITER</span><span class="rule"></span><span class="aside">2.0 · what GENERATE writes</span></div>
-      <p>What GENERATE writes in 2.0. Each song is drawn whole from a vocabulary of counted habits: how the band is balanced, how its figures repeat and vary, where the tune comes back. The shipped vocabulary was learned from the readings of Final Fantasy VI's 67 songs, as statistics with none of the game's notes or samples, and these songs play on bitComposer's own voices, sounds it makes itself from short recipes. They are seeds 1 to 5 as the writer gives them. Nobody picked them, and a seed writes the same song on every machine.</p>
+      <p>What GENERATE writes in 2.0. Each song is drawn whole from a vocabulary of counted habits: how the band is balanced, how its figures repeat and vary, where the tune comes back. The shipped vocabulary was learned from the readings of Final Fantasy VI's 68 songs, as statistics with none of the game's notes or samples, and these songs play on bitComposer's own voices, sounds it makes itself from short recipes. They are seeds 1 to 5 as the writer gives them. Nobody picked them, and a seed writes the same song on every machine.</p>
       <ul class="panel dither list" id="list-writer"></ul>
     </section>
 
     <section aria-labelledby="h-classic">
       <div class="heading"><span class="px label" id="h-classic">CLASSIC</span><span class="rule"></span><span class="aside">1.x · still in 2.0</span></div>
-      <p>The 1.x generator, still in 2.0: CLASSIC (1.X) on the player's WRITE screen, <code class="cmd">--classic</code> on the command line. One song at a fixed seed for six of its seven sounds: the four SNES style packs and the Genesis and chip palettes. They're written again when Classic's sound changes; these six were written by 1.0.0 and still play note for note the same.</p>
+      <p>The 1.x generator, still in 2.0: CLASSIC (1.X) on the player's WRITE screen, <code class="cmd">--classic</code> on the command line. One song at a fixed seed for six of its eight sounds: the four SNES style packs and the Genesis and chip palettes. They're written again when Classic's sound changes; these six were written by 1.0.0 and still play note for note the same.</p>
       <ul class="panel dither list" id="list-classic"></ul>
     </section>
   </div>
@@ -358,7 +358,7 @@ footer p { margin: 0; max-width: 90ch; }
 <script type="module">
 import { ChiptuneJsPlayer } from './player/chiptune3.js';
 
-const SOUNDS = { bit: "BIT SET", megamanx: "SNES · MEGAMANX", ffvi: "SNES · FFVI", mana: "SNES · MANA", evermore: "SNES · EVERMORE", genesis: "GENESIS", chip: "CHIP" };
+const SOUNDS = { bit: "BITCOMPOSER", megamanx: "SNES · MEGAMANX", ffvi: "SNES · FFVI", mana: "SNES · MANA", evermore: "SNES · EVERMORE", genesis: "GENESIS", chip: "CHIP" };
 const VOICE_NAMES = { fretless: "fretless bass", "bass elec": "electric bass", pulse12_lead: "pulse 12 lead" };
 const GLYPHS = {   // the window's sprites (Main.qml glyphs): # lit
   play:  ["#.....", "##....", "###...", "####..", "###...", "##....", "#....."],
@@ -382,7 +382,7 @@ const voicesOf = t => t.voices.split(" / ").map(v => {
   return VOICE_NAMES[name] || name;
 }).join(" · ");
 const metaOf = t => [t.key, t.tempo + " BPM", t.form].concat(t.bars ? [t.bars + " bars"] : []).join(" · ");
-const soundOf = t => t.generator === "writer" ? "on the bit set"
+const soundOf = t => t.generator === "writer" ? "on bitComposer's own voices"
   : t.sound === "genesis" ? "the Genesis palette" : t.sound === "chip" ? "the chip palette" : "the " + t.sound + " pack";
 function cells(el, n) { el.style.setProperty("--cells", n); el.innerHTML = "<i></i>".repeat(n); }
 function light(el, frac) {
