@@ -423,6 +423,191 @@ class EngineHeadless(unittest.TestCase):
             fh.seek(0x80)
             self.assertEqual(fh.read(3), bytes([1, 2, 3]))
 
+    def test_a_music_folder_that_cannot_be_made_has_another_stand_in(self):
+        """A saved music folder that cannot be made (a drive not plugged in) stopped the player from starting. The
+        default folder stands in for it, or failing that a temporary one, and says so; the saved setting stays, and a
+        scan once the folder can be made goes back to it."""
+        import json
+        import shutil
+        from pathlib import Path
+        env = unittest.mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("BITCOMPOSER_MUSIC_DIR", None)                  # which would win over the saved folder
+        blocker = os.path.join(self.tmp.name, "unplugged")             # a file where the folder's parent should be:
+        open(blocker, "w").close()                                     # mkdir fails as on a drive that is not there
+        chosen = Path(blocker) / "Music"
+        default = Path(self.tmp.name) / "default"
+        os.makedirs(os.path.dirname(engine.state_file()), exist_ok=True)
+        with open(engine.state_file(), "w") as fh:
+            json.dump({"music_dir": str(chosen)}, fh)
+        said = []
+        self.addCleanup(shutil.rmtree, self.tmp.name, True)            # last: the shutdowns save into it after tearDown
+        with unittest.mock.patch.object(engine, "default_music_dir", lambda: default):
+            p = engine.Player(schedule=self.q.put, output_kind="null")
+            p.on_log = said.append
+            self.addCleanup(p.shutdown)
+            p.scan()                                                   # raised NotADirectoryError
+            self.assertEqual(p.music_dir, default)
+            self.assertTrue(default.is_dir())
+            self.assertEqual(p.chosen_dir, chosen)
+            self.assertEqual(len(said), 1)
+            self.assertIn(f"cannot reach {chosen}", said[0])
+            self.assertIn(f"using {default}", said[0])
+            p.scan()                                                   # said once, not at every scan
+            self.assertEqual(len(said), 1)
+            p.persist()
+            with open(engine.state_file()) as fh:
+                self.assertEqual(json.load(fh)["music_dir"], str(chosen))   # the setting is not overwritten
+        # the default unreachable too: a temporary folder, the same one at every scan
+        with unittest.mock.patch.object(engine, "default_music_dir", lambda: Path(blocker) / "Default"):
+            q = engine.Player(schedule=self.q.put, output_kind="null")
+            q.on_log = said.append
+            self.addCleanup(q.shutdown)
+            q.scan()
+            spare = q.music_dir
+            self.addCleanup(lambda: os.path.isdir(spare) and os.rmdir(spare))
+            self.assertTrue(spare.is_dir())
+            self.assertTrue(str(spare).startswith(tempfile.gettempdir()))
+            q.scan()
+            self.assertEqual(q.music_dir, spare)
+        # the drive back: the next scan uses the chosen folder again
+        os.remove(blocker)
+        p.scan()
+        self.assertEqual(p.music_dir, chosen)
+        self.assertTrue(chosen.is_dir())
+        self.assertIn(f"{chosen} is back", said[-1])
+
+    def test_an_output_that_fails_stops_playback_and_says_so(self):
+        """An output that stops taking audio (no sound server, a device unplugged) was taken for the song's end: the
+        player stepped on through the songs, an output opened for each, hundreds a second, and said nothing."""
+        p, opened, said = self.p, [], []
+        p.on_log = said.append
+
+        class Dead:
+            command = "paplay"
+            def open(self): opened.append(self)
+            def close(self): pass
+            def write(self, data): return False
+
+        p.scan()
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: Dead()):
+            p.play(1)
+            self.pump(1.0)
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(p.status, "Stopped")
+        self.assertEqual(p.current_index, 1)                           # the song it was playing, not one stepped on to
+        self.assertIn("the sound output stopped working (paplay)", p.last_error)
+        self.assertEqual(said, [f"[AUDIO] {p.last_error}"])
+
+    def test_a_stop_joins_the_decode_thread_before_closing_its_output(self):
+        """Stop, pause, seek and next stop the decode thread first and then close its output: closed under the
+        running thread, the output met a write after it was closed (an AttributeError on Linux; on Windows waveOut
+        freed buffers the driver still held). A write the output never finishes does not hang the stop."""
+        import threading
+        p, wrong = self.p, []
+
+        class Watched:
+            def __init__(self):
+                self.writing, self.closed = False, False
+            def open(self): pass
+            def write(self, data):
+                if self.closed:
+                    wrong.append("a write after the close")
+                self.writing = True
+                time.sleep(len(data) / (engine.SAMPLE_RATE * engine.CHANNELS * 2))   # a device's pace
+                self.writing = False
+                return True
+            def close(self):
+                if self.writing:
+                    wrong.append("closed in the middle of a write")
+                self.closed = True
+
+        p.scan()
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: Watched()):
+            for act in (p.stop, p.pause, lambda: p.seek(10.0), p.next) * 2:
+                p.play(1)
+                time.sleep(0.12)
+                act()
+            p.stop()
+        self.assertEqual(wrong, [])
+
+        class Stuck:                                                   # paplay stalled: a write that returns once it is killed
+            def __init__(self):
+                self.killed = threading.Event()
+            def open(self): pass
+            def write(self, data):
+                self.killed.wait(10)
+                return False
+            def close(self):
+                self.killed.set()
+
+        class Hung(Stuck):                                             # and one that never returns at all
+            def close(self): pass
+
+        for kind in (Stuck, Hung):
+            out = kind()
+            with unittest.mock.patch.object(engine, "make_output", lambda rate, k: out), \
+                    unittest.mock.patch.object(engine, "DECODE_JOIN", 0.1):
+                p.play(1)
+                time.sleep(0.1)
+                thread, began = p._decode_thread, time.monotonic()
+                p.stop()
+                self.assertLess(time.monotonic() - began, 1.0)        # two joins of 0.1 s at most, never a hang
+                self.assertEqual(p.status, "Stopped")
+                if kind is Stuck:
+                    self.assertFalse(thread.is_alive())                # the close ended the write
+            out.killed.set()
+
+    def test_a_song_gone_from_the_folder_is_skipped(self):
+        """A song deleted after the scan stopped playback, with no message (Module() raised FileNotFoundError and
+        nothing caught it). It is skipped with a message, as the next song after one that ended and as one picked."""
+        from bitcomposer.player.openmpt import Module
+        p, said = self.p, []
+        p.on_log = said.append
+        gone = os.path.join(self.music, "Gone.it")
+        compose_and_save(gone, seed=5, sound="chip")
+        for name, at in (("Kept.it", 100), ("Fresh (auto).it", 200), ("Gone.it", 300)):
+            os.utime(os.path.join(self.music, name), (at, at))
+        p.scan()
+        self.assertEqual([os.path.basename(f) for f in p.playlist], ["Gone.it", "Fresh (auto).it", "Kept.it"])
+        os.remove(gone)
+        # the last song ends, and the next, the first, is gone: the one after it plays
+        p.play(2)
+        end = Module(p.playlist[2])
+        length = end.duration
+        end.destroy()
+        p.seek(length - 0.3)
+        self.assertTrue(self.pump(10, lambda: p.current_index == 1 and p.status == "Playing"))
+        self.assertIn("[PLAYLIST] Gone.it is not in the folder any more: skipped", said)
+        # picked from the list: skipped to the next song along, which plays
+        said.clear()
+        p.play(0)
+        self.assertEqual((p.status, p.current_index), ("Playing", 1))
+        self.assertEqual(said, ["[PLAYLIST] Gone.it is not in the folder any more: skipped"])
+        # every song gone: nothing plays, and the song that was loaded stays loaded
+        p.stop()
+        for f in p.playlist[1:]:
+            os.remove(f)
+        p.next()
+        p.play(0)
+        self.assertEqual(p.status, "Stopped")
+        self.assertEqual(p.current_index, 1)
+
+
+class SettingsFolder(unittest.TestCase):
+    def test_an_empty_config_home_is_an_unset_one(self):
+        """XDG_CONFIG_HOME set to nothing is unset (the XDG spec), and so is an empty APPDATA: read as a path, it put
+        the settings under whatever folder the player started in."""
+        from pathlib import Path
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}), mock.patch.object(sys, "platform", "linux"):
+            self.assertEqual(engine.state_file(), Path.home() / ".config" / "bitcomposer" / "player.json")
+        with mock.patch.dict(os.environ, {"APPDATA": ""}), mock.patch.object(sys, "platform", "win32"):
+            self.assertEqual(engine.state_file(), Path.home() / "bitComposer" / "player.json")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": os.path.join(os.sep, "cfg")}), mock.patch.object(sys, "platform", "linux"):
+            self.assertEqual(engine.state_file(), Path(os.sep, "cfg", "bitcomposer", "player.json"))
+
 
 class UpdateCheck(unittest.TestCase):
     def test_versions_and_release_choice(self):
@@ -596,6 +781,83 @@ class UpdateCheck(unittest.TestCase):
             self.assertEqual(rel["version"], "1.0.0rc5 (test)")
             self.assertEqual(rel["spec"], wheel)
 
+    def test_the_installer_download_times_out_and_can_be_stopped(self):
+        """The Windows build's UPDATE downloads the installer with a timeout (urlretrieve had none: a stalled download
+        held the update screen until the player was quit from the tray), and STOP ends it. The download and the start
+        of the installer run here against a stand-in server; os.startfile, Windows' own, is replaced."""
+        import socket
+        import threading
+        from unittest import mock
+        from bitcomposer.player import update as u
+        payload = bytes(range(256)) * 1200                             # 300 KB: a few blocks
+
+        class Served:
+            def __init__(self, data, length=None, stall=False):
+                self.data, self.stall = data, stall
+                self.headers = {"Content-Length": str(len(data) if length is None else length)}
+            def read(self, n):
+                if self.stall:
+                    raise TimeoutError("timed out")
+                block, self.data = self.data[:n], self.data[n:]
+                return block
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+
+        rel = {"version": "9.9.9", "tag": "v9.9.9", "page": "p", "installer": "https://example.invalid/bitComposer-setup.exe"}
+        with tempfile.TemporaryDirectory() as t:
+            def update(serve, stop=None):
+                asked, started, lines = [], [], []
+
+                def opener(url, timeout=None):
+                    asked.append(timeout)
+                    return serve()
+                with mock.patch.object(u, "install_kind", lambda: "frozen"), \
+                        mock.patch.object(u.tempfile, "gettempdir", lambda: t), \
+                        mock.patch.object(u.urllib.request, "urlopen", opener), \
+                        mock.patch.object(os, "startfile", lambda *a: started.append(a), create=True):
+                    quit_now = u.apply_update(rel, lambda text, progress: lines.append((text, progress)), stop=stop)
+                return quit_now, asked, started, lines
+
+            quit_now, asked, started, lines = update(lambda: Served(payload))
+            self.assertTrue(quit_now)
+            self.assertEqual(asked, [u.DOWNLOAD_TIMEOUT])
+            target = os.path.join(t, u.INSTALLER_NAME)
+            with open(target, "rb") as fh:
+                self.assertEqual(fh.read(), payload)
+            self.assertEqual([s[0] for s in started], [target])       # the installer started
+            self.assertIn(("  100%     0.3 of 0.3 MB", 1.0), lines)
+            # a stalled connection: the timeout ends it, and nothing is started
+            quit_now, asked, started, lines = update(lambda: Served(payload, stall=True))
+            self.assertFalse(quit_now)
+            self.assertEqual(started, [])
+            self.assertTrue(any(text.startswith("update failed: timed out") for text, _ in lines))
+            # cut short: not an installer
+            quit_now, _, started, lines = update(lambda: Served(payload[:1000], length=len(payload)))
+            self.assertFalse(quit_now)
+            self.assertEqual(started, [])
+            self.assertTrue(any("ended at 1000 of" in text for text, _ in lines))
+            # STOP: the download ends at its next block
+            stop = threading.Event()
+
+            class Stopped(Served):
+                def read(self, n):
+                    stop.set()                                         # pressed while the first block comes in
+                    return super().read(n)
+            quit_now, _, started, lines = update(lambda: Stopped(payload), stop=stop)
+            self.assertFalse(quit_now)
+            self.assertEqual(started, [])
+            self.assertEqual(lines[-1][0], "download stopped; the player is unchanged")
+            # and the timeout reaches the socket: a server that takes the connection and never answers
+            server = socket.socket()
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            self.addCleanup(server.close)
+            with mock.patch.object(u, "DOWNLOAD_TIMEOUT", 0.3):
+                began = time.monotonic()
+                with self.assertRaises((TimeoutError, OSError)):
+                    u.download(f"http://127.0.0.1:{server.getsockname()[1]}/setup.exe", os.path.join(t, "x.exe"), lambda *a: None)
+                self.assertLess(time.monotonic() - began, 5)
+
     def test_restart_leaves_the_one_time_options_behind(self):
         """After an update the new player starts on the same command, less a
         test release (offered again otherwise) and a hidden start."""
@@ -615,6 +877,30 @@ def _have_qt():
         return True
     except ImportError:
         return False
+
+
+def _item(win, name, item=None):
+    """The window's item of that objectName, looked for in the item tree: a Repeater's delegates are not in the object
+    tree."""
+    item = item or win.contentItem()
+    if item.objectName() == name:
+        return item
+    for kid in item.childItems():
+        got = _item(win, name, kid)
+        if got is not None:
+            return got
+    return None
+
+
+def _click(test, win, item):
+    """A left click at the middle of item, as the mouse makes it: through the window's hit-testing, so a button whose
+    click area has no size fails (the WRITE card's once had none), where emitting its signal passed."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+    test.assertIsNotNone(item)
+    spot = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+    test.assertTrue(0 <= spot.x() < win.width() and 0 <= spot.y() < win.height(), f"{item.objectName()} is outside the window")
+    QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, spot)
 
 
 @unittest.skipUnless(_have_openmpt() and _have_qt(), "needs libopenmpt and PySide6")
@@ -741,7 +1027,7 @@ class WindowHeadless(unittest.TestCase):
         """Each row of THE BAND has an M and an S: pressed, they light, the row dims, and the engine silences the
         part (the kit's row every piece)."""
         from pathlib import Path
-        from PySide6.QtCore import QMetaObject, QUrl
+        from PySide6.QtCore import QUrl
         from PySide6.QtQml import QQmlApplicationEngine
         from PySide6.QtQuick import QQuickWindow  # noqa: F401
         import bitcomposer.player as pkg
@@ -766,8 +1052,8 @@ class WindowHeadless(unittest.TestCase):
                     return got
             return None
 
-        def press(name):
-            QMetaObject.invokeMethod(find(win.contentItem(), name), "clicked")
+        def press(name):                                      # a mouse click on it: a click area with no size fails here
+            _click(self, win, find(win.contentItem(), name))
             self.pump(0.2)
 
         module = self.b.player.module
@@ -802,7 +1088,7 @@ class WindowHeadless(unittest.TestCase):
         import json
         import shutil
         from pathlib import Path
-        from PySide6.QtCore import QMetaObject, QUrl
+        from PySide6.QtCore import QUrl
         from PySide6.QtQml import QQmlApplicationEngine
         from PySide6.QtQuick import QQuickWindow  # noqa: F401
         import bitcomposer.player as pkg
@@ -833,8 +1119,8 @@ class WindowHeadless(unittest.TestCase):
                     return got
             return None
 
-        def signal(name, what):
-            QMetaObject.invokeMethod(find(name), what)
+        def signal(name, what):                               # MORE and M clicked, a heading toggled: by a mouse click on it
+            _click(self, win, find(name))
             self.pump(0.3)
 
         flick, songs = find("scroll"), find("songList")
@@ -972,7 +1258,7 @@ class WindowHeadless(unittest.TestCase):
         win.show()
         win.setProperty("showPacks", True)
         b._import_state = dict(b._import_state, busy=True, name="test_quest_spc")   # as import_from leaves it, with no worker
-        b.packsChanged.emit()
+        b.importChanged.emit()
         self.pump(0.3)
         bar, count, words = (win.findChild(QObject, name) for name in ("importBar", "importCount", "importStage"))
         self.assertTrue(bar.property("visible"))
@@ -1011,7 +1297,7 @@ class WindowHeadless(unittest.TestCase):
         b._import_stage("something a newer worker says")                         # a stage this player does not know: no step
         self.assertEqual(shown(), (-1.0, "", "something a newer worker says"))
         b._import_state = dict(b._import_state, busy=False)
-        b.packsChanged.emit()
+        b.importChanged.emit()
         self.pump(0.2)
         self.assertFalse(bar.property("visible"))
         self.assertEqual(warnings, [])
@@ -1100,7 +1386,7 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(self.b.updateState, "")
         ran = []
 
-        def fake(rel, report, restart=None):
+        def fake(rel, report, restart=None, stop=None):
             ran.append(rel["spec"])
             report(f"$ pipx install --force {rel['spec']}", None)
             report("pipx exited with 1; the player is unchanged", None)
@@ -1150,7 +1436,7 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(self.b.updateState, "confirm")
         self.assertTrue(panel.property("visible"))
 
-        def fake(rel, report, restart=None):
+        def fake(rel, report, restart=None, stop=None):
             report("$ pipx install --force bitcomposer==9.9.9", None)
             report("installing bitcomposer...", None)
             report("pipx exited with 1; the player is unchanged", None)
@@ -1410,6 +1696,226 @@ class WindowHeadless(unittest.TestCase):
         win.close()
         del eng
 
+    def _window(self, b, warnings, width=None, height=None):
+        from pathlib import Path
+        from PySide6.QtCore import QUrl
+        from PySide6.QtQml import QQmlApplicationEngine
+        from PySide6.QtQuick import QQuickWindow  # noqa: F401
+        import bitcomposer.player as pkg
+        eng = QQmlApplicationEngine()
+        eng.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+        eng.rootContext().setContextProperty("backend", b)
+        eng.setInitialProperties({"still": True})
+        eng.load(QUrl.fromLocalFile(str(Path(pkg.__file__).parent / "qml" / "Main.qml")))
+        win = eng.rootObjects()[0]
+        if width:
+            win.setWidth(width)
+            win.setHeight(height)
+        return eng, win
+
+    def _a_game(self):
+        """A pack in a data folder of the test's own, and a backend whose vocabularies are the default and each pack's
+        own as ready (the test pack has too few songs for a real one), counting how often the window reads them."""
+        import json
+        import shutil
+        from pathlib import Path
+        from PySide6.QtCore import Slot
+        from bitcomposer.packs import packfile
+        from bitcomposer.player.backend import Backend
+        from test_library import make_pack
+        old = os.environ.get("BITCOMPOSER_DATA_DIR")
+        os.environ["BITCOMPOSER_DATA_DIR"] = os.path.join(self.tmp.name, "data")
+        self.addCleanup(lambda: os.environ.__setitem__("BITCOMPOSER_DATA_DIR", old) if old is not None
+                        else os.environ.pop("BITCOMPOSER_DATA_DIR", None))
+
+        class Reading(Backend):
+            reads = 0
+
+            @Slot(result=str)
+            def vocabularies(self):
+                Reading.reads += 1
+                return json.dumps([{"name": "default", "label": "bitComposer", "songs": 67, "ready": True, "kind": "shipped"}]
+                                  + [{"name": "pack:" + p["name"], "label": p["label"], "songs": 41, "ready": True, "kind": "pack"}
+                                     for p in self.packs])
+        b = Reading(music_dir=self.music, quiet=True, output_kind="null")
+        self.addCleanup(shutil.rmtree, self.tmp.name, True)       # last: the shutdown saves into it after tearDown removed it
+        self.addCleanup(b.shutdown)
+        src = Path(self.tmp.name) / "made"
+        src.mkdir()
+        make_pack(src)
+        self.addCleanup(packfile.unload, "test_quest")
+        b.add_path(str(src / "pack.json"))
+        self.assertEqual([p["name"] for p in b.packs], ["test_quest"])
+        return b, Reading
+
+    def test_a_music_folder_that_cannot_be_reached_still_opens_the_player(self):
+        """A saved music folder that cannot be made (a drive not plugged in) raised in Backend(), and launched from the
+        menu the player never opened. It opens on another folder, and the footer and the folder's line say so; REFRESH
+        once the folder is back goes back to it."""
+        import json
+        import shutil
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer.player.backend import Backend
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("BITCOMPOSER_MUSIC_DIR", None)                  # which would win over the saved folder
+        blocker = os.path.join(self.tmp.name, "unplugged")
+        open(blocker, "w").close()
+        os.makedirs(os.path.dirname(engine.state_file()), exist_ok=True)
+        with open(engine.state_file(), "w") as fh:
+            json.dump({"music_dir": os.path.join(blocker, "Music")}, fh)
+        default = Path(self.tmp.name) / "default"
+        with mock.patch.object(engine, "default_music_dir", lambda: default):
+            b = Backend(quiet=True, output_kind="null")
+        self.addCleanup(shutil.rmtree, self.tmp.name, True)           # last: the shutdown saves into it after tearDown removed it
+        self.addCleanup(b.shutdown)
+        self.assertEqual(b.player.music_dir, default)
+        self.assertIn("cannot reach", b.notice)
+        self.assertTrue(b.state["unreachableDir"].endswith(os.path.join("unplugged", "Music")))
+        warnings = []
+        eng, win = self._window(b, warnings)
+        line = _item(win, "musicDirLine")
+        self.assertIn("in place of " + b.state["unreachableDir"] + ", which cannot be reached", line.property("text"))
+        os.remove(blocker)
+        b.rescan()
+        self.pump(0.2)
+        self.assertEqual(b.state["unreachableDir"], "")
+        self.assertNotIn("in place of", line.property("text"))
+        self.assertIn("is back", b.notice)
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_an_import_s_progress_leaves_the_vocabularies_and_the_packs_alone(self):
+        """An import's progress has a signal of its own. On packsChanged, every progress line had the window read every
+        vocabulary again (each pack file parsed several times) and build LIBRARY's panels anew, which wiped a name being
+        typed into RENAME. The packs changing still does both."""
+        from types import SimpleNamespace
+        from bitcomposer.translate import pack
+        b, Reading = self._a_game()
+        warnings = []
+        eng, win = self._window(b, warnings, 1100, 900)
+        win.show()
+        win.setProperty("tab", 2)
+        win.setProperty("packRenaming", "test_quest")
+        self.pump(0.3)
+        _item(win, "renameField:test_quest").setProperty("text", "half typed")
+        before = Reading.reads
+        b._import_state = dict(b._import_state, busy=True, name="next_game")   # as import_from leaves it, with no worker
+        b._import_stage(pack.READING)
+        for i in range(1, 21):
+            b._import_progress(i, 20)
+            self.pump(0.02)
+        self.assertEqual(Reading.reads, before)                            # 21 more on packsChanged: one a line
+        self.assertEqual(_item(win, "importCount").property("text"), "20 of 20 songs")   # the progress still shows
+        self.assertEqual(_item(win, "renameField:test_quest").property("text"), "half typed")
+        b._import = SimpleNamespace(songs=20)
+        b._import_done("next_game", "")                                    # the import's end: the packs are read again
+        self.pump(0.2)
+        self.assertGreater(Reading.reads, before)
+        self.assertFalse(_item(win, "importBar").property("visible"))
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_renaming_a_pack_keeps_what_used_it(self):
+        """RENAME leaves WRITTEN FROM, PLAYED ON and SOUNDS on the pack under its new name. The packs change inside the
+        rename, and their handlers had put WRITTEN FROM back to the default and closed the pack in SOUNDS before SAVE's
+        handler looked at them."""
+        import json
+        from PySide6.QtQml import QQmlExpression
+        from bitcomposer.packs import packfile
+        b, _ = self._a_game()
+        self.addCleanup(packfile.unload, "new_quest")
+        warnings = []
+        eng, win = self._window(b, warnings, 1100, 900)
+        win.show()
+        QQmlExpression(eng.rootContext(), win, 'writeFrom("pack:test_quest")').evaluate()
+        win.setProperty("packOpen", "test_quest")
+        win.setProperty("tab", 2)
+        win.setProperty("packRenaming", "test_quest")
+        self.pump(0.3)
+        heard = lambda: tuple(win.property(k) for k in ("settVocabulary", "settSound", "packOpen"))   # noqa: E731
+        self.assertEqual(heard(), ("pack:test_quest", "test_quest", "test_quest"))
+        _item(win, "renameField:test_quest").setProperty("text", "New_Quest ")
+        _click(self, win, _item(win, "renameSave:test_quest"))
+        self.pump(0.3)
+        self.assertEqual([p["name"] for p in b.packs], ["new_quest"])
+        self.assertEqual(heard(), ("pack:new_quest", "new_quest", "new_quest"))
+        flags = b.autoFlags()
+        self.assertIn("--vocabulary pack:new_quest", flags)
+        self.assertIn(os.path.join("new_quest", "pack.json"), flags)
+        self.assertEqual(json.loads(b.loadUi())["settVocabulary"], "pack:new_quest")
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_a_saved_vocabulary_that_is_gone_falls_back_to_the_default(self):
+        """A game's vocabulary saved as WRITTEN FROM and gone by the next start (deleted, renamed outside the player)
+        stayed chosen: every GENERATE and AUTO failed on it. It falls back to the default at start, saved so, AUTO's
+        settings too, and says nothing; one that is there stays."""
+        import json
+        b, _ = self._a_game()
+        warnings = []
+        b.saveUi(json.dumps({"savedRev": 1, "settVocabulary": "pack:deleted_game", "settSound": "random"}))
+        b.player.set_auto_generate(False, "--vocabulary pack:deleted_game --carry-theme --band-returns")
+        eng, win = self._window(b, warnings)
+        self.pump(0.2)
+        self.assertEqual(win.property("settVocabulary"), "default")
+        self.assertEqual(json.loads(b.loadUi())["settVocabulary"], "default")
+        self.assertNotIn("--vocabulary", b.autoFlags())
+        with open(engine.state_file()) as fh:
+            self.assertNotIn("--vocabulary", json.load(fh)["auto_generate_settings"])
+        win.close()
+        del eng, win
+        b.saveUi(json.dumps({"savedRev": 1, "settVocabulary": "pack:test_quest", "settSound": "random"}))
+        eng, win = self._window(b, warnings)
+        self.pump(0.2)
+        self.assertEqual(win.property("settVocabulary"), "pack:test_quest")
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_the_update_download_has_a_way_out(self):
+        """The Windows build's update screen while it downloads the installer: STOP ends the download and CLOSE then
+        leaves the screen. It had no button while it ran and closeUpdate refused, so a stalled download held the
+        window until the player was quit from the tray."""
+        from unittest import mock
+        from bitcomposer.player import update as u
+        b, warnings = self.b, []
+        with mock.patch.object(u, "install_kind", lambda: "frozen"):
+            eng, win = self._window(b, warnings, 1100, 900)
+            win.show()
+            b.offer({"version": "9.9.9", "tag": "v9.9.9", "page": "p", "installer": "https://example.invalid/setup.exe"})
+            b.applyUpdate()
+            self.pump(0.3)
+            stop_button = _item(win, "updateStop")
+            self.assertFalse(stop_button.property("visible"))           # asking first: LATER and UPDATE NOW
+
+            def fake(rel, report, restart=None, stop=None):
+                report("downloading", 0.0)
+                report("download stopped; the player is unchanged" if stop.wait(10) else "never stopped", None)
+                return False
+            with mock.patch.object(u, "apply_update", fake):
+                b.confirmUpdate()
+                self.assertTrue(self.pump(3, lambda: b.updateLog == ["downloading"]))
+                self.assertEqual(b.updateState, "running")
+                self.assertTrue(stop_button.property("visible"))
+                b.closeUpdate()                                            # no way out but STOP while it runs
+                self.assertEqual(b.updateState, "running")
+                _click(self, win, stop_button)
+                self.assertTrue(self.pump(3, lambda: b.updateState == "failed"))
+            self.assertEqual(b.updateLog[-1], "download stopped; the player is unchanged")
+            self.assertFalse(stop_button.property("visible"))
+            b.closeUpdate()
+            self.pump(0.2)
+            self.assertEqual(b.updateState, "")
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
 
 class DesktopEntry(unittest.TestCase):
     """The Linux app-menu entry: the first launch of an installed player
@@ -1487,6 +1993,23 @@ class DesktopEntry(unittest.TestCase):
         with unittest.mock.patch.object(sys, "argv", ["-m"]):    # a checkout run cannot be started at login
             self.assertFalse(autostart.supported())
             self.assertNotEqual(autostart.set_enabled(True), "")
+
+    def test_install_desktop_needs_an_installed_copy(self):
+        """--install-desktop writes the entry for an installed player, and from a checkout says why it does not: the
+        entry it wrote there quoted `python -m bitcomposer.player` whole, as one program's path, which no menu can
+        start, and it reported success."""
+        import contextlib
+        import io
+        from bitcomposer.player import window
+        with unittest.mock.patch.object(self.d, "announce_icons", lambda: None):
+            with unittest.mock.patch.object(sys, "argv", ["-m"]), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(window.install_desktop(), 1)
+            self.assertFalse(os.path.exists(self.entry))
+            self.assertIn("installed copy", out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(window.install_desktop(), 0)
+            self.assertIn(f"Exec={self.exe}\n", self.read())
+            self.assertIn(f"runs {self.exe}", out.getvalue())
 
     def test_site_icon_is_the_app_icon(self):
         """docs/ is all GitHub Pages serves, so the site keeps a copy of the tile."""

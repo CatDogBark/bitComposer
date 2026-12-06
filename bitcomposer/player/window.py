@@ -54,8 +54,15 @@ def install_desktop() -> int:
     if not sys.platform.startswith("linux"):
         print("desktop entries are a Linux thing; on Windows the installer makes the Start menu entry")
         return 1
-    cmd = desktop.launch_command() or f"{sys.executable} -m bitcomposer.player"
-    entry = desktop.write_entry(f'"{cmd}"' if " " in cmd else cmd)
+    # Only an installed copy gets an entry, as at a first launch (desktop.ensure_entry) and for start at login: a menu
+    # starts a program, not `python -m` in a checkout's folder. The entry once written for one quoted the whole command
+    # line as one program's path, which the menu could not start, and said it was written.
+    cmd = desktop.launch_command()
+    if cmd is None:
+        print("the app-menu entry is for an installed copy (pipx install bitcomposer, then bitcomposer-player "
+              "--install-desktop); a checkout run as python -m bitcomposer.player cannot be started from a menu")
+        return 1
+    entry = desktop.write_entry(desktop._quote(cmd))
     desktop.announce_icons()
     print(f"wrote {entry} (runs {cmd})")
     return 0
