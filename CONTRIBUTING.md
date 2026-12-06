@@ -111,7 +111,7 @@ the signing environment, and only those release tags the PyPI one.
 | `bitcomposer/pattern.py`, `it_format.py` | channel layout, note writing, echo planning; the `.it` writer |
 | `bitcomposer/cli.py` | the command line; its parser is also the player's list of compose settings |
 | `bitcomposer/player/` | the player: `engine.py` (playlist, playback, auto-generate, the prune and KEEP, voice previews), the Qt window (`qml/Main.qml`, `backend.py`, `app.py`; the LIBRARY and SOUNDS screens are in them), `openmpt.py` and `audio.py` (libopenmpt and the sound output), `level.py` (the one level every song plays at, measured from its audio), `mpris.py` and `mediakeys_win.py` (media keys), `autostart.py`, `desktop.py` (the Linux menu entry), `update.py` (the release check, CANDIDATES, UPDATE and GET THE EMULATOR) |
-| `tools/analyze.py` | measures written files (the regression harness behind the tests) |
+| `tools/analyze.py` | measures Classic's songs from the files on disk, on Classic's channel layout (the harness behind Classic's tests, `tests/classic_support.py`); it does not measure a written song |
 | `tools/spc_check.py` | measures SPC-to-IT conversions against the emulator, voice by voice; sweeps a folder of SPC files and reports by music driver |
 | `tools/make_logo.py` | writes the README logo from the icon and the bundled font |
 | `tools/windows/` | the Windows build: PyInstaller launchers (`launch_player.py` is also IMPORT's worker, started with `library.WORKER`), the icon and version-details makers, the Inno Setup installer and its privacy page |
@@ -122,15 +122,39 @@ A pack can also be a pack file, with no code at all (`docs/PACKS.md`). A habit o
 composer starts reading must be added to `packs/packfile.py` too, or pack files cannot carry it;
 the round-trip test in `tests/test_packfile.py` fails until it is.
 
-Adding a built-in pack: its module in `bitcomposer/packs/`, registered in
-`packs/__init__.py` (the import, `_MODULES` and `PACKS`); its name in the
-CLI's `--sound` and `--pack` choices (`cli.py`); and in the player's
-`builtinSounds` list in `bitcomposer/player/qml/Main.qml` (Classic's SOUND
-row; the packs on this machine have a row of their own, YOUR GAMES, shown
-for written songs only: Classic plays its own sounds), where
-the mixer's voice labels also drop each pack's voice-name prefix (`ffvi_`,
-`mmx_`, ...) by one pattern near the top of the file. The random sound
-draw picks a new pack up by itself.
+Adding a built-in pack, a sound set a written song can play on (Classic
+never sees it: it plays its own copies of its sounds, in
+`bitcomposer/classic/`):
+
+- its module in `bitcomposer/packs/`, as the four styled sets have theirs:
+  the voices (`PRESETS`, `RELEASE`, and `ENVELOPES` where a voice is played
+  with an SNES chip envelope of its own), `RANGES` for every pitched voice
+  the pools name (a voice without one has no profile, `packs.profile`, and
+  the writer cannot fit it to a part's register and speed), and `PACK`, its
+  table in the shape `docs/PACKS.md` gives a pack file (palette, label,
+  voices by role, habits, trims). A written song takes its voices from the
+  pools by role and the kit, and reads the habits only for the echo, where
+  the vocabulary has no echo word;
+- registered in `packs/__init__.py` (the import, `_MODULES` and `PACKS`);
+- its name in `written.SOUND_SETS`, the sets a written song may play on:
+  `written.sound_set` turns any other name into bitComposer's own (`bit`),
+  so without it `--pack NAME` plays on `bit` and says nothing;
+- its name in the CLI's `--pack` choices (`cli.py`), and in the list of
+  sets `--vocabulary`'s help gives;
+- its name in `tests/test_written.py`'s test that every built-in voice has
+  a profile, which names the sets it checks. `tests/test_packfile.py`
+  reads every built-in pack back through the pack file format without
+  being told.
+
+Not in `--sound` or the player's `builtinSounds`
+(`bitcomposer/player/qml/Main.qml`): those are Classic's lists, and Classic
+refuses a sound it does not have. The player offers a written song
+bitComposer's own voices or a game read on this machine, never a styled
+set, so a new set is played from the command line (`--pack NAME`), as
+`ffvi`, `mana`, `evermore` and `megamanx` are. Nothing draws it at random:
+`--pack random`, the default, is not a draw, and a written song given no
+set plays on `bit` (or, written from one of your games, on that game's
+samples).
 
 The byte-identical check, on one version, before and after the change:
 written songs, as the player performs them and bare (without `--classic`
@@ -336,5 +360,5 @@ installer from a Windows build.
 A pre-release tag (`v1.0.0rc1`) goes through the same path. PyPI lists it
 as a pre-release that `pip` and `pipx` only install by exact version, so it
 proves the pipeline without becoming anyone's default. UPDATE offers it to
-a player on a candidate, and to a release player whose SET → PLAYER →
-CANDIDATES is on.
+a player on a candidate, and to a release player whose SET → CANDIDATES
+is on.

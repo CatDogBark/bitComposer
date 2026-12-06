@@ -1,5 +1,5 @@
 """The generator against a game (stage 4 of docs/TRANSLATOR.md): the
-harmony and rhythm counts (vocab.py, rhythm.py) of songs composed with a
+harmony and rhythm counts (vocab.py, the rhythm package) of songs composed with a
 pack, beside the game's own from the readings database, side by side.
 
     python -m bitcomposer.translate.against --against PACK ... [--db PATH] [--game NAME]
@@ -321,7 +321,8 @@ def table(columns: dict, top: int = 8) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m bitcomposer.translate.against", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--db", help="the readings database (default: ~/.local/share/bitcomposer/readings.db)")
+    ap.add_argument("--db", help="the readings database (default: readings.db in the data folder: BITCOMPOSER_DATA_DIR, "
+                                 "else bitcomposer under XDG_DATA_HOME or ~/.local/share, bitComposer under LOCALAPPDATA on Windows)")
     ap.add_argument("--game", help="only this game's songs (the songs table's game)")
     ap.add_argument("--against", action="append", default=[], metavar="PACK", required=True,
                     help="one of Classic's own sounds, by name; more than one allowed")

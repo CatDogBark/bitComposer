@@ -42,9 +42,11 @@ SECONDS = 60.0
 
 
 def lufs(path: str, seconds: float = SECONDS) -> float | None:
-    """A module's K-weighted integrated loudness over its first `seconds` (ffmpeg's ebur128), or None."""
+    """A module's K-weighted integrated loudness over its first `seconds` (ffmpeg's ebur128), or None. ffmpeg's report,
+    which prints the module's metadata too, is read as UTF-8 whatever the machine's locale, a byte that is not replaced
+    rather than raised on: the number read is ASCII."""
     o = subprocess.run(["ffmpeg", "-nostats", "-t", str(seconds), "-i", path, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-                       capture_output=True, text=True).stderr
+                       capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
     m = re.search(r"I:\s+(-?[\d.]+) LUFS", o)
     return float(m.group(1)) if m else None
 
@@ -142,6 +144,19 @@ def _render(job):
         return "error", str(e)
 
 
+def find_spc(spc_folder: str, file: str | None, folder: str | None = None) -> str | None:
+    """A song's SPC file under `spc_folder`, by the name the readings keep (`file`), taken as it is: a glob of the bare
+    name read a `[` or `*` in it as a pattern, found nothing for "Battle [Boss].spc", and the song was skipped. Of the
+    files of that name (in `spc_folder` or a folder under it), the one in a folder named as the song's own (the readings'
+    `folder`), where there is one: a root of several games may hold another game's song of the same name. The first in
+    sorted order; None where there is none."""
+    if not file:
+        return None
+    found = sorted(glob.glob(os.path.join(glob.escape(spc_folder), "**", glob.escape(os.path.basename(file))), recursive=True))
+    own = [p for p in found if folder and os.path.basename(os.path.dirname(p)) == folder]
+    return (own or found or [None])[0]
+
+
 def run(db, game: str, spc_folder: str, window: float = LEAD_WINDOW, dry_run: bool = False, out_dir: str | None = None, say=print,
         progress=None, workers: int | None = None) -> dict:
     """The pass over a game's songs: render, decide, store. Returns {sid: (title, why, plan)}. The songs are rendered
@@ -149,16 +164,15 @@ def run(db, game: str, spc_folder: str, window: float = LEAD_WINDOW, dry_run: bo
     stored here in the readings' order, so the pass gives the same readings on any number of them.
     progress(done, total) after each song."""
     songs, _ = rhythm.load(db, game)
-    files = {r[0]: r[1] for r in db.execute("SELECT id, file FROM songs WHERE game = ?", (game,)).fetchall()}
+    files = {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, file, folder FROM songs WHERE game = ?", (game,)).fetchall()}
     result = {}
     keep = out_dir is not None
     work = out_dir or tempfile.mkdtemp(prefix="bitcomposer-lead-")
     os.makedirs(work, exist_ok=True)
     jobs = []                                               # a song's render, or None without its SPC file
     for s in songs:
-        f = files.get(s.sid)
-        found = glob.glob(os.path.join(spc_folder, "**", os.path.basename(f or "")), recursive=True) if f else []
-        jobs.append((found[0], _Voices(s), work, keep) if found else None)
+        found = find_spc(spc_folder, *files.get(s.sid, (None, None)))
+        jobs.append((found, _Voices(s), work, keep) if found else None)
     todo = [j for j in jobs if j]
     count = min(workers or max(1, (os.cpu_count() or 2) - 1), len(todo))
 

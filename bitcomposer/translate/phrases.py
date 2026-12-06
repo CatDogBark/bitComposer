@@ -937,7 +937,7 @@ def marked(path: str) -> dict:
     time, turned to seconds on those; set 2's are in seconds; set 1b's,
     marked again at the scale of sections, are the section level; a song
     whose parts were marked unsure is left out."""
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         heard_ = json.load(fh)
     out = {}
     for key, h in heard_.items():
@@ -1010,7 +1010,8 @@ def heard(db, path: str) -> tuple[list[str], list[Song], list[Song]]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m bitcomposer.translate.phrases", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--db", help="the readings database (default: ~/.local/share/bitcomposer/readings.db)")
+    ap.add_argument("--db", help="the readings database (default: readings.db in the data folder: BITCOMPOSER_DATA_DIR, "
+                                 "else bitcomposer under XDG_DATA_HOME or ~/.local/share, bitComposer under LOCALAPPDATA on Windows)")
     ap.add_argument("--game", help="only this game's songs (the songs table's game)")
     ap.add_argument("--top", type=int, default=10, help="rows of each progressions table (default 10)")
     ap.add_argument("--games", action="store_true", help="each game's headline numbers, their spread and what explains them")

@@ -50,29 +50,29 @@ def pack_name(name: str) -> str | None:
     return name[len(PACK_PREFIX):] if name.startswith(PACK_PREFIX) else None
 
 
-def _tabled_packs() -> dict[str, dict]:
-    """{pack name: its pack file's data} for the packs in the library that carry tables."""
+def _tabled_packs(faults: list | None = None) -> dict[str, dict]:
+    """{pack name: its pack file's data} for the packs in the library that carry tables, each pack file read once (a
+    pack whose pack file is broken is left out, and said in `faults`: library.read_packs)."""
     from ..packs import library, packfile
     out = {}
     try:
-        for p in library.listing():
-            try:
-                data = json.loads(Path(p["path"]).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
+        for folder, data in library.read_packs(faults):
             if isinstance(data.get(packfile.TABLES), dict) and data[packfile.TABLES].get("tables"):
-                out[p["name"]] = data
+                out[folder.name] = data
     except OSError:
         pass
     return out
 
 
-def names() -> list[str]:
-    """Every vocabulary on this machine: the shipped ones, the library's where it exists, each tabled pack's."""
+def names(faults: list | None = None, tabled: dict | None = None) -> list[str]:
+    """Every vocabulary on this machine: the shipped ones, the library's where it exists, each tabled pack's.
+    `faults`: a line for each library pack left out as broken. `tabled`, here and below: the library's tabled packs
+    as _tabled_packs read them, for a caller asking several things at once (otherwise every pack file is read
+    again, megabytes of tables each for an imported game)."""
     out = shipped()
     if library_path().is_file():
         out.append(LIBRARY)
-    out += [PACK_PREFIX + n for n in sorted(_tabled_packs())]
+    out += [PACK_PREFIX + n for n in sorted(_tabled_packs(faults) if tabled is None else tabled)]
     return out
 
 
@@ -84,7 +84,7 @@ def path(name: str) -> str:
     return p
 
 
-def raw(name: str) -> dict:
+def raw(name: str, tabled: dict | None = None) -> dict:
     """The vocabulary as written: {"source": {...}, "tables": {name: entry}}."""
     if name in shipped():
         if name not in _shipped:
@@ -98,37 +98,37 @@ def raw(name: str) -> dict:
     pn = pack_name(name)
     if pn:
         from ..packs import packfile
-        packs = _tabled_packs()
+        packs = _tabled_packs() if tabled is None else tabled
         if pn not in packs:
             raise KeyError(f"no imported pack {pn!r} with tables")
         return packs[pn][packfile.TABLES]
-    raise KeyError(f"no vocabulary {name!r} (have {', '.join(names())})")
+    raise KeyError(f"no vocabulary {name!r} (have {', '.join(names(tabled=tabled))})")
 
 
-def source(name: str) -> dict:
-    return dict(raw(name).get("source") or {})
+def source(name: str, tabled: dict | None = None) -> dict:
+    return dict(raw(name, tabled).get("source") or {})
 
 
-def songs(name: str) -> int:
+def songs(name: str, tabled: dict | None = None) -> int:
     """How many songs the vocabulary was fitted on."""
-    return int(source(name).get("songs") or 0)
+    return int(source(name, tabled).get("songs") or 0)
 
 
-def label(name: str) -> str:
+def label(name: str, tabled: dict | None = None) -> str:
     """What the vocabulary is called in a song's message and the window."""
     if name == LIBRARY:
         return "your library"
     pn = pack_name(name)
     if pn:
-        data = _tabled_packs().get(pn) or {}
+        data = (_tabled_packs() if tabled is None else tabled).get(pn) or {}
         return data.get("label") or pn
-    s = source(name)
+    s = source(name, tabled)
     return s.get("label") or s.get("game") or name
 
 
-def ready(name: str) -> bool:
+def ready(name: str, tabled: dict | None = None) -> bool:
     """Whether the window offers it: a shipped vocabulary always, a fitted one with MIN_SONGS songs behind it."""
-    return name in shipped() or songs(name) >= MIN_SONGS
+    return name in shipped() or songs(name, tabled) >= MIN_SONGS
 
 
 def load(name: str) -> dict:
@@ -138,13 +138,15 @@ def load(name: str) -> dict:
 
 
 def listing() -> list[dict]:
-    """[{name, label, songs, ready, kind}] for the window and the command line."""
+    """[{name, label, songs, ready, kind}] for the window and the command line, each library pack read once for the
+    whole list (it had been read again for each name and for each of its facts)."""
+    tabled = _tabled_packs()
     out = []
-    for n in names():
+    for n in names(tabled=tabled):
         kind = "shipped" if n in shipped() else "library" if n == LIBRARY else "pack"
         try:
-            out.append({"name": n, "label": label(n), "songs": songs(n), "ready": ready(n), "kind": kind})
-        except (KeyError, OSError, ValueError):
+            out.append({"name": n, "label": label(n, tabled), "songs": songs(n, tabled), "ready": ready(n, tabled), "kind": kind})
+        except (KeyError, OSError, TypeError, ValueError):                # TypeError: a song count that is no number
             continue
     return out
 

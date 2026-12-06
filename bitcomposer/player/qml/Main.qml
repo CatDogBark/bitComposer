@@ -227,6 +227,18 @@ ApplicationWindow {
         if (!root._loading && builtinSounds.indexOf(root.settSound) < 0 && !isLibraryPack(root.settSound)) root.settSound = "random"
         if (root.packOpen !== "" && !isLibraryPack(root.packOpen)) root.packOpen = ""
     }
+    // RENAME's SAVE: what used the pack's old name goes with it to the new one. Run here, not in the pack's panel: the
+    // packs change inside backend.renamePack and the panel is made anew, so the panel's code after the call found no
+    // `root` (a ReferenceError), and by then the handlers above had closed the pack in SOUNDS, PLAYED ON had gone back
+    // to random and WRITTEN FROM to the default.
+    function renamePackTo(old, n) {
+        var used = root.settSound === old, opened = root.packOpen === old, writing = root.settVocabulary === "pack:" + old
+        backend.renamePack(old, n)
+        if (!isLibraryPack(n)) return                    // refused (the name taken, or not a pack's name): the footer says why
+        if (opened) root.packOpen = n
+        if (used) root.settSound = n
+        if (writing && vocabularyOptions.indexOf("pack:" + n) >= 0) root.settVocabulary = "pack:" + n
+    }
     function pickVoice(pack, voice, part) {
         root.packVoice = voice
         root.packVoicePart = part
@@ -437,7 +449,7 @@ ApplicationWindow {
         backend.saveUi(JSON.stringify(o))
     }
     function _load() {
-        var s = backend.loadUi()
+        var s = backend.loadUi(), gone = false
         if (s) {
             try {
                 var o = JSON.parse(s)
@@ -447,9 +459,14 @@ ApplicationWindow {
                 if (o.savedRev === undefined && root.settGenerator !== "classic" && soundsWith(root.settVocabulary) !== "" && !isLibraryPack(root.settSound))
                     root.settSound = soundsWith(root.settVocabulary)
                 root.savedRev = 1
+                // A game's vocabulary deleted or renamed since (outside the player, or with it closed): the default, as
+                // onVocabularyOptionsChanged does while the window is open. Kept, every GENERATE and AUTO failed on it.
+                gone = root.settVocabulary !== "default" && vocabularyOptions.indexOf(root.settVocabulary) < 0
+                if (gone) root.settVocabulary = "default"
             } catch (e) {}
         }
         root._loading = false
+        if (gone) { backend.setAutoFlags(_buildSettingsFlags().trim()); root._save() }   // and saved so, AUTO's flags too
     }
 
     function applyPreset(name) {
@@ -1388,9 +1405,11 @@ ApplicationWindow {
                                 PButton { small: true; text: "FOLDER"; onClicked: backend.chooseFolder() }
                             }
                             Text {
+                                objectName: "musicDirLine"
                                 Layout.fillWidth: true
-                                text: root.shortDir() + "  ↗"
-                                color: dirMouse.containsMouse ? root.accentPink : root.dimText
+                                // the folder in use; where it stands in for the one chosen (a drive not plugged in), says so
+                                text: root.shortDir() + (backend.state.unreachableDir ? "  in place of " + backend.state.unreachableDir + ", which cannot be reached" : "") + "  ↗"
+                                color: dirMouse.containsMouse ? root.accentPink : backend.state.unreachableDir ? root.warn : root.dimText
                                 font.family: root.mono; font.pixelSize: Math.round(9 * root.ui); elide: Text.ElideMiddle
                                 MouseArea { id: dirMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openMusicDir() }
                             }
@@ -1794,6 +1813,7 @@ ApplicationWindow {
                                     spacing: Math.round(8 * root.ui)
                                     TextField {
                                         id: renameField
+                                        objectName: "renameField:" + packItem.p.name
                                         Layout.fillWidth: true
                                         text: packItem.p.name
                                         maximumLength: 24
@@ -1806,17 +1826,12 @@ ApplicationWindow {
                                     }
                                     PButton {
                                         id: saveRename
+                                        objectName: "renameSave:" + packItem.p.name
                                         small: true; text: "SAVE"
                                         onClicked: {
                                             var n = renameField.text.trim().toLowerCase(), old = packItem.p.name
-                                            var used = root.settSound === old
                                             root.packRenaming = ""
-                                            if (n === old) return
-                                            backend.renamePack(old, n)
-                                            if (root.isLibraryPack(n)) {
-                                                if (root.packOpen === old) root.packOpen = n
-                                                if (used) root.settSound = n
-                                            }
+                                            if (n !== old) root.renamePackTo(old, n)    // last: this panel is made anew inside it
                                         }
                                     }
                                     PButton { small: true; text: "CANCEL"; onClicked: root.packRenaming = "" }
@@ -2057,6 +2072,8 @@ ApplicationWindow {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: Math.round(10 * root.ui)
+                // The way out of a download (the Windows build's installer): STOP, then CLOSE. pipx runs to its end.
+                PButton { objectName: "updateStop"; visible: backend.updateState === "running" && backend.updateKind === "frozen"; text: "STOP"; onClicked: backend.stopUpdate() }
                 PButton { visible: backend.updateState === "confirm" || backend.updateState === "failed"; text: backend.updateState === "failed" ? "CLOSE" : "LATER"; onClicked: backend.closeUpdate() }
                 PButton { visible: backend.updateState === "failed" || (backend.updateState === "confirm" && backend.updateKind === "other"); text: root.gettingEmulator ? "BUILDING IT" : "RELEASE PAGE"; onClicked: backend.openReleasePage() }
                 PButton { objectName: "updateNow"; visible: backend.updateState === "confirm" && backend.updateKind !== "other"; text: root.gettingEmulator ? "GET IT" : "UPDATE NOW"; hot: true; onClicked: backend.confirmUpdate() }

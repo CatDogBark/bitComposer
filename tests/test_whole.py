@@ -5953,7 +5953,7 @@ class NewTablesTests(unittest.TestCase):
             self.skipTest("the drums left out of this seed's textures")
         self.assertEqual(p.extras["drums"]["kit_holds"], {"K": 0.5, "o": 0.25})                 # the snare's slot carries a note and no hold
         self.assertEqual(p.extras["drums"]["kit_pitches"], {"S": 56, "o": 62})
-        self.assertEqual(p.extras["drums"]["kit_rates"], {"K": 48})                              # the kick's slot: the chip's rate, an octave under
+        self.assertEqual(p.extras["drums"]["kit_rates"], {"K": 48})                              # the kick's slot: the SNES chip's rate, an octave under
         self.assertEqual(whole.kit_piece_rate(p, "kick"), 48); self.assertIsNone(whole.kit_piece_rate(p, "rim"))
         self.assertEqual(whole.kit_piece_hold(p, "kick"), 0.5)
         self.assertEqual(whole.kit_piece_hold(p, "rim"), 0.25)                                    # the "o" slot's sample
@@ -6165,7 +6165,7 @@ class NewTablesTests(unittest.TestCase):
                 self.assertAlmostEqual(q.ceilings[role], top, places=2)
 
     def test_the_echo_is_the_games_own_drawn_on_its_own_stream(self):
-        """Round 70: with an `echo` word the written song's echo is the counted triple (volume of full, delay as the chip's
+        """Round 70: with an `echo` word the written song's echo is the counted triple (volume of full, delay as the SNES chip's
         nearest step, feedback) with the parts that send and the parts that stay dry, drawn once on the song's own echo
         stream (whole:SEED:echo), in place of score.ECHO_WET 0.4 and the generator's delay names; a part the word's song
         lacked keeps the writer's old rule (the upper parts send); a word whose song sent nothing leaves the song dry;
@@ -6187,7 +6187,7 @@ class NewTablesTests(unittest.TestCase):
         self.assertEqual(whole.echo_word({"echo": tables.Table(("part",), "echo", votes=tables.SHARES).fit([unit("0.00:0:0.00:-:bass+melody", i) for i in range(3)])},
                                          whole.plan({}, 1, "g"), random.Random(1)), None)         # the song sent nothing: dry
         self.assertEqual(whole.echo_word({"echo": tables.Table(("part",), "echo", votes=tables.SHARES).fit([unit("0.20:250:0.78:melody:-", i) for i in range(3)])},
-                                         whole.plan({}, 1, "g"), random.Random(1))["seconds"], 15 * 0.016)   # the chip's longest step
+                                         whole.plan({}, 1, "g"), random.Random(1))["seconds"], 15 * 0.016)   # the SNES chip's longest step
         self.assertIsNone(whole.echo_word({}, p, random.Random(1)))
         out = whole.compose({"echo": t}, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False)
         self.assertEqual(out["echo"]["word"], "0.20:80:0.78:bass+melody:accompaniment+drums")

@@ -50,7 +50,9 @@ most common one (its ostinato), since a table that predicted well by
 playing the mode would make every song the same. A draw returns from the
 whole distribution with a seed, never the mode.
 
-    python -m bitcomposer.translate.tables rhythm|values [--db PATH] [--split game|song] [--votes songs|shares] [--floor none|cells]
+    python -m bitcomposer.translate.tables TABLE [--db PATH] [--split game|song] [--votes songs|shares] [--floor none|cells]
+
+TABLE is one of the tables in SPECS (--help lists them).
 """
 import argparse
 import hashlib
@@ -272,6 +274,10 @@ class Table:
             return self.floor.draw(values or {}, rng)
         if "" not in self._dist:
             self._dist[""] = sorted(self.vocabulary)
+        # No outcome at all: a table fitted from no units, said so where random.choice's IndexError said nothing. A table
+        # with units always knows an outcome, so the test draws nothing and its draws are as they were.
+        if not self._dist[""]:
+            raise ValueError(f"table {self.name or '(unnamed)'}: fitted from no units, there is nothing to draw")
         return rng.choice(self._dist[""])
 
     def entries(self) -> int:

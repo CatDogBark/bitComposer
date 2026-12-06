@@ -26,7 +26,7 @@ class Reading:
     chords: list = field(default_factory=list)
     form: form_mod.Form | None = None   # its parts and loop
     measures: dict = field(default_factory=dict)   # the yardsticks it shares with the generator's songs
-    echo: dict = field(default_factory=dict)       # the song's echo as the chip had it at key-on (echo_of_notes): volume, delay_ms, feedback,
+    echo: dict = field(default_factory=dict)       # the song's echo as the SNES chip had it at key-on (echo_of_notes): volume, delay_ms, feedback,
                                                    # and each voice's share of notes that send (voice_N); kept as features of source "echo"
     vibrato: dict = field(default_factory=dict)    # each voice's vibrato on its held notes (vibrato_of_notes, round 72); features of source "vibrato"
 
@@ -148,7 +148,7 @@ def echo_of_notes(notes, sample_keys: dict | None = None) -> dict:
     {"volume": the echo volume of full (EVOL, the louder side's magnitude, the median over the notes that send),
     "delay_ms": the delay (EDL x 16 ms, the most common), "feedback": the feedback's magnitude (EFB, the median), and
     "voice_N": each voice's share of its notes that send (EON with echo writes on and a delay), and since round 82
-    "sample_K": each sample's, K its key (`sample_keys`: the chip's source number -> the sample's key, the BRR hash the
+    "sample_K": each sample's, K its key (`sample_keys`: the SNES chip's source number -> the sample's key, the BRR hash the
     readings key notes by; the source number itself without), as the game toggles a channel's echo note by note (Wild
     West's channel 4 holds its hat dry and its pitched blip wet)}; the three zero where no note sends. FFVI's echo volume is 0.20 of full in 70 of its 82 songs (round 69: quartiles 0.20..0.20), its
     delay 80 ms in every one, its feedback 0.78 at the median (0.55..0.78); the written songs sent at score.ECHO_WET
@@ -181,7 +181,7 @@ def manifest(folder: str) -> dict:
     path = os.path.join(parent, "drivers.json")
     if not os.path.exists(path):
         return {}
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:      # JSON is UTF-8: Windows' cp1252 cannot decode a composer's ō
         entry = json.load(fh).get(name, {})
     return entry if isinstance(entry, dict) else {"driver": entry}
 

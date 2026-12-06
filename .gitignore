@@ -9,6 +9,9 @@ build/
 output/
 *.it
 *.wav
+# SPC files and readings databases are the games' music and never committed.
+*.spc
+*.db
 
 # The listening page ships real modules; everything else stays ignored.
 !docs/tracks/*.it
