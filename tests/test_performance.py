@@ -62,12 +62,11 @@ class PerformanceTests(unittest.TestCase):
                 echoes.append(info["echo"])
                 self.assertRegex(info["echo"], r"^\d+ ms$")
             vib += info["vibrato"]
-            voices = set()
-            for role in performance.VIBRATO_PARTS:
-                if role in out["first"] if "first" in out else False:
-                    voices.update(range(out["first"][role], out["first"][role] + plan.voices.get(role, 1)))
+            first = whole.voice_map(plan, out["written"])           # each part's first voice in the score
+            voices = {v for role in performance.VIBRATO_PARTS if role in first for v in range(first[role], first[role] + plan.voices.get(role, 1))}
             for n in score.notes:
                 if n.bends:
+                    self.assertIn(n.voice, voices, seed)                # the tune's and the counter-line's voices, no other part's
                     self.assertGreaterEqual(n.end - n.start, performance.VIBRATO_HOLD)
                     for _, p in n.bends:
                         self.assertLessEqual(abs(1200 * math.log2(p / n.pitch)), 100.0)   # within a semitone (the word's depth, round 72)

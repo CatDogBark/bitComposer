@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 from .packfile import KIT, POOLS, TABLES, PackError, check_name, check_voices, parse, stays_inside, unload, _NAME
@@ -270,19 +271,29 @@ def export(name: str, dest) -> Path:
 
 def _unzip(src: Path, into: Path) -> Path:
     """An exported pack's files (plain names, nothing outside the zip), and
-    the folder its pack file is in (the zip's top, or one folder down)."""
-    with zipfile.ZipFile(src) as z:
-        members = [m for m in z.infolist() if not m.is_dir()]
-        if len(members) > MAX_FILES or sum(m.file_size for m in members) > MAX_UNZIPPED:
-            raise PackError(f"{src.name}: too big for a pack")
-        for m in members:
-            parts_ = Path(m.filename).parts
-            if not stays_inside(m.filename) or "\\" in m.filename:   # a drive-relative name (a:b.wav) joins outside on Windows
-                raise PackError(f"{src.name}: {m.filename}: not a file a pack holds")
-            target = into.joinpath(*parts_)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(m) as fin, open(target, "wb") as fout:
-                shutil.copyfileobj(fin, fout)
+    the folder its pack file is in (the zip's top, or one folder down). A
+    file that is no zip, or a zip with a member that cannot be unpacked (cut
+    short, locked, packed a way zipfile has not), is a PackError as any other
+    pack that cannot be read: the errors zipfile raises for them are not ones
+    ADD's callers expect, and the player showed nothing."""
+    try:
+        with zipfile.ZipFile(src) as z:
+            members = [m for m in z.infolist() if not m.is_dir()]
+            if len(members) > MAX_FILES or sum(m.file_size for m in members) > MAX_UNZIPPED:
+                raise PackError(f"{src.name}: too big for a pack")
+            for m in members:
+                parts_ = Path(m.filename).parts
+                if not stays_inside(m.filename) or "\\" in m.filename:   # a drive-relative name (a:b.wav) joins outside on Windows
+                    raise PackError(f"{src.name}: {m.filename}: not a file a pack holds")
+                target = into.joinpath(*parts_)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with z.open(m) as fin, open(target, "wb") as fout:
+                        shutil.copyfileobj(fin, fout)
+                except (RuntimeError, NotImplementedError, EOFError, zipfile.BadZipFile, zlib.error) as e:
+                    raise PackError(f"{src.name}: cannot unpack {m.filename} ({e})") from None
+    except zipfile.BadZipFile as e:
+        raise PackError(f"{src.name}: not a zip file ({e})") from None
     if (into / PACK).is_file():
         return into
     found = [p.parent for p in into.glob(f"*/{PACK}")]
