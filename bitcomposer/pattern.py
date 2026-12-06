@@ -1,12 +1,12 @@
 """
-Pattern-level utilities: note application, effects, drums, and sustain management.
+The channel layout and the timing grid, and the echo planning and sustain helpers that the score of a Classic song
+(`score.py`, `--classic --score`) and the tests read. The note writers that were here are Classic's and live with
+it, `bitcomposer/classic/pattern.py`.
 """
 
-import random
-
 from .it_format import (
-    ITPattern, ITNote, midi_to_it_note, NOTE_CUT, NOTE_OFF,
-    FX_VIBRATO, FX_PORTAMENTO, FX_VOLUME_SLIDE, FX_SET_PAN, FX_SPECIAL,
+    ITPattern, ITNote, NOTE_CUT, NOTE_OFF,
+    FX_VOLUME_SLIDE, FX_SET_PAN, FX_SPECIAL,
 )
 
 
@@ -18,12 +18,6 @@ CH_HARMONY2 = 2
 CH_HARMONY3 = 3
 CH_BASS = 4
 CH_ARP = 5
-CH_KICK = 6
-CH_SNARE = 7
-CH_HIHAT = 8
-CH_TOM = 9
-CH_CRASH = 10
-CH_OPEN_HAT = 11
 # Echo returns. The SNES fed its voices through one hardware delay with a
 # per-voice send; a tracker fakes that with delayed, quieter copies of each
 # sent part on channels of their own. The lead's three taps share two
@@ -47,7 +41,6 @@ CHANNEL_ROLES = ["melody", "harmony", "harmony", "harmony", "bass", "arp",
                  "echo.harmony", "echo.harmony", "echo.harmony",
                  "echo.arp", "echo.arp"]
 assert len(CHANNEL_ROLES) == NUM_CHANNELS
-ROWS_PER_PATTERN = 64
 
 # Timing grid. IT plays 4 rows per quarter note at the speed/tempo pairing we
 # write, so one bar of 4/4 is 16 rows and a 64-row pattern holds 4 bars.
@@ -74,71 +67,7 @@ def end_note(instrument: int) -> int:
     return NOTE_OFF if instrument in RELEASE_INSTRUMENTS else NOTE_CUT
 
 
-# ── Note application ──
-
-def humanize_volume(base_volume: int, amount: int = 6,
-                    rng: random.Random | None = None) -> int:
-    """Add subtle random velocity variation to a note."""
-    variation = (rng or random).randint(-amount, amount)
-    return max(1, min(64, base_volume + variation))
-
-
-def apply_notes_to_pattern(pattern: ITPattern, channel: int,
-                           note_list: list[tuple[int, int]],
-                           instrument: int, volume: int = 255,
-                           effect: int = 0, effect_val: int = 0,
-                           humanize: bool = False,
-                           rng: random.Random | None = None):
-    """Write note events into a pattern channel.
-
-    Note-cut events are signaled by midi_note == -1. `rng` is the stream
-    humanisation draws from; the melody passes its own so that the number of
-    melody notes does not shift the global stream for every later part.
-    """
-    for row, midi_note in note_list:
-        if 0 <= row < pattern.rows:
-            if midi_note == -1:
-                # End of the previous note: a release where the voice has one.
-                pattern.data[row][channel] = ITNote(note=end_note(instrument))
-                continue
-            it_note = midi_to_it_note(midi_note)
-            vol = volume
-            if humanize and vol != 255:
-                vol = humanize_volume(vol, rng=rng)
-            pattern.data[row][channel] = ITNote(
-                note=it_note,
-                instrument=instrument,
-                volume=vol,
-                effect=effect,
-                effect_val=effect_val,
-            )
-
-
 # ── Effects ──
-
-def apply_vibrato(pattern: ITPattern, channel: int,
-                  note_list: list[tuple[int, int]], speed: int = 4, depth: int = 3,
-                  onset_delay: int = 3):
-    """Add vibrato to a note once it has been held for onset_delay rows.
-
-    Starting on the row straight after the note-on put vibrato on 62% of every
-    melody row, so each note wobbled from the instant it sounded and short
-    notes wobbled too. Real playing lets a note speak first and only sustained
-    ones get vibrato, so delay the onset and leave short notes clean.
-    """
-    vibrato_val = ((speed & 0x0F) << 4) | (depth & 0x0F)
-    for i, (row, midi_note) in enumerate(note_list):
-        # Note-cuts silence the channel, so there is nothing to modulate after
-        # one — writing vibrato there was decorating silence.
-        if midi_note == -1:
-            continue
-        next_row = note_list[i + 1][0] if i + 1 < len(note_list) else pattern.rows
-        for r in range(row + 1 + onset_delay, min(next_row, pattern.rows)):
-            if pattern.data[r][channel].note == 0:  # Don't overwrite note events
-                pattern.data[r][channel] = ITNote(
-                    effect=FX_VIBRATO,
-                    effect_val=vibrato_val,
-                )
 
 
 def echo_send_rows(pattern: ITPattern, src: int, hold: int = 0, rest: int = 0,
@@ -199,7 +128,7 @@ def plan_echo(pattern: ITPattern, src: int, taps, hold: int = 0, rest: int = 0,
     cells are written only where the return channel has nothing.
 
     Returns {dst_channel: [(row, ITNote)]} with rows that may be >= rows;
-    apply_echo_taps keeps the in-pattern part and apply_echo_spill_taps the rest.
+    apply_echo_taps keeps the in-pattern part; the rest is Classic's to carry over (classic/pattern.py, apply_echo_spill_taps).
     """
     events = [r for r in range(pattern.rows) if pattern.data[r][src].note != 0]
     sent = echo_send_rows(pattern, src, hold, rest, accent)
@@ -267,7 +196,7 @@ def apply_echo_taps(pattern: ITPattern, src: int, taps, hold: int = 0, rest: int
 
     Events past the pattern end are dropped: patterns are shared between
     order positions, so a tail cannot spill into whichever one happens to
-    come next (apply_echo_spill_taps handles the safe cases).
+    come next (Classic's apply_echo_spill_taps handles the safe cases).
     """
     for dst, evs in plan_echo(pattern, src, taps, hold, rest, accent).items():
         for row, note in evs:
@@ -276,93 +205,6 @@ def apply_echo_taps(pattern: ITPattern, src: int, taps, hold: int = 0, rest: int
             if note.note == 0 and pattern.data[row][dst].note != 0:
                 continue                      # an effect never displaces a note event
             pattern.data[row][dst] = note
-
-
-def apply_echo_spill_taps(prev: ITPattern, cur: ITPattern, src: int, taps,
-                          hold: int = 0, rest: int = 0, accent: float = 0.0):
-    """Write the echo of prev's last notes into the start of cur.
-
-    apply_echo_taps drops events that fall past the pattern end, so the echo
-    went silent for the last beats of every pattern. The composer calls this
-    for consecutive patterns whose second member has a single predecessor,
-    where writing into it cannot be wrong for any other order position.
-    cur's own events win: nothing here overwrites a cell already in use.
-    """
-    for dst, evs in plan_echo(prev, src, taps, hold, rest, accent).items():
-        for row, note in evs:
-            target = row - prev.rows
-            if 0 <= target < cur.rows and cur.data[target][dst].note == 0:
-                cur.data[target][dst] = note
-
-
-def apply_portamento(pattern: ITPattern, channel: int,
-                     note_list: list[tuple[int, int]],
-                     instrument: int, volume: int = 255,
-                     porta_speed: int = 32, humanize: bool = False):
-    """Write notes with tone portamento — slides between consecutive notes."""
-    for i, (row, midi_note) in enumerate(note_list):
-        if 0 <= row < pattern.rows:
-            it_note = midi_to_it_note(midi_note)
-            vol = volume
-            if humanize and vol != 255:
-                vol = humanize_volume(vol)
-            if i == 0:
-                # First note: play normally
-                pattern.data[row][channel] = ITNote(
-                    note=it_note, instrument=instrument, volume=vol,
-                )
-            else:
-                # Subsequent notes: slide to them
-                pattern.data[row][channel] = ITNote(
-                    note=it_note, instrument=instrument, volume=vol,
-                    effect=FX_PORTAMENTO, effect_val=porta_speed,
-                )
-
-
-def apply_harmony_fade(pattern: ITPattern, channel: int,
-                       note_list: list[tuple[int, int]], fade_rate: int = 2,
-                       hold_rows: int = 0):
-    """Add volume slide down after each harmony note-on so notes decay naturally.
-
-    hold_rows delays the slide: a pad should sit at level and only come down
-    just before the next hit. With a per-row slide from the first row, a
-    sustain chord written at volume 20 was silent after 20 rows of a 32-row
-    hold and then re-attacked out of nothing — heard as the pad cutting out.
-    """
-    for row, midi_note in note_list:
-        if midi_note == -1 or row < 0 or row >= pattern.rows:
-            continue
-        # Apply volume slide down on rows after the note-on until next event
-        for r in range(row + 1 + hold_rows, pattern.rows):
-            cell = pattern.data[r][channel]
-            # Stop if we hit another note or note-cut on this channel
-            if cell.note != 0:
-                break
-            if cell.effect == 0:
-                cell.effect = FX_VOLUME_SLIDE
-                cell.effect_val = fade_rate  # 0x0y = slide down by y per tick
-
-
-# The rhythmic harmony's strum: on this row of every bar the upper voices
-# speak a little after the lowest one. STRUM_TICKS is the gap in ticks (one
-# tick is 21 ms at speed 5), carried by the note-delay effect on the note
-# itself. Before, the gap was a whole row: 104 ms at 144 BPM, a flam that
-# read as a quieter second hit off the beat rather than a strum.
-STRUM_ROW = 8
-STRUM_TICKS = 1
-
-
-def apply_strum(pattern: ITPattern, channel: int,
-                note_list: list[tuple[int, int]], strum_row: int = STRUM_ROW,
-                ticks: int = STRUM_TICKS):
-    """Delay the note-ons that fall on strum_row of each bar by ticks ticks."""
-    for row, midi_note in note_list:
-        if midi_note == -1 or row < 0 or row >= pattern.rows or row % 16 != strum_row:
-            continue
-        cell = pattern.data[row][channel]
-        if cell.note != 0 and cell.effect == 0:
-            cell.effect = FX_SPECIAL
-            cell.effect_val = 0xD0 | max(1, min(15, ticks))
 
 
 def apply_fade(pattern: ITPattern, channel: int, fade_in: bool = False,
@@ -402,30 +244,6 @@ def apply_fade(pattern: ITPattern, channel: int, fade_in: bool = False,
 
 
 # ── Sustain management ──
-
-def apply_sustain_safety_net(pat: ITPattern, channels: list[int] | None = None,
-                             max_ring: int = 12):
-    """Ensure no tonal note rings more than max_ring rows without a cut.
-
-    Catches any generator that forgets to add note-cuts.
-    """
-    if channels is None:
-        channels = [CH_MELODY, CH_HARMONY, CH_HARMONY2, CH_HARMONY3, CH_ARP,
-                    *CH_ECHO_ALL]
-    for ch in channels:
-        last_note_row = None
-        last_inst = 0
-        for row in range(pat.rows):
-            cell = pat.data[row][ch]
-            if cell.note != 0:  # any note event (including cuts) resets
-                if cell.note == NOTE_CUT or cell.note == NOTE_OFF:
-                    last_note_row = None
-                else:
-                    last_note_row = row
-                    last_inst = cell.instrument
-            elif last_note_row is not None and (row - last_note_row) == max_ring:
-                pat.data[row][ch] = ITNote(note=end_note(last_inst))
-                last_note_row = None
 
 
 def _pattern_last_note_rings(pat: ITPattern, ch: int) -> int:

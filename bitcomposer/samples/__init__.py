@@ -5,7 +5,6 @@ register their voices on import), with the loudness rules, the struck-voice
 table and generate_instrument itself. Names are re-exported here so callers
 keep writing samples.<name>.
 """
-import math
 import struct
 import zlib
 
@@ -21,8 +20,6 @@ from .snes import (
 from .genesis import (
     fm_organ, fm_brass, fm_pad, fm_bell, fm_bass, fm_lead, fm_strings, fm_pluck, gen_lead, gen_saw_lead, gen_brass, gen_pad, gen_bell, gen_pluck, gen_slap_bass, gen_sub_bass, gen_pluck_bass, gen_kick, gen_snare, gen_hat, gen_open_hat, gen_tom, gen_crash, gen_rim,
 )
-
-
 
 
 # Which release each preset takes. Sustained voices only; a preset missing
@@ -230,18 +227,6 @@ def is_struck(name: str) -> bool:
     return name in STRUCK_PRESETS
 
 
-def harmony_family(name: str) -> str | None:
-    """The family the harmony voices and levels a preset by: its release
-    family, or "struck" for a struck voice that has none (the orchestra
-    hit, the rhythm guitar), None for anything else."""
-    fam = PRESET_RELEASE.get(name)
-    if fam is None and is_struck(name):
-        return "struck"
-    if fam == "lead" and is_struck(name):
-        return "struck"
-    return fam
-
-
 _PERCUSSION_WORDS = {"kick", "snare", "hat", "hihat", "tom", "crash", "rim", "noise",
                      "clap", "perc", "shaker", "cowbell", "hit", "timpani", "bassdrum", "cymbal",
                      "conga", "tambourine", "woodblock", "drum", "click", "brush", "castanet", "ping", "wash"}
@@ -269,52 +254,6 @@ TONAL_VIEWS: dict[str, str] = {}     # a kit voice -> the voice that plays the s
 def tonal_view(name: str) -> str | None:
     """The voice that plays a kit voice's recording as a pitched instrument, None where its pack gives no tonal reading."""
     return TONAL_VIEWS.get(name)
-
-
-def echo_variant(name: str, cutoff_hz: float, poles: int = 2,
-                 strike_rule: bool = False) -> dict:
-    """A darker copy of a preset for an echo tap.
-
-    The SNES ran its echo repeats through a filter on every pass, so each one
-    came back duller than the last. A tracker has no send effects, so a tap
-    is a note copy on another channel, and the darkening lives in the sample
-    it plays: a lowpass at cutoff_hz over the whole instrument, `poles`
-    one-pole stages in cascade (two by default: 12 dB per octave, since one
-    stage barely shades a bright brass sample).
-
-    The loop region is filtered as a cycle (a warm-up pass, then the pass
-    that is kept) so the seam stays seamless; the attack before it and the
-    release tail after it are filtered in sequence from the matching state.
-    Level is not restored: the filter's loss is part of the repeat's decay.
-    """
-    inst = generate_instrument(name, strike_rule=strike_rule)
-    ints = list(struct.unpack(f"<{inst['length']}h", inst["data"]))
-    alpha = 1.0 - math.exp(-2.0 * math.pi * cutoff_hz / inst["rate"])
-    alpha = max(0.001, min(1.0, alpha))
-
-    def run(seg, state):
-        state = list(state) if state else [0.0] * poles
-        out = []
-        for v in seg:
-            for i in range(poles):
-                state[i] += alpha * (v - state[i])
-                v = state[i]
-            out.append(v)
-        return out, state
-
-    looped = inst["loop"] or inst.get("sus_loop")
-    ls, le = inst["loop_start"], inst["loop_end"]
-    if looped and 0 <= ls < le <= len(ints):
-        head, state = run(ints[:ls], None)
-        _, state = run(ints[ls:le], state)          # warm up to the cycle's steady state
-        loop, state = run(ints[ls:le], state)
-        tail, _ = run(ints[le:], state)
-        out = head + loop + tail
-    else:
-        out, _ = run(ints, None)
-    variant = dict(inst)
-    variant["data"] = _pack_samples([max(-32768, min(32767, int(round(v)))) for v in out])
-    return variant
 
 
 def generate_instrument(name: str, strike_rule: bool = False) -> dict:
