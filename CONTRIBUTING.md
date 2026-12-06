@@ -59,7 +59,8 @@ the signing environment, and only those release tags the PyPI one.
    `dbus-daemon`. The SPC tests need the emulator, the package's `import`
    extra (`pip install ".[import]"`, or a wheel built from `emu/`: Building
    the emulator), and libopenmpt where they play the module back;
-   `tests/test_spc_check.py` needs numpy too (`pip install numpy`). The
+   the measures' tests in `tests/test_spc_check.py` need numpy too (`pip
+   install numpy`; the rest of that file runs without it). The
    archive tests in `tests/test_translate.py` need 7-Zip and unar (`7zip`
    and `unar` on Debian and Ubuntu). With all of these no test skips, but
    from Python 3.12 on the one that checks a PySide6 fault of the older
