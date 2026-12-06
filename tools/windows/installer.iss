@@ -1,6 +1,7 @@
 ; Inno Setup script for bitComposer on Windows: the player's folder build
 ; (bitComposer.exe with Qt and libopenmpt beside it in _internal), the command
-; line (bitcomposer-cli.exe), libopenmpt's license, a Start menu entry and an
+; line (bitcomposer-cli.exe), the licenses of what the folder carries of other
+; projects' work (THIRD-PARTY.txt names them), a Start menu entry and an
 ; uninstaller. Built by .github/workflows/windows.yml with the version passed
 ; in from the package.
 ;

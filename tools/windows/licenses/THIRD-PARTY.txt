@@ -1,0 +1,57 @@
+bitComposer for Windows: what this folder carries of other projects' work
+=========================================================================
+
+bitComposer itself is under the MIT license (https://github.com/CatDogBark/bitComposer).
+The Windows build is the program together with the libraries it runs on, so
+that it needs nothing installed. Those libraries are other projects' work,
+each under its own license.
+
+Qt 6 and Qt for Python (PySide6, shiboken6)
+-------------------------------------------
+The player's window is drawn with Qt, through Qt for Python. Both are the
+work of The Qt Company Ltd and their contributors and are used here under
+the GNU Lesser General Public License, version 3:
+
+    LICENSES-Qt\lgpl-3.0.txt    the license
+    LICENSES-Qt\gpl-3.0.txt     the GNU General Public License, version 3,
+                                which it is written on top of
+
+They are here unmodified, as their project releases them, as files of their
+own in _internal\PySide6 and _internal\shiboken6, apart from bitComposer's
+own code: you may replace them with builds of your own.
+
+Their source code:
+
+    https://download.qt.io/official_releases/QtForPython/pyside6/
+        Qt for Python (PySide6 and shiboken6), by version
+    https://download.qt.io/official_releases/qt/
+        Qt, by version
+
+The versions are the ones the files in _internal\PySide6 carry. Qt includes
+code from other projects under licenses of their own, which Qt lists at
+https://doc.qt.io/qt-6/licenses-used-in-qt.html and Qt for Python at
+https://doc.qt.io/qtforpython-6/licenses.html.
+
+Python
+------
+The Python runtime and its standard library (_internal\python3*.dll and
+the files beside it), under the Python Software Foundation License:
+
+    LICENSE-Python.txt          as it comes with Python for Windows, with the
+                                terms of what that build of Python includes
+                                (OpenSSL, libffi, bzip2, xz and others)
+
+libopenmpt
+----------
+Plays the songs (libopenmpt.dll), under the OpenMPT project's BSD license:
+
+    LICENSE-libopenmpt.txt      the license
+    LICENSES-libopenmpt\        the licenses of the libraries that come with
+                                it (mpg123, Ogg, Vorbis, zlib)
+
+Fonts
+-----
+JetBrains Mono and Silkscreen, under the SIL Open Font License:
+
+    _internal\bitcomposer\player\fonts\LICENSE.txt
+    _internal\bitcomposer\player\fonts\OFL-Silkscreen.txt
