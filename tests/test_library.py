@@ -100,6 +100,107 @@ class Library(unittest.TestCase):
             library.add(bad)
         self.assertFalse((Path(self.dir.name) / "data" / "flute.wav").exists())
 
+    def test_a_zip_or_a_pack_file_naming_a_drive_is_refused(self):
+        """A name with a drive (`c:flute.wav`) is relative on POSIX but joins outside the pack's folder on Windows: a zip's
+        member is refused before anything is unpacked, and EXPORT refuses a pack file naming one before reading it."""
+        bad = Path(self.dir.name) / "drive.zip"
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("pack.json", json.dumps(self.data))
+            z.writestr("c:flute.wav", (self.src / "flute.wav").read_bytes())
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(bad)
+        self.assertIn("c:flute.wav: not a file a pack holds", str(cm.exception))
+        self.assertEqual(library.listing(), [])
+        library.add(self.src)
+        data = json.loads(library.pack_file("test_quest").read_text())
+        data["samples"]["flute"]["file"] = "C:flute.wav"
+        library.pack_file("test_quest").write_text(json.dumps(data))
+        with self.assertRaises(packfile.PackError) as cm:
+            library.export("test_quest", Path(self.dir.name) / "out.zip")
+        self.assertIn("samples.flute.file", str(cm.exception))
+
+    def test_a_pack_whose_voice_would_be_a_built_in_voice_is_not_added_or_renamed_to(self):
+        """packfile.check_voices on ADD and RENAME as on load: a pack `mmx` with a sample `bell` would register megamanx's
+        `mmx_bell`. Refused before anything is copied or written, naming the voice."""
+        self.assertIn("mmx_bell", packfile.BUILTIN_VOICES)
+        data = dict(self.data, name="mmx", samples=dict(self.data["samples"], bell=self.data["samples"]["flute"]))
+        (self.src / "pack.json").write_text(json.dumps(data))
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(self.src)
+        self.assertIn("mmx_bell", str(cm.exception))
+        self.assertEqual(library.listing(), [])
+        (self.src / "pack.json").write_text(json.dumps(dict(data, name="test_quest")))
+        self.assertEqual(library.add(self.src), "test_quest")
+        with self.assertRaises(packfile.PackError) as cm:
+            library.rename("test_quest", "mmx")
+        self.assertIn("mmx_bell", str(cm.exception))
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])
+        self.assertEqual(json.loads(library.pack_file("test_quest").read_text())["name"], "test_quest")
+        self.assertFalse((library.packs_dir() / "mmx").exists())
+
+    def test_a_wav_cut_short_is_refused_when_the_pack_is_added(self):
+        """A WAV whose data ends before its header says had passed ADD and failed only when a song came to play it."""
+        raw = (self.src / "oboe.wav").read_bytes()
+        (self.src / "oboe.wav").write_bytes(raw[:len(raw) - 1000])
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(self.src)
+        self.assertIn("oboe.wav is cut short", str(cm.exception))
+        self.assertEqual(library.listing(), [])
+
+    def test_a_broken_pack_file_is_left_out_and_said(self):
+        """One malformed pack.json in the library had stopped every run of the command line (--version and --help
+        included) and every song the player wrote: the listing read its voices as an object. The pack is left out, the
+        others are listed, and the command line says which folder and what was wrong, once, on stderr."""
+        import contextlib
+        import io
+        import subprocess
+        from bitcomposer import cli, vocabularies
+        library.add(self.src)
+        (library.packs_dir() / "test_quest" / library.WHY).write_text("[1, 2]")      # an unreadable why is no reason to leave a pack out
+        broken = {"voices_list": json.dumps({"name": "voices_list", "voices": ["lead"]}),
+                  "not_json": "{", "a_list": "[]", "nested": "[" * 200_000 + "]" * 200_000,
+                  "sample_a_name": json.dumps(dict(self.data, name="sample_a_name", samples={"flute": "flute.wav"})),
+                  "label_a_list": json.dumps(dict(self.data, name="label_a_list", label=["x"])),
+                  "pool_a_number": json.dumps(dict(self.data, name="pool_a_number", voices={"lead": 3})),
+                  "kit_a_list": json.dumps(dict(self.data, name="kit_a_list", voices={"drums": ["thump"]})),
+                  "tables_a_list": json.dumps(dict(self.data, name="tables_a_list", bitcomposer_pack=2, tables=[]))}
+        for name, text in broken.items():
+            (library.packs_dir() / name).mkdir()
+            (library.packs_dir() / name / "pack.json").write_text(text)
+        faults = []
+        self.assertEqual([p["name"] for p in library.listing(faults)], ["test_quest"])
+        self.assertEqual(len(faults), len(broken))
+        said = dict(zip(sorted(broken), faults))
+        for name, line in said.items():
+            self.assertTrue(line.startswith(f"{library.packs_dir() / name}: "), line)
+        self.assertIn("voices: an object of roles", said["voices_list"])
+        self.assertIn("pack.json: cannot be read (", said["not_json"])
+        self.assertIn("file: a pack file is one JSON object", said["a_list"])
+        self.assertIn("samples: an object", said["sample_a_name"])
+        self.assertIn("label: ", said["label_a_list"])
+        self.assertIn("voices.lead: a list of voice names", said["pool_a_number"])
+        self.assertIn("voices.drums: ", said["kit_a_list"])
+        self.assertIn("tables: an object", said["tables_a_list"])
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])       # and with no list to tell, as quietly as before
+        self.assertEqual([v["name"] for v in vocabularies.listing()], vocabularies.shipped())
+        # the command line: --version, --help and a song run, and the broken packs are said once each
+        out = io.StringIO()
+        self.addCleanup(lambda: [cli._SAID.discard(f) for f in faults])
+        with contextlib.redirect_stderr(out):
+            self.assertEqual(cli._vocabulary_names(), vocabularies.shipped())
+            cli._vocabulary_names()
+        self.assertEqual(out.getvalue().splitlines(), [f"bitcomposer: a pack left out: {f}" for f in faults])
+        cli.build_parser().parse_args(["-s", "1"])
+        root = Path(__file__).resolve().parent.parent
+        song = Path(self.dir.name) / "song.it"
+        for argv in (["--version"], ["--help"], ["-s", "1", "-o", str(song)]):
+            r = subprocess.run([sys.executable, "-m", "bitcomposer", *argv], cwd=root, capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, PYTHONPATH=str(root)))
+            self.assertEqual(r.returncode, 0, (argv, r.stderr[-2000:]))
+            self.assertEqual([line for line in r.stderr.splitlines() if "a pack left out" in line],
+                             [f"bitcomposer: a pack left out: {f}" for f in faults], argv)
+        self.assertTrue(song.is_file())
+
     def test_a_renamed_pack_moves_its_folder(self):
         library.add(self.src)
         library.rename("test_quest", "quest_two")

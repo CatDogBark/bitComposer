@@ -22,9 +22,10 @@ import array
 import json
 import math
 import re
+import struct
 import sys
 import wave
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import echo, samples as smp
 from ..drums import KIT_NOTE
@@ -93,20 +94,18 @@ def load_pack_file(path) -> str:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as e:
         raise PackError(f"{path}: cannot read it ({e.strerror or e})") from None
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:   # RecursionError: nested past what the reader follows
         raise PackError(f"{path}: not a JSON file ({e})") from None
     name = data.get("name") if isinstance(data, dict) else None
+    if not isinstance(name, str):                           # a name of another type is parse's to refuse (a list cannot even be looked up)
+        name = None
     stamp = (str(path), st.st_mtime_ns, st.st_size)
     if name in _loaded and _seen.get(name) == stamp:
         return name
     pack, voices = parse(data, path.parent, source=str(path))
     name = check_name(pack["name"], source=str(path))
     unload(name)
-    taken = {v: other for other, vs in _loaded.items() for v in vs}   # a voice is registered as name_key, and both halves may hold
-    for key in voices:                                                # underscores: two packs could share a key (reported 2026-10-22)
-        if f"{name}_{key}" in taken:
-            raise PackError(f"{path}: voice {key!r} would be registered as {name}_{key!s}, which the pack "
-                            f"{taken[f'{name}_{key}']!r} already holds; rename the pack")
+    check_voices(name, voices, source=str(path), taken={v: other for other, vs in _loaded.items() for v in vs})
     registered = []
     for key, v in voices.items():
         voice = f"{name}_{key}"
@@ -136,6 +135,33 @@ def check_name(name: str, source: str = "pack") -> str:
     return name
 
 
+def check_voices(name: str, keys, source: str = "pack", taken: dict | None = None) -> None:
+    """A pack's voices are registered as name_key, and both halves may hold underscores, so a voice's registered name
+    can be one already held: by another loaded pack (`taken`, {voice: the pack holding it}; `game` with `strings_soft`
+    and `game_strings` with `soft`, reported 2026-10-22), or by a built-in voice (a pack `mmx` with a sample `bell`
+    is megamanx's `mmx_bell`). Registering it would put the pack's sample in that voice's place, and unloading the
+    pack would take the voice away for the rest of the run. Refused, naming the voice: on load, add and rename."""
+    for key in keys:
+        voice = f"{name}_{key}"
+        if voice in BUILTIN_VOICES:
+            raise PackError(f"{source}: voice {key!r} would be registered as {voice}, which is a built-in voice; rename the pack")
+        if taken and voice in taken:
+            raise PackError(f"{source}: voice {key!r} would be registered as {voice}, which the pack "
+                            f"{taken[voice]!r} already holds; rename the pack")
+
+
+def stays_inside(name: str) -> bool:
+    """Whether a file a pack names (a sample's file, a member of an exported pack's zip) stays in the pack's folder on
+    every system: relative by POSIX's rules and by Windows' alike, with no drive (`C:x.wav` is relative to drive C's
+    current folder), no root (`\\x.wav` is the top of the drive) and no `..`. Read from the name alone, before
+    anything is opened, so a pack someone sends cannot make the machine open a file outside it: on Windows a name
+    like `\\\\host\\share\\x.wav` opens a share on another machine."""
+    for p in (PurePosixPath(name), PureWindowsPath(name)):
+        if p.drive or p.root or ".." in p.parts:
+            return False
+    return True
+
+
 def parse(data, base: Path, source: str = "pack", audio: dict | None = None) -> tuple[dict, dict]:
     """Check pack file data. Returns ({"name", "table"}, the pack's own
     voices read from their files), registering nothing. table is what PACKS
@@ -147,17 +173,14 @@ def parse(data, base: Path, source: str = "pack", audio: dict | None = None) -> 
 
     if not isinstance(data, dict):
         fail("file", "a pack file is one JSON object")
-    if data.get(KEY) not in FORMATS:
+    if not _is_int(data.get(KEY)) or data[KEY] not in FORMATS:
         fail(KEY, f"must be {FORMAT} or {TABLED} (this is how a file says it is a bitComposer pack, "
                   f"and which version of the format)")
     known = {KEY, "name", "label", "palette", "voices", "habits", "trims", "samples"}
     if data[KEY] == TABLED:
+        # The samples' own loudness is not read here: whoever writes on the pack sets it (written.pack_sounds,
+        # packtables.into, tools/whole.py). A check that changed it reached a song being written in another thread.
         known.add(TABLES)
-        try:                                                # the pack's samples' own loudness, for the level words (round 56)
-            from ..translate import rhythm as _rhythm
-            _rhythm.SAMPLE_LOUDNESS.update(_rhythm.load_loudness(base))
-        except Exception:
-            pass
     for k in data:
         if k not in known:
             fail(k, f"not a pack field (fields: {', '.join(sorted(known))})")
@@ -165,7 +188,7 @@ def parse(data, base: Path, source: str = "pack", audio: dict | None = None) -> 
     if not isinstance(name, str) or not _NAME.match(name):
         fail("name", "lower-case letters, digits and _, starting with a letter, at most 24 characters")
     palette = data.get("palette")
-    if palette not in PALETTES:
+    if not isinstance(palette, str) or palette not in PALETTES:
         fail("palette", f"one of {', '.join(PALETTES)}")
     label = data.get("label", name)
     if not isinstance(label, str) or not label.strip():
@@ -267,7 +290,7 @@ def _tables(t, fail) -> dict:
             if k not in entry:
                 fail(f"{where}.tables.{name}", f"missing {k}")
         model = entry["model"]
-        inner = model.get("table") if entry["mixture"] else model
+        inner = (model.get("table") if isinstance(model, dict) else None) if entry["mixture"] else model
         if not isinstance(inner, dict) or not isinstance(inner.get("contexts"), list) or "vocabulary" not in inner:
             fail(f"{where}.tables.{name}.model", "a table as translate.tables writes it (conditionings, vocabulary, contexts)")
     return t
@@ -333,6 +356,8 @@ def _sample(spec, base: Path, where: str, in_kit: bool, fail, audio: dict | None
     file = spec.get("file")
     if not isinstance(file, str) or not file.lower().endswith(".wav"):
         fail(f"{where}.file", "a .wav file, named relative to the pack file")
+    if not stays_inside(file):
+        fail(f"{where}.file", "a file beside the pack file or in a folder under it: no drive, no root, no ..")
     data, frames, rate = audio[file] if audio is not None and file in audio else read_wav(base / file, f"{where}.file", fail)
     percussion = spec.get("percussion", in_kit)
     if not isinstance(percussion, bool):
@@ -380,7 +405,7 @@ def _sample(spec, base: Path, where: str, in_kit: bool, fail, audio: dict | None
         meta["envelope"] = envelope
     release = spec.get("release")
     if release is not None:
-        if release not in smp.RELEASE:
+        if not isinstance(release, str) or release not in smp.RELEASE:
             fail(f"{where}.release", f"one of {', '.join(smp.RELEASE)}")
         if loop is None:
             fail(f"{where}.release", "a release fades a held note out of its loop; give the voice a loop")
@@ -419,7 +444,7 @@ def _sample(spec, base: Path, where: str, in_kit: bool, fail, audio: dict | None
             meta_t["envelope"] = envelope
         release_t = tonal.get("release")
         if release_t is not None:
-            if release_t not in smp.RELEASE:
+            if not isinstance(release_t, str) or release_t not in smp.RELEASE:
                 fail(f"{tw}.release", f"one of {', '.join(smp.RELEASE)}")
             if loop_t is None:
                 fail(f"{tw}.release", "a release fades a held note out of its loop; give the reading a loop")
@@ -437,10 +462,10 @@ def read_wav(path: Path, where: str = "file", fail=None) -> tuple[bytes, int, in
     try:
         with wave.open(str(path), "rb") as w:
             ch, width, rate, frames = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
-            raw = w.readframes(frames)
+            raw = w.readframes(frames) if frames <= MAX_FRAMES else b""   # one too long is refused unread, below
     except FileNotFoundError:
         bad(f"no such file: {path}")
-    except (wave.Error, EOFError, OSError) as e:
+    except (wave.Error, EOFError, OSError, struct.error) as e:
         bad(f"{path.name} is not a PCM WAV file the standard library reads ({e})")
     if frames < 16:
         bad(f"{path.name} is too short to be a voice ({frames} frames)")
@@ -448,6 +473,10 @@ def read_wav(path: Path, where: str = "file", fail=None) -> tuple[bytes, int, in
         bad(f"{path.name} is {frames} frames; a voice is at most {MAX_FRAMES}")
     if width not in (1, 2, 3, 4):
         bad(f"{path.name}: {8 * width}-bit samples are not supported")
+    if len(raw) < frames * width * ch:
+        # The frame count is the header's: a file cut short after it held fewer, and the voice made from it failed
+        # only when a song came to play it, long after the pack was added.
+        bad(f"{path.name} is cut short: its header says {frames} frames, it holds {len(raw) // (width * ch)}")
     if width == 2:
         # The usual case, in bulk: WAV data is little-endian like ours.
         pcm = array.array("h", raw[:2 * ch * frames])

@@ -221,6 +221,29 @@ class BitVoices(unittest.TestCase):
             with mock.patch.dict(os.environ, {"BITCOMPOSER_CACHE_DIR": blocked}):
                 self.assertEqual(bit_voices.kept(), fresh)
 
+    def test_a_half_written_file_a_killed_run_left_is_cleared_away(self):
+        """The voices are written beside their place under mkstemp's name and moved onto it whole; a run killed while
+        writing left that file, which the clearing of other makings never matched (`*.bin`, the file is `*.bin.XXXX`), so
+        it stayed for ever. Making the voices clears such files away; one written in the last LEFT_AFTER seconds may be
+        another run's write still under way, and stays, as does another game's."""
+        names = sorted(data.VOICES)[:3]
+        few = {n: data.VOICES[n] for n in names}
+        game = dict(data.GAMES["ffvi"], samples={v["stands_for"]["ffvi"][0]: {} for v in few.values()})
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"BITCOMPOSER_CACHE_DIR": d}), \
+                mock.patch.object(data, "VOICES", few), mock.patch.dict(data.GAMES, {"ffvi": game}):
+            old_name = f"voices-ffvi-{'0' * 24}.bin"
+            left, writing, other = (os.path.join(d, f) for f in (old_name + ".k1ll3d", old_name + ".w41t1n", f"voices-othergame-{'0' * 24}.bin.k1ll3d"))
+            for path in (left, writing, other):
+                with open(path, "wb") as fh:
+                    fh.write(bit_voices.KEPT + b"{\"made_from\":")       # what a write cut off part way leaves
+            long_ago = os.path.getmtime(left) - bit_voices.LEFT_AFTER - 60
+            os.utime(left, (long_ago, long_ago))
+            os.utime(other, (long_ago, long_ago))
+            fresh = bit_voices.kept()
+            self.assertEqual(fresh, bit_voices.rendered())
+            kept_as = os.path.basename(bit_voices._kept_file("ffvi"))
+            self.assertEqual(sorted(os.listdir(d)), sorted([kept_as, os.path.basename(writing), os.path.basename(other)]))
+
     def test_a_song_on_kept_voices_is_the_song_on_voices_made_now(self):
         program = ("import hashlib, os, tempfile\nfrom bitcomposer import written\nfrom bitcomposer.spc import convert\n"
                    "out = written.compose_written(seed=11)\nwith tempfile.TemporaryDirectory() as d:\n"
