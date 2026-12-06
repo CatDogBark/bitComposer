@@ -425,12 +425,26 @@ class Plan:
         return " ".join(p[3] for p in self.parts)
 
     def to_json(self) -> dict:
-        return {"seed": self.seed, "game": self.game, "title": self.title, "key": f"{harmony.NAMES[self.tonic]} {self.mode}", "bpm": self.bpm,
+        """The plan as JSON can hold it: a set, wherever it sits, as a sorted list (the drums' kit_tuned and tonal_slots
+        are sets, and json.dump had raised on them in tools/whole.py, leaving the record cut short); the plan itself is
+        not touched."""
+        def jsonable(x):
+            if isinstance(x, (set, frozenset)):
+                try:
+                    return [jsonable(v) for v in sorted(x)]
+                except TypeError:                           # members of more than one type: in the order of their reprs
+                    return [jsonable(v) for v in sorted(x, key=repr)]
+            if isinstance(x, dict):
+                return {k: jsonable(v) for k, v in x.items()}
+            if isinstance(x, (list, tuple)):
+                return [jsonable(v) for v in x]
+            return x
+        return jsonable({"seed": self.seed, "game": self.game, "title": self.title, "key": f"{harmony.NAMES[self.tonic]} {self.mode}", "bpm": self.bpm,
                 "form": self.letters, "parts": [list(p) for p in self.parts], "loop_bar": self.loop_bar, "chords": self.names,
                 "band": self.band, "weights": self.weights, "textures": self.textures, "plays": self.plays, "top_level": self.top_level, "loudness": self.loudness, "token_samples": self.token_samples, "token_habits": self.token_habits, "layer_samples": self.layer_samples, "layer_shares": self.layer_shares,
                 "registers": {k: list(v) for k, v in self.registers.items()},
                 "sounds": self.sounds, "habits": self.habits, "extras": self.extras, "voices": self.voices, "log": self.log, "feel": self.feel, "pans": self.pans,
-                "theme": {"bars": self.extras.get(R.MELODY, {}).get("theme_bars"), "returns": self.extras.get(R.MELODY, {}).get("returns")}}
+                "theme": {"bars": self.extras.get(R.MELODY, {}).get("theme_bars"), "returns": self.extras.get(R.MELODY, {}).get("returns")}})
 
 
 @dataclass

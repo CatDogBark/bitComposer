@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 ZIP = (".zip",)
@@ -71,13 +72,21 @@ def _unzip(path: Path, into: Path) -> list[Path]:
                          key=lambda m: m.filename.lower())
         if len(members) > SONGS:
             raise ValueError(f"{path.name}: {len(members)} SPC files, more than one game's")
+        # held to UNPACKED_BYTES as the program's unpacking is (zipfile reads a member no further than the size it gives)
+        if sum(m.file_size for m in members if m.file_size <= SPC_BYTES) > UNPACKED_BYTES:
+            raise ValueError(f"{path.name}: too big for one game's set")
         into.mkdir(parents=True, exist_ok=True)
         for m in members:
             if m.file_size > SPC_BYTES:
                 continue
             target = _keep(m.filename, into)
-            with z.open(m) as fin, open(target, "wb") as fout:
-                shutil.copyfileobj(fin, fout)
+            try:
+                with z.open(m) as fin, open(target, "wb") as fout:
+                    shutil.copyfileobj(fin, fout)
+            except (RuntimeError, NotImplementedError, EOFError, OSError, zipfile.BadZipFile, zlib.error) as e:
+                # a locked member (RuntimeError), a method zipfile has not (NotImplementedError), a damaged one (a CRC
+                # that does not match, a stream cut short): said as every other archive that cannot be read is
+                raise ValueError(f"{path.name}: cannot unpack {m.filename} ({e})") from None
             out.append(target)
     return out
 
@@ -100,8 +109,12 @@ def program() -> tuple[str, str] | None:
 
 
 def _run(cmd: list[str], what: str) -> str:
+    # The program's output read as UTF-8 (lsar's JSON is), a byte that is not replaced rather than raised on: 7-Zip
+    # writes names to a pipe in the console's code page on Windows, and read strictly in the locale's encoding a name
+    # that did not decode raised a UnicodeDecodeError, though only the sizes are read from a listing.
     try:
-        done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS)
+        done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=SECONDS)
     except subprocess.TimeoutExpired:
         raise ValueError(f"{what}: the archive program took too long") from None
     except OSError as e:

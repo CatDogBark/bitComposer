@@ -189,6 +189,11 @@ def read(song, grid) -> Form:
         i = max(0, min(len(edges) - 2, bisect.bisect_right(edges, t) - 1))
         return 2 * i + (t >= (edges[i] + edges[i + 1]) / 2)
     at = lambda c: edges[c // 2] + (c % 2) * (edges[c // 2 + 1] - edges[c // 2]) / 2 if c // 2 + 1 < len(edges) else edges[-1]
+    # where bar i ends: the next edge, or a bar past the last where there is none. The grid's bar lines may run on two
+    # bars or more past the last note (silent bars at the end: a written song read back on a grid to its full length),
+    # and edges then adds none past them: the last bar's end was read past the list, an IndexError that left the song
+    # unread. Where the next edge is there, it is what was read before.
+    bar_end = lambda i: edges[i + 1] if i + 1 < len(edges) else edges[i] + bar_len
     cells_of = [half_bar(t) for t, _ in notes]
     near = [k * bar_len for k in range(-SHIFT, SHIFT + 1) if k]
     repeats = {lag: [(at(a), at(b)) for a, b in _repeats(notes, by, lag, cells_of, 2 * SHORTEST)]
@@ -240,7 +245,7 @@ def read(song, grid) -> Form:
         for a, b in repeats[lag]:
             # a bar is the repeat's when its first half is (its last half may lead somewhere else: Terra's
             # phrases each end on a pickup into what follows)
-            inside = [i for i in range(whole) if a - 1e-6 <= bars[i] and (bars[i] + edges[i + 1]) / 2 <= b + 1e-6]
+            inside = [i for i in range(whole) if a - 1e-6 <= bars[i] and (bars[i] + bar_end(i)) / 2 <= b + 1e-6]
             run = []
             for i in inside + [None]:
                 if i is not None and not held[i] and (not run or i == run[-1] + 1):
@@ -249,7 +254,7 @@ def read(song, grid) -> Form:
                 if len(run) >= PART:
                     # each bar's source by time: a source bar held long (Edgar and Sabin's seventh, a
                     # fermata) is two bars' worth of its copy
-                    srcs = [_bar_at(bars, (bars[k] + edges[k + 1]) / 2 - lag) for k in run]
+                    srcs = [_bar_at(bars, (bars[k] + bar_end(k)) / 2 - lag) for k in run]
                     if srcs[0] < run[0]:
                         blocks.append((run[0], run[-1] + 1, srcs, lag))
                         for k in run:

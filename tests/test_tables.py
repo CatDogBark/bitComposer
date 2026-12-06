@@ -70,6 +70,19 @@ class TableTests(unittest.TestCase):
         self.assertAlmostEqual(share, t.p("x", ("A",)) / sum(t.p(o, ("A",)) for o in t.vocabulary), delta=0.05)
         self.assertIn("y", drawn)                                        # never the mode alone
 
+    def test_a_table_fitted_from_no_units_says_so_when_drawn_from(self):
+        # random.choice's IndexError ("Cannot choose from an empty sequence") had said neither which table nor why
+        rng = random.Random(7)
+        state = rng.getstate()
+        empty = Table(("meter",), "bass").fit([])
+        for t in (empty, Table.from_json(json.loads(json.dumps(empty.to_json())), "bass")):
+            for floored in (True, False):
+                with self.assertRaisesRegex(ValueError, "table bass: fitted from no units"):
+                    t.draw((4,), rng, floored=floored)
+        self.assertEqual(rng.getstate(), state)                          # nothing drawn on the way to saying so
+        with self.assertRaisesRegex(ValueError, "table bass: fitted from no units"):
+            tables.Cache.fit([], ("meter",), name="bass").draw(Unit("s1", "A", "", {"meter": 4}), None, Counter(), rng)
+
     def test_half_is_phase_ones_split(self):
         # a fixed hash of the name (sha1, as tools/bar_phase_check.py splits), never Python's hash(), which changes with PYTHONHASHSEED
         self.assertEqual({g: tables.half(g) for g in ("Final Fantasy VI", "Chrono Trigger", "EarthBound", "Star Fox", "Plok")},

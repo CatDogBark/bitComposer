@@ -2,7 +2,7 @@
 phrase is drawn again): every four-bar window of each tune, from every bar, against the games' four-bar phrases
 (translate/reference.py, the reference set kept outside the repository: its path is `translate.harness.REFERENCE`).
 
-    python tools/copycheck.py --seeds 1-100 [--reference PATH] [--pack ffvi]
+    python tools/copycheck.py --seeds 1-100 [--reference PATH] [--pack ffvi] [--no-carry-theme] [--no-band-returns]
 
 A release check, run on a machine that holds the reference set, before a vocabulary ships: a phrase whose rhythm and
 intervals both equal a game phrase's is a copy; rhythm-only and intervals-only matches are reported beside it."""
@@ -42,8 +42,10 @@ def main(argv=None) -> int:
     ap.add_argument("--pack", default=None, help="the sound set (default: the seed's draw)")
     ap.add_argument("--seeds", default="1-50")
     ap.add_argument("--reference", default=harness.REFERENCE)
-    ap.add_argument("--carry-theme", action="store_true")
-    ap.add_argument("--band-returns", action="store_true")
+    # Neither given, the product's own (the player's performance: the theme carried, the band returning with it); a
+    # store_true's False had overridden both, so the check probed songs the product does not write.
+    ap.add_argument("--carry-theme", action=argparse.BooleanOptionalAction, default=None)
+    ap.add_argument("--band-returns", action=argparse.BooleanOptionalAction, default=None)
     a = ap.parse_args(argv)
     if not os.path.exists(a.reference):
         print(f"{a.reference}: no reference set on this machine", file=sys.stderr)

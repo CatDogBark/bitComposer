@@ -20,12 +20,15 @@ generator does not: a floor for the readers, not a pass.
 """
 import argparse
 import math
+import os
 import sys
 from collections import Counter, defaultdict
 
-from bitcomposer.classic import compose_song, theory
-from bitcomposer.pattern import CHANNEL_ROLES
-from bitcomposer.translate import against, drums as drums_mod, form as form_mod, harmony, measures, reading, roles as R
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from bitcomposer.classic import compose_song, theory  # noqa: E402
+from bitcomposer.pattern import CHANNEL_ROLES  # noqa: E402
+from bitcomposer.translate import against, drums as drums_mod, form as form_mod, harmony, measures, reading, roles as R  # noqa: E402
 
 FORMS = ("standard", "aaba", "rondo", "short", "linear")
 FAMILIES = ("minor", "major", "pentatonic")

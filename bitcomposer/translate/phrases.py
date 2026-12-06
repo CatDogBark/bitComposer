@@ -937,7 +937,7 @@ def marked(path: str) -> dict:
     time, turned to seconds on those; set 2's are in seconds; set 1b's,
     marked again at the scale of sections, are the section level; a song
     whose parts were marked unsure is left out."""
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         heard_ = json.load(fh)
     out = {}
     for key, h in heard_.items():

@@ -9,13 +9,16 @@ decoded song's), its preset as its sample, and takes the decoded voice's echo se
 make of the original and the substituted song: the voice's role, the key, the chords.
 """
 import argparse
+import os
 import sys
 
-from bitcomposer import spc
-from bitcomposer import score as score_mod
-from bitcomposer.classic import compose_song
-from bitcomposer.spc import convert
-from bitcomposer.translate import harmony, reading
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from bitcomposer import spc  # noqa: E402
+from bitcomposer import score as score_mod  # noqa: E402
+from bitcomposer.classic import compose_song  # noqa: E402
+from bitcomposer.spc import convert  # noqa: E402
+from bitcomposer.translate import harmony, reading  # noqa: E402
 
 
 def substitute(score: convert.Score, voice: int, generated: convert.Score, take: int) -> convert.Score:
