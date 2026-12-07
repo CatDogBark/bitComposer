@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import shutil
 import sys
 import tempfile
 import threading
@@ -413,6 +414,30 @@ class Library(unittest.TestCase):
         library.clear_leftovers()
         self.assertEqual(sorted(p.name for p in root.iterdir()), [".elsewhere", "test_quest"])
         self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])
+
+    def test_an_old_pack_moved_aside_is_put_back_where_it_is_the_only_copy(self):
+        """An import made anew moves the old pack aside to .import-<name>.old. Where the player stopped before the new
+        pack got in, or putting the old one back failed, that is the pack's only copy: the next start puts it back, and
+        removes it only where the new pack is in. A stage of the same name is not taken for it."""
+        root = library.packs_dir()
+        old = root / ".import-foo.old"
+        shutil.copytree(self.src, old)
+        (root / ".import-foo").mkdir()                             # the stage: removed, never put back
+        (root / ".import-foo" / "pack.json").write_text("{}")
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["foo"])
+        self.assertEqual(sorted(p.name for p in (root / "foo").iterdir()), sorted(p.name for p in self.src.iterdir()))
+        self.assertEqual((root / "foo" / "pack.json").read_bytes(), (self.src / "pack.json").read_bytes())
+        shutil.copytree(self.src, old)                             # the new pack got in: the old one goes
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["foo"])
+        shutil.rmtree(root / "foo")
+        shutil.copytree(self.src, old)                             # cannot be put back: left for a later start
+        with self.refused(old):
+            library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), [".import-foo.old"])
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["foo"])
 
     def test_stopping_an_import_on_windows_ends_its_helpers_too(self):
         """cancel() ended only the worker; its pool's helpers ran on (each until its broken pipe had been said, in a box

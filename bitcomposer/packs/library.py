@@ -578,10 +578,30 @@ def _said(e: Exception) -> str:
 
 def clear_leftovers() -> None:
     """Take away what imports stopped before their end left beside the packs: a stage folder, its progress and errors
-    files, an old pack moved aside (each named .import-...). A quit while an import runs, or a crash, leaves them.
-    Called as the player starts, before any import of its runs."""
+    files (each named .import-...). A quit while an import runs, or a crash, leaves them. An old pack moved aside
+    (.import-<name>.old) is put back where no pack <name> is, since it is then the only copy (the player stopped before
+    the new pack got in, or putting it back failed); it is removed only where the new pack is in. Called as the player
+    starts, before any import of its runs."""
     root = packs_dir()
-    for p in root.glob(STAGE + "*") if root.is_dir() else []:
+    if not root.is_dir():
+        return
+
+    def only_copy(p: Path) -> str | None:
+        """The pack's name, where p is an old pack moved aside and no pack of its name is here."""
+        name = p.name[len(STAGE):-len(".old")]
+        if p.name.endswith(".old") and p.is_dir() and not p.is_symlink() and not (root / name).exists():
+            return name
+        return None
+    for p in sorted(root.glob(STAGE + "*.old")):            # first, before anything is removed
+        name = only_copy(p)
+        if name and _NAME.match(name):
+            try:
+                os.replace(p, root / name)
+            except OSError:
+                pass                                        # left as it is, for a later start
+    for p in root.glob(STAGE + "*"):
+        if only_copy(p) is not None:
+            continue                                        # an old pack that could not be put back is never removed
         try:
             if p.is_dir() and not p.is_symlink():
                 shutil.rmtree(p)
