@@ -2888,7 +2888,7 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(Reading.reads, before)                            # 21 more on packsChanged: one a line
         self.assertEqual(_item(win, "importCount").property("text"), "20 of 20 songs")   # the progress still shows
         self.assertEqual(_item(win, "renameField:test_quest").property("text"), "half typed")
-        b._import = SimpleNamespace(songs=20)
+        b._import = SimpleNamespace(songs=20, notes=[])
         b._import_done("next_game", "")                                    # the import's end: the packs are read again
         self.pump(0.2)
         self.assertGreater(Reading.reads, before)
@@ -2896,6 +2896,28 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(warnings, [])
         win.close()
         del eng, win
+
+    def test_what_an_import_went_on_without_is_said_beside_its_end(self):
+        """A step the import went on without (here the library's count) is said in the footer beside "imported ...". A
+        game's first import left "your library" uncounted, and the window said only that the game was imported: the
+        worker said the rest on its standard output, which the player throws away."""
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer.packs import library
+        b, _ = self._a_game()
+        src = Path(self.tmp.name) / "made"
+        lines = ("stage reading the songs\nprogress 2 2\nstage counting the library's vocabulary\n"
+                 "note the vocabulary was not counted: ValueError: cannot convert float NaN to integer\n")
+
+        class Worker(library.Import):                                      # the worker's progress file, and its pack
+            def command(self):
+                return [sys.executable, "-c", f"import shutil, sys\nopen(sys.argv[2], 'a').write({lines!r})\n"
+                        f"shutil.copytree({str(src)!r}, sys.argv[1])", str(self.stage), str(self.progress)]
+        with mock.patch.object(library, "Import", Worker), mock.patch.object(library, "can_import", lambda: True):
+            b.import_from(str(src))
+            self.assertTrue(self.pump(20, lambda: not b.importState["busy"]))
+        self.assertEqual(b.notice, "imported made_spc: 2 songs read; the vocabulary was not counted: ValueError: cannot convert float NaN to integer")
+        self.assertIn("made_spc", [p["name"] for p in b.packs])
 
     def test_renaming_a_pack_keeps_what_used_it(self):
         """RENAME leaves WRITTEN FROM, PLAYED ON and SOUNDS on the pack under its new name. The packs change inside the
