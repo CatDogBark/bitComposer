@@ -115,6 +115,10 @@ class Backend(QObject):
         self._pending_name = ""
         self._previews = None
         self._can_import = None
+        # What an import stopped by a quit or a crash left beside the packs. Only the player itself (app.py hands a
+        # second start to it, so no import runs yet): a screenshot run or a test (quiet) may share the folder with one.
+        if not quiet:
+            library.clear_leftovers()
         self._load_packs()
         self.player.scan()
         self._refresh()

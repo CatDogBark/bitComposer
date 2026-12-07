@@ -467,6 +467,8 @@ def read_wav(path: Path, where: str = "file", fail=None) -> tuple[bytes, int, in
             raw = w.readframes(frames) if frames <= MAX_FRAMES else b""   # one too long is refused unread, below
     except FileNotFoundError:
         bad(f"no such file: {path}")
+    except PermissionError as e:                 # on Windows, a file another program holds open alone: said as such,
+        bad(f"{path.name} cannot be opened ({e.strerror}): another program may have it open")   # not as no WAV
     except (wave.Error, EOFError, OSError, struct.error) as e:
         bad(f"{path.name} is not a PCM WAV file the standard library reads ({e})")
     if frames < 16:

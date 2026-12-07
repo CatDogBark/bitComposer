@@ -571,7 +571,58 @@ class Archives(unittest.TestCase):
         with unittest.mock.patch.object(archives, "UNPACKED_BYTES", 16):
             self.assertEqual(len(archives.spc_files([path], self.d / "unpacked")), 2)
 
-    def stand_in_7z(self, listing: bytes, fails: bytes = b""):
+    def test_names_windows_cannot_hold_are_written_with_underscores(self):
+        """An SPC named with a character Windows cannot hold failed the whole zip there ("Invalid argument"), and a `:`
+        wrote into a hidden stream of a file named for what came before it. Each becomes _, trailing dots and spaces
+        go, on every system; other names are kept as they are."""
+        import zipfile
+        from bitcomposer.translate import archives
+        into = self.d / "into"
+        into.mkdir()
+        for c in '<>:"|?*\x00\x01\x1f':
+            self.assertEqual(archives._keep(f"Who Goes There{c}.spc", into).name, "Who Goes There_.spc", repr(c))
+        self.assertEqual(archives._keep("set/disc 2\\Boss?.spc", into).name, "Boss_.spc")     # its folders never were kept
+        self.assertEqual(archives._keep("Song.spc. . ", into).name, "Song.spc")
+        self.assertEqual(archives._keep('?*:"', into).name, "____")
+        self.assertEqual(archives._keep(". . .", into).name, "song.spc")                          # nothing left
+        kept = "01 Title (Remix) [v2] #1 & Co's, Élan.spc"
+        self.assertEqual(archives._keep(kept, into).name, kept)
+        zipped = self.d / "Odd Names.zip"
+        with zipfile.ZipFile(zipped, "w") as z:
+            for i, name in enumerate(("01 Who Goes There?.spc", "02 A:B.spc", "03 <Boss>.spc", "04 Who Goes There_.spc")):
+                z.writestr(name, bytes([i]))
+        files = archives.spc_files([zipped], self.d / "unpacked")
+        self.assertEqual([f.name for f in files], ["01 Who Goes There_.spc", "02 A_B.spc", "03 _Boss_.spc", "04 Who Goes There_.spc"])
+        self.assertEqual([f.read_bytes() for f in files], [b"\0", b"\1", b"\2", b"\3"])
+
+    @unittest.skipUnless(os.name == "posix", "the stand-in archive program is a script")
+    def test_a_name_an_archive_program_unpacks_is_kept_the_same_way(self):
+        from bitcomposer.translate import archives
+        (self.d / "Test Quest.7z").write_bytes(b"7z")
+        tool = self.stand_in_7z(b"Path = x\nSize = 3\n\n", unpacks="Who Goes There?.spc")
+        files = archives.unpack(self.d / "Test Quest.7z", self.d / "unpacked" / "Test Quest", tool)
+        self.assertEqual([f.name for f in files], ["Who Goes There_.spc"])
+
+    def test_an_archive_program_runs_without_a_console_window(self):
+        """7-Zip is a console program: started from the windowed player's import, it opened a console window, which
+        took the focus. The flag is Windows' (0 elsewhere, where subprocess has no such name)."""
+        import subprocess
+        from unittest import mock
+        from bitcomposer.translate import archives, lead
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                mock.patch.object(subprocess, "run", return_value=done) as run:
+            archives._run(["7z", "l", "set.7z"], "set.7z")
+            lead.lufs("song.it")                                     # ffmpeg, in the lead pass the import runs
+        self.assertEqual([c[1]["creationflags"] for c in run.call_args_list], [0x08000000, 0x08000000])
+
+    def test_an_error_names_no_path_as_a_repr(self):
+        # str() of an OSError gives its path as a repr, every backslash doubled on Windows: the message names the file
+        from bitcomposer.translate import archives
+        self.assertEqual(archives._said(OSError(22, "Invalid argument", "C:\\Temp\\set\\a?.spc")), "Invalid argument")
+        self.assertEqual(archives._said(ValueError("no SPC files")), "no SPC files")
+
+    def stand_in_7z(self, listing: bytes, fails: bytes = b"", unpacks: str = "Uber.spc"):
         """A stand-in for 7-Zip: its listing these bytes; it unpacks one SPC file, or fails saying `fails`."""
         import sys
         fake = self.d / "bin" / "7z"
@@ -580,7 +631,7 @@ class Archives(unittest.TestCase):
                         f"if sys.argv[1] == 'l':\n    sys.stdout.buffer.write({listing!r})\n"
                         f"elif {fails!r}:\n    sys.stderr.buffer.write({fails!r}); sys.exit(2)\n"
                         "else:\n    out = next(a[2:] for a in sys.argv if a.startswith('-o'))\n"
-                        "    open(os.path.join(out, 'Uber.spc'), 'wb').write(b'one')\n", encoding="utf-8")
+                        f"    open(os.path.join(out, {unpacks!r}), 'wb').write(b'one')\n", encoding="utf-8")
         fake.chmod(0o755)
         return "7z", str(fake)
 
