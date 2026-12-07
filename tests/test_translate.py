@@ -608,13 +608,12 @@ class Archives(unittest.TestCase):
         took the focus. The flag is Windows' (0 elsewhere, where subprocess has no such name)."""
         import subprocess
         from unittest import mock
-        from bitcomposer.translate import archives, lead
+        from bitcomposer.translate import archives
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
                 mock.patch.object(subprocess, "run", return_value=done) as run:
             archives._run(["7z", "l", "set.7z"], "set.7z")
-            lead.lufs("song.it")                                     # ffmpeg, in the lead pass the import runs
-        self.assertEqual([c[1]["creationflags"] for c in run.call_args_list], [0x08000000, 0x08000000])
+        self.assertEqual([c[1]["creationflags"] for c in run.call_args_list], [0x08000000])
 
     def test_an_error_names_no_path_as_a_repr(self):
         # str() of an OSError gives its path as a repr, every backslash doubled on Windows: the message names the file

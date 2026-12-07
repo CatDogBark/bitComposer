@@ -1,5 +1,9 @@
 """The lead by salience (bitcomposer.translate.lead): the tune is the labelled melody where heard, else the most varied heard voice."""
+import array
+import ctypes
+import math
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -189,19 +193,6 @@ class LeadPassTests(unittest.TestCase):
         self.assertIsNone(lead.find_spc(root, "Battle [Bos].spc", "Test Quest"))
         self.assertIsNone(lead.find_spc(root, None, "Test Quest"))
 
-    @unittest.skipUnless(os.name == "posix", "the stand-in ffmpeg is a script")
-    def test_ffmpegs_report_is_read_whatever_bytes_it_holds(self):
-        """lead.lufs reads ffmpeg's report as UTF-8, a byte that is not replaced: read strictly in the locale's encoding,
-        a byte that did not decode (the report prints the module's metadata too) raised, and the song went unheard."""
-        bin_dir = os.path.join(self.tmp.name, "bin")
-        os.makedirs(bin_dir)
-        fake = os.path.join(bin_dir, "ffmpeg")
-        with open(fake, "w", encoding="utf-8") as fh:
-            fh.write(f"#!{sys.executable}\nimport sys\nsys.stderr.buffer.write(b'  title : Battle \\x81\\xfe\\n    I:         -23.4 LUFS\\n')\n")
-        os.chmod(fake, 0o755)
-        with unittest.mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", "")}):
-            self.assertEqual(lead.lufs("song.it"), -23.4)
-
     def test_a_dry_run_stores_nothing(self):
         db = store.connect(os.path.join(self.tmp.name, "dry.db"))
         self.addCleanup(db.close)
@@ -211,6 +202,142 @@ class LeadPassTests(unittest.TestCase):
             result = lead.run(db, "Test Quest", self.spc, dry_run=True, say=lambda line: None, workers=1)
         self.assertEqual(result["b"][1], "relabel")
         self.assertEqual(db.execute("SELECT count(*) FROM features").fetchone()[0], 0)
+
+
+class LoudnessTests(unittest.TestCase):
+    """The pass's meter (lead.Loudness, lead.lufs): the integrated loudness of ITU-R BS.1770 as round 64 measured it,
+    against the standard's own values and those of the meter the pass was built on."""
+
+    @staticmethod
+    def sine(dbfs, seconds, channels=(1.0, 1.0)):
+        """A 1 kHz sine at `dbfs` (its peak) for `seconds` at 48 kHz, in each channel times `channels`: one period of 48
+        samples, repeated."""
+        amp = 10.0 ** (dbfs / 20.0)
+        period = array.array("f")
+        for i in range(48):
+            v = amp * math.sin(2.0 * math.pi * i / 48.0)
+            period.extend((v * channels[0], v * channels[1]))
+        return period * int(seconds * 1000)
+
+    @staticmethod
+    def measured(*parts):
+        meter = lead.Loudness()
+        for part in parts:
+            meter.feed(part)
+        return meter.integrated()
+
+    def test_a_sine_reads_as_the_standard_says(self):
+        """BS.1770: a 1 kHz sine at full scale in one channel reads -3.01 LUFS, and in both 3 dB more. EBU Tech 3341's
+        first two cases: a stereo sine at -23 and at -33 dBFS reads -23.0 and -33.0 LUFS."""
+        self.assertAlmostEqual(self.measured(self.sine(-20.0, 3.0)), -20.0, delta=0.02)
+        self.assertAlmostEqual(self.measured(self.sine(-20.0, 3.0, (1.0, 0.0))), -23.01, delta=0.02)
+        self.assertAlmostEqual(self.measured(self.sine(-20.0, 3.0, (0.0, 1.0))), -23.01, delta=0.02)
+        self.assertAlmostEqual(self.measured(self.sine(-23.0, 3.0)), -23.0, delta=0.02)
+        self.assertAlmostEqual(self.measured(self.sine(-33.0, 3.0)), -33.0, delta=0.02)
+
+    def test_the_two_gates(self):
+        """EBU Tech 3341's cases 3 and 4, shortened: -36, -23 and -36 dBFS read the loud part's -23 LUFS (the quiet parts
+        13 LU under, past the relative gate), and so with -72 dBFS at each end too (under the absolute gate). Each also
+        reads as the meter the pass was built on read it: -23.1 (the blocks across each change are counted)."""
+        quiet, loud, faint = self.sine(-36.0, 2.0), self.sine(-23.0, 20.0), self.sine(-72.0, 2.0)
+        self.assertEqual(round(self.measured(quiet, loud, quiet), 1), -23.1)
+        self.assertEqual(round(self.measured(faint, quiet, loud, quiet, faint), 1), -23.1)
+
+    def test_silence_and_what_is_under_the_floor_read_as_nothing_heard(self):
+        """Nothing over -70 LUFS reads -70, as the meter the pass was built on said it."""
+        self.assertEqual(self.measured(array.array("f", bytes(8 * 48000 * 3))), lead.ABSOLUTE_GATE)
+        self.assertEqual(self.measured(self.sine(-75.0, 3.0)), lead.ABSOLUTE_GATE)
+        self.assertEqual(self.measured(array.array("f")), lead.ABSOLUTE_GATE)
+        self.assertEqual(self.measured(self.sine(-20.0, 0.39)), lead.ABSOLUTE_GATE)            # short of one block
+
+    def test_pieces_of_any_size_measure_as_the_whole(self):
+        whole = self.sine(-36.0, 1.0) + self.sine(-23.0, 3.0) + array.array("f", bytes(8 * 48000)) + self.sine(-30.0, 1.0)
+        meter = lead.Loudness()
+        for at in range(0, len(whole), 2 * 1001):                                              # 1001 frames at a time
+            meter.feed(whole[at:at + 2 * 1001])
+        at_once = lead.Loudness()
+        at_once.feed(whole)
+        self.assertEqual(meter.steps, at_once.steps)                                           # every step's energy, to the bit
+        self.assertEqual(meter.integrated(), at_once.integrated())
+
+    def test_a_block_counts_at_the_floor_of_its_bin(self):
+        """The blocks are counted in bins of 0.01 LU, each at the bin's floor, as the meter the pass was built on counted
+        them: a block at -20.004 LUFS counts as -20.01, where the nearest bin would read -20.00."""
+        meter = lead.Loudness()
+        step = 10.0 ** ((-20.004 + 0.691) / 10.0) * 4 * meter.step / 8                       # a channel's energy a step
+        meter.steps = ([step] * 20, [step] * 20)
+        self.assertAlmostEqual(meter.integrated(), -20.01, places=9)
+
+    def test_a_module_is_read_as_the_pass_has_always_heard_it(self):
+        """lufs reads 256 frames a read at 48 kHz (libopenmpt's samples follow the reads' size in their last bits), the
+        time asked and no more (the pass asks for a minute), or what there is of a shorter song; a file libopenmpt cannot
+        read is not heard, and a missing libopenmpt is said."""
+        from bitcomposer.player import openmpt
+        period = bytes(self.sine(-20.0, 0.001))                                                # 48 frames
+        reads, made = [], []
+
+        class Sine:
+            """A stand-in module: the sine at -20 dBFS for `long` seconds."""
+            long = 7.0
+
+            def __init__(self, path):
+                self.at, self.gone = 0, False
+                made.append(self)
+
+            def read_float_stereo(self, frames, address, rate):
+                reads.append((frames, rate))
+                n = max(0, min(frames, int(self.long * rate) - self.at))
+                raw = (period * (n // 48 + 2))[self.at % 48 * 8:][:n * 8]
+                ctypes.memmove(address, raw, len(raw))
+                self.at += n
+                return n
+
+            def destroy(self):
+                self.gone = True
+
+        with unittest.mock.patch.object(openmpt, "Module", Sine):
+            self.assertEqual(lead.lufs("song.it", 6.0), -20.0)
+            self.assertEqual(set(reads), {(256, 48000)})
+            self.assertEqual(len(reads), 6 * 48000 // 256)                                     # 6 s: 1,125 reads
+            reads.clear()
+            Sine.long = 2.0
+            self.assertEqual(lead.lufs("song.it", 6.0), -20.0)
+            self.assertEqual(len(reads), 2 * 48000 // 256 + 1)                                 # the last read finds the end
+        self.assertEqual([m.gone for m in made], [True, True])                                 # each module let go
+
+        def unreadable(path):
+            raise RuntimeError(f"not a module libopenmpt can read: {path}")
+
+        def missing(path):
+            raise openmpt.LibraryMissing("install libopenmpt")
+        with unittest.mock.patch.object(openmpt, "Module", unreadable):
+            self.assertIsNone(lead.lufs("song.it"))
+        with unittest.mock.patch.object(openmpt, "Module", missing), self.assertRaises(openmpt.LibraryMissing):
+            lead.lufs("song.it")
+
+    def test_a_real_module_through_libopenmpt_without_qt(self):
+        """A module rendered through libopenmpt reads what the meter the pass was built on read for it (ffmpeg's ebur128
+        over ffmpeg's libopenmpt: -15.4 LUFS), in a process with no Qt in it: the import's worker and its helpers."""
+        try:
+            from bitcomposer.player.openmpt import lib
+            lib()
+        except Exception:
+            self.skipTest("needs libopenmpt")
+        import struct
+        from bitcomposer import it_format as itf
+        with tempfile.TemporaryDirectory() as d:
+            n = 2000
+            data = struct.pack(f"<{n}h", *(int(12000 * math.sin(2 * math.pi * i / 64)) for i in range(n)))
+            pat = itf.ITPattern(rows=64, channels=1)
+            pat.data[0][0] = itf.ITNote(note=60, instrument=1, volume=64)
+            path = os.path.join(d, "song.it")
+            itf.write_it_file(path, "test", [itf.ITSample(name="sine", data=data, length=n, loop=True, loop_start=0, loop_end=n, c5_speed=32000)],
+                              [pat], [0], tempo=125, speed=6, num_channels=1)
+            code = "import sys; from bitcomposer.translate import lead; print(lead.lufs(sys.argv[1]), 'PySide6' in sys.modules)"
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            out = subprocess.run([sys.executable, "-c", code, path], capture_output=True, text=True, cwd=root,
+                                 env={**os.environ, "PYTHONPATH": root}, timeout=120)
+            self.assertEqual(out.stdout.split(), ["-15.4", "False"], out.stderr)
 
 
 class LayerShareTests(unittest.TestCase):
