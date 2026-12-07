@@ -567,8 +567,12 @@ ApplicationWindow {
         return prefix + (cp.length > 1 ? cp.join("  ·  ") : "Classic  ·  everything left to chance")
     }
 
+    // The seed as typed: the field applies it on Enter or when it loses focus, and the buttons take no focus, so a seed
+    // typed and then WRITE AND PLAY wrote a song drawn at random.
+    function _takeSeed() { if (seedField.text !== root.settSeed) root.settSeed = seedField.text }
     function generateTrack() {
         if (root.generating) return
+        root._takeSeed()
         backend.generate(_buildSettingsFlags().trim())
     }
     property bool _autoDebounce: false
@@ -577,6 +581,7 @@ ApplicationWindow {
         if (root._autoDebounce) return
         root._autoDebounce = true
         autoDebounceTimer.restart()
+        root._takeSeed()
         backend.setAutoGenerate(!root.autoGenerate, _buildSettingsFlags().trim())
     }
 
@@ -985,9 +990,10 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.leftMargin: Math.round(16 * root.ui)
                 anchors.rightMargin: Math.round(16 * root.ui)
-                spacing: Math.round(16 * root.ui)
+                spacing: Math.round((backend.updateVersion !== "" ? 12 : 16) * root.ui)    // closer with UPDATE in it: see there
                 Lockup {}
                 Flow {
+                    objectName: "tabs"
                     Layout.fillWidth: true
                     spacing: Math.round(8 * root.ui)
                     Repeater {
@@ -1001,17 +1007,22 @@ ApplicationWindow {
                         }
                     }
                 }
+                // UPDATE takes the version's room, names no version (the footer says which is out, and its screen which
+                // it goes to) and keeps its word while the update runs (dimmed; its screen shows the progress), and the
+                // header's items stand closer while it shows. With the version beside it and named on it, the header had
+                // no room for the four screens at the window's starting width, and they wrapped to two rows.
                 PButton {
+                    objectName: "updateButton"
                     visible: backend.updateVersion !== ""
                     small: true
-                    text: backend.updating ? "UPDATING…" : "UPDATE " + backend.updateVersion
+                    text: "UPDATE"
                     hot: !backend.updating
                     enabledLook: !backend.updating
                     onClicked: backend.applyUpdate()
                 }
                 PButton { small: true; text: "MIX"; on: root.showMaster; onClicked: root.showMaster = !root.showMaster }
                 PButton { small: true; text: "SET"; on: root.showSettings; onClicked: root.showSettings = !root.showSettings }
-                Text { text: "v" + backend.version; color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(9 * root.ui) }
+                Text { visible: backend.updateVersion === ""; text: "v" + backend.version; color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(9 * root.ui) }
             }
         }
 
@@ -1255,6 +1266,7 @@ ApplicationWindow {
                                 PButton { id: autoB; text: root.autoGenerate ? "AUTO: ON" : "AUTO"; on: root.autoGenerate; onClicked: root.toggleAutoGenerate() }
                                 PButton {
                                     id: generateButton
+                                    objectName: "generate"
                                     text: root.generating ? "WRITING…" : "GENERATE"
                                     hot: !root.generating
                                     enabledLook: !root.generating
@@ -1562,6 +1574,7 @@ ApplicationWindow {
                                     PxLabel { text: "SEED"; Layout.preferredWidth: Math.round(56 * root.ui) }
                                     TextField {
                                         id: seedField
+                                        objectName: "seedField"
                                         Layout.preferredWidth: Math.round(120 * root.ui)
                                         text: root.settSeed
                                         maximumLength: 9
@@ -1691,7 +1704,7 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: Math.round(10 * root.ui)
-                                PButton { text: root.generating ? "WRITING…" : "WRITE AND PLAY"; hot: !root.generating; enabledLook: !root.generating; font.bold: true; font.pixelSize: Math.round(13 * root.ui); implicitHeight: Math.round(44 * root.ui); onClicked: root.generateTrack() }
+                                PButton { objectName: "writeAndPlay"; text: root.generating ? "WRITING…" : "WRITE AND PLAY"; hot: !root.generating; enabledLook: !root.generating; font.bold: true; font.pixelSize: Math.round(13 * root.ui); implicitHeight: Math.round(44 * root.ui); onClicked: root.generateTrack() }
                                 PButton { text: root.autoGenerate ? "AUTO: ON" : "AUTO: OFF"; on: root.autoGenerate; implicitHeight: Math.round(44 * root.ui); onClicked: root.toggleAutoGenerate() }
                                 Item { Layout.fillWidth: true }
                                 PxLabel { text: "WRITER" }
@@ -1770,7 +1783,7 @@ ApplicationWindow {
                                 spacing: Math.round(10 * root.ui)
                                 Body { color: root.warn; text: "A pack named " + String(backend.importState.pendingAdd || "") + " is here already." }
                                 PButton { small: true; text: "REPLACE IT"; hot: true; onClicked: backend.confirmReplace(true) }
-                                PButton { small: true; text: "KEEP BOTH OFF"; onClicked: backend.confirmReplace(false) }
+                                PButton { objectName: "cancelAdd"; small: true; text: "CANCEL"; onClicked: backend.confirmReplace(false) }     // the add: the pack here stays as it is
                             }
                         }
                     }
@@ -1809,8 +1822,14 @@ ApplicationWindow {
                                     PButton { small: true; text: "SOUNDS"; onClicked: { root.packOpen = packItem.p.name; root.packVoice = ""; root.tab = 3 } }
                                     PButton { small: true; visible: !!packItem.voc && packItem.voc.ready; text: root.settVocabulary === "pack:" + packItem.p.name ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "pack:" + packItem.p.name; onClicked: { root.settGenerator = "bitcomposer"; root.writeFrom("pack:" + packItem.p.name); root.tab = 1 } }
                                     PButton { small: true; text: "EXPORT"; onClicked: backend.exportPack(packItem.p.name) }
-                                    PButton { small: true; visible: root.packRenaming !== packItem.p.name; text: "RENAME"; onClicked: { root.packRenaming = packItem.p.name; root.packConfirm = "" } }
-                                    PButton { small: true; visible: root.packConfirm !== packItem.p.name; text: "DELETE"; onClicked: root.packConfirm = packItem.p.name }
+                                    // RENAME stays where it is while the name is edited, lit, so DELETE does not slide under the pointer
+                                    // (a double click on RENAME asked to delete); the field takes the keys, its text selected.
+                                    PButton {
+                                        objectName: "rename:" + packItem.p.name
+                                        small: true; text: "RENAME"; on: root.packRenaming === packItem.p.name
+                                        onClicked: { root.packRenaming = packItem.p.name; root.packConfirm = ""; renameField.forceActiveFocus(); renameField.selectAll() }
+                                    }
+                                    PButton { objectName: "delete:" + packItem.p.name; small: true; visible: root.packConfirm !== packItem.p.name; text: "DELETE"; onClicked: { root.packConfirm = packItem.p.name; root.packRenaming = "" } }
                                     PxLabel { visible: root.packConfirm === packItem.p.name; text: "DELETE IT?"; color: root.accentPink; topPadding: Math.round(6 * root.ui) }
                                     PButton { small: true; visible: root.packConfirm === packItem.p.name; text: "YES"; hot: true; onClicked: { var n = packItem.p.name; root.packConfirm = ""; if (root.packOpen === n) root.packOpen = ""; backend.deletePack(n) } }
                                     PButton { small: true; visible: root.packConfirm === packItem.p.name; text: "NO"; onClicked: root.packConfirm = "" }

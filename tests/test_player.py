@@ -904,6 +904,75 @@ class EngineHeadless(unittest.TestCase):
         self.assertLess(abs(p._pause_position - (gone - out.latency)), 0.2)       # and a pause comes back to where it was heard
         self.assertLess(p._pause_position, rendered)
 
+    def test_stop_then_play_goes_on_from_where_the_sound_stopped(self):
+        """STOP keeps the song loaded and PLAY goes on with it. The module was left where the decoder had got to, its
+        lead (audio.LAG) ahead of the sound, so PLAY skipped that much (0.22 s measured on Windows); a stop after a pause
+        skipped what the pause had taken off. It is put back to the place heard, as a pause is."""
+        p, out = self.p, self.Instant()
+        p.scan()
+        # Where STOP puts the module back to is read off its seek: libopenmpt lands a seek at a row, up to a row (0.13 s
+        # in these songs) after the time asked, as it does for a pause's.
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out):
+            p.play(0)
+            self.pump(1.5)
+            gone = time.monotonic() - out.first
+            with p._lock:
+                rendered = p.module.position
+            with unittest.mock.patch.object(p.module, "seek", wraps=p.module.seek) as seek:
+                p.stop()
+            self.assertEqual(p.status, "Stopped")
+            self.assertEqual(seek.call_count, 1)
+            heard = seek.call_args[0][0]
+            self.assertLess(abs(heard - (gone - out.latency)), 0.15)      # where the sound stopped
+            self.assertGreater(rendered - heard, out.latency)             # not where the decoder had got to, a lead ahead
+            p.play()
+            self.assertEqual(p.status, "Playing")
+            self.pump(0.5)
+            p.pause()
+            paused = p._pause_position
+            with unittest.mock.patch.object(p.module, "seek", wraps=p.module.seek) as seek:
+                p.stop()                                                  # STOP while paused: PLAY goes on from the pause
+                p.stop()                                                  # and a second STOP moves nothing
+            self.assertEqual([c[0][0] for c in seek.call_args_list], [paused])
+
+    def test_a_refresh_keeps_the_playing_mark_on_its_file(self):
+        """REFRESH kept the playing song's place in the list as a number while the list changed under it: with the
+        song's folder gone, the song now at that place was marked as playing. The mark follows the file, and with the
+        file gone from the list no song is marked."""
+        import shutil
+        p = self.p
+        game = os.path.join(self.music, "game")
+        os.makedirs(game)
+        compose_and_save(os.path.join(game, "Away.it"), seed=5, sound="chip")
+        for name, at in (("Kept.it", 100), ("Fresh (auto).it", 200), ("game/Away.it", 300)):
+            os.utime(os.path.join(self.music, name), (at, at))
+        p.scan()
+        self.assertEqual([os.path.basename(f) for f in p.playlist], ["Away.it", "Fresh (auto).it", "Kept.it"])
+        p.play(2)                                                      # Kept.it
+        compose_and_save(os.path.join(self.music, "Newer.it"), seed=6, sound="chip")   # a song lands at the top
+        p.scan()
+        self.assertEqual(os.path.basename(p.playlist[p.current_index]), "Kept.it")
+        p.play(p.playlist.index(os.path.join(game, "Away.it")))
+        shutil.rmtree(game)                                            # its folder gone, the song still playing from memory
+        p.scan()
+        self.assertEqual([os.path.basename(f) for f in p.playlist], ["Newer.it", "Fresh (auto).it", "Kept.it"])
+        self.assertEqual(p.current_index, -1)                          # was 1: Fresh (auto).it marked as playing
+        self.assertEqual(p.status, "Playing")
+        p.next()                                                       # NEXT from a song not listed: the first
+        self.assertEqual(os.path.basename(p.module.filepath), "Newer.it")
+
+    def test_keep_on_a_song_gone_from_the_folder_says_why(self):
+        """KEEP on a song deleted since the folder was read (it can still be playing) said only "nothing to keep",
+        over the rename's error. The engine says what went wrong, in words, and keeps it as the last error."""
+        p, said = self.p, []
+        p.on_log = said.append
+        p.scan()
+        self.assertTrue(p.is_autogen(p.playlist[0]))
+        os.remove(p.playlist[0])
+        self.assertEqual(p.keep_track(0), "")
+        self.assertEqual(p.last_error, "cannot keep Fresh (auto).it: it is not in the folder any more")
+        self.assertEqual(said, [f"[KEEP] {p.last_error}"])
+
     def test_a_songs_end_is_heard_before_the_next_song_takes_the_output(self):
         """The song's end was announced when its last buffer was written, a half second before that buffer sounded, and
         the next song closed the output on it: every song lost its last notes."""
@@ -2738,6 +2807,232 @@ class WindowHeadless(unittest.TestCase):
             b.closeUpdate()
             self.pump(0.2)
             self.assertEqual(b.updateState, "")
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_with_no_sound_device_the_footer_says_so_until_a_song_plays(self):
+        """GENERATE with no sound device said "composed ..." over the audio error, as if the song were playing; it says
+        the song was written and cannot be played, and why. An audio error stayed in the footer while a song played
+        again; it goes once one plays."""
+        from unittest import mock
+        from bitcomposer.player.audio import OutputUnavailable
+        b = self.b
+
+        def none(rate, kind):
+            raise OutputUnavailable("waveOutOpen failed (2)")
+        with mock.patch.object(engine, "make_output", none):
+            b.playIndex(1)
+            self.assertEqual(b.notice, "waveOutOpen failed (2)")
+            b.generate("--classic --sound chip -s 9")
+            self.assertTrue(self.pump(60, lambda: not b.state["generating"]))
+            self.pump(0.2)
+            self.assertEqual(b.state["status"], "Stopped")
+            self.assertTrue(b.state["file"].startswith("(auto) "))
+            self.assertEqual(b.notice, f"composed {b.state['file']}, but it cannot be played: waveOutOpen failed (2)")
+        b.playPause()                                                  # the device back: the song plays
+        self.assertTrue(self.pump(2, lambda: b.state["status"] == "Playing"))
+        self.pump(0.2)
+        self.assertEqual(b.notice, "")
+        b.stop()
+        with mock.patch.object(engine, "make_output", none):
+            b.playPause()
+            self.assertEqual(b.notice, "waveOutOpen failed (2)")
+        b.playPause()
+        self.assertTrue(self.pump(2, lambda: b.state["status"] == "Playing"))
+        self.pump(0.2)
+        self.assertEqual(b.notice, "")
+        b.notify("something else")                                     # a line said since is not the error's to clear
+        b.stop()
+        b.playPause()
+        self.pump(0.2)
+        self.assertEqual(b.notice, "something else")
+
+    def test_keep_on_a_deleted_song_says_what_went_wrong(self):
+        """KEEP on a song deleted since the folder was read said "nothing to keep" over the engine's own message."""
+        b = self.b
+        os.remove(os.path.join(self.music, "Fresh (auto).it"))
+        b.keep(0)
+        self.assertEqual(b.notice, "cannot keep Fresh (auto).it: it is not in the folder any more")
+        b.keep(5)
+        self.assertEqual(b.notice, "nothing to keep")
+
+    def test_a_folder_chosen_clears_the_line_about_the_one_that_cannot_be_reached(self):
+        """The footer's "cannot reach ..." stayed after FOLDER chose another folder; it goes, and the folder's line with
+        it. A line said since stays."""
+        import json
+        import shutil
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer.player.backend import Backend
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("BITCOMPOSER_MUSIC_DIR", None)
+        blocker = os.path.join(self.tmp.name, "unplugged")
+        open(blocker, "w").close()
+        os.makedirs(os.path.dirname(engine.state_file()), exist_ok=True)
+        with open(engine.state_file(), "w") as fh:
+            json.dump({"music_dir": os.path.join(blocker, "Music")}, fh)
+        with mock.patch.object(engine, "default_music_dir", lambda: Path(self.tmp.name) / "default"):
+            b = Backend(quiet=True, output_kind="null")
+        self.addCleanup(shutil.rmtree, self.tmp.name, True)           # last: the shutdown saves into it after tearDown removed it
+        self.addCleanup(b.shutdown)
+        self.assertIn("cannot reach", b.notice)
+        b.player.set_music_dir(Path(self.music))                       # what FOLDER's dialog does
+        self.pump(0.2)
+        self.assertEqual(b.state["unreachableDir"], "")
+        self.assertEqual(b.notice, "")
+        self.assertEqual(len(b.playlist), 2)
+        b.notify("version 9.9.9 is out")
+        b.player.set_music_dir(Path(self.music))
+        self.pump(0.2)
+        self.assertEqual(b.notice, "version 9.9.9 is out")
+
+    def test_an_add_s_error_goes_when_the_next_add_begins(self):
+        """A pack that could not be added left its error in the footer through the next ADD, its "replace?" and its
+        cancel. The next ADD clears it; any other line stays."""
+        from pathlib import Path
+        b, _ = self._a_game()
+        bad = Path(self.tmp.name) / "notapack.zip"
+        bad.write_bytes(b"PK\x03\x04 not a zip at all")
+        b.add_path(str(bad))
+        self.assertIn("notapack.zip", b.notice)
+        b.addPack()                                                    # ADD again: its dialog opens
+        self.assertEqual(b.notice, "")
+        b.add_path(str(Path(self.tmp.name) / "made" / "pack.json"))    # the same pack again: "replace?", then cancelled
+        self.assertEqual(b.importState["pendingAdd"], "test_quest")
+        b.confirmReplace(False)
+        self.assertEqual(b.notice, "")
+        self.assertEqual([p["name"] for p in b.packs], ["test_quest"])
+        b.notify("kept as Song.it")
+        b.addPack()
+        self.assertEqual(b.notice, "kept as Song.it")
+
+    def test_a_seed_typed_without_enter_is_the_one_written(self):
+        """The seed field applied its text on Enter or when it lost focus, and WRITE AND PLAY takes no focus: a seed typed
+        and then the button wrote a song drawn at random. WRITE AND PLAY, GENERATE and AUTO take the field as it is."""
+        from PySide6.QtCore import Qt, Slot
+        from PySide6.QtQml import QQmlExpression
+        from PySide6.QtTest import QTest
+        from bitcomposer.player.backend import Backend
+
+        class Asked(Backend):                                          # what the buttons ask for, nothing written
+            asked = []
+
+            @Slot(str)
+            def generate(self, flags):
+                Asked.asked.append(flags)
+
+            @Slot(bool, str)
+            def setAutoGenerate(self, enabled, flags):
+                Asked.asked.append(flags)
+        b = Asked(music_dir=self.music, quiet=True, output_kind="null")
+        self.addCleanup(b.shutdown)
+        warnings = []
+        eng, win = self._window(b, warnings, 1100, 900)
+        win.show()
+        win.requestActivate()
+        win.setProperty("tab", 1)                                      # WRITE
+        self.pump(0.5)
+        field = _item(win, "seedField")
+        _click(self, win, field)
+        for key in (Qt.Key_4, Qt.Key_1):                               # typed, as the keyboard sends it
+            QTest.keyClick(win, key)
+        self.pump(0.2)
+        self.assertEqual(field.property("text"), "41")
+        self.assertEqual(win.property("settSeed"), "")                 # typed, no Enter: not applied yet
+        _click(self, win, _item(win, "writeAndPlay"))
+        self.pump(0.2)
+        self.assertIn("-s 41", Asked.asked[-1])
+        self.assertEqual(win.property("settSeed"), "41")               # and kept, as Enter would have
+        win.setProperty("tab", 0)                                      # PLAY: GENERATE, the field out of sight
+        self.pump(0.3)
+        field.setProperty("text", "7")                                 # a text the field has not applied
+        _click(self, win, _item(win, "generate"))
+        self.pump(0.2)
+        self.assertIn("-s 7", Asked.asked[-1])
+        field.setProperty("text", "")                                  # blank draws one
+        QQmlExpression(eng.rootContext(), win, "toggleAutoGenerate()").evaluate()
+        self.pump(0.2)
+        self.assertNotIn(" -s ", Asked.asked[-1])
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_the_header_keeps_its_screens_on_one_row_with_update(self):
+        """At the window's starting width (760) UPDATE, named with its version, beside the version wrapped the header's
+        four screens to two rows. UPDATE takes the version's room and the header's items stand closer while it shows."""
+        from pathlib import Path
+        from PySide6.QtGui import QFontDatabase
+        import bitcomposer.player as pkg
+        for f in sorted((Path(pkg.__file__).parent / "fonts").glob("*.ttf")):   # the window's own fonts, as app.py loads them
+            font = QFontDatabase.addApplicationFont(str(f))
+            self.addCleanup(QFontDatabase.removeApplicationFont, font)
+        b = self.b
+        b.set_screen(1920, 1032)
+        warnings = []
+        eng, win = self._window(b, warnings)
+        win.show()
+        self.pump(0.5)
+        self.assertEqual(win.width(), 760)
+        tabs, update = _item(win, "tabs"), _item(win, "updateButton")
+        row = max(t.height() for t in tabs.childItems() if t.isVisible())
+        self.assertEqual(tabs.height(), row)
+        b.offer({"version": "2.3.0rc1", "tag": "v2.3.0rc1", "page": "p", "installer": None})
+        self.pump(0.3)
+        self.assertTrue(update.isVisible())
+        self.assertEqual(tabs.height(), row)                           # 80: SOUNDS on a second row
+        self.assertEqual(update.property("text"), "UPDATE")
+        b._updating = True                                             # while it runs: dimmed, the same width
+        b.updateChanged.emit()
+        self.pump(0.2)
+        self.assertEqual(tabs.height(), row)
+        self.assertAlmostEqual(update.property("opacity"), 0.45)
+        b._updating = False
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_library_s_rename_and_replace(self):
+        """LIBRARY: RENAME's field takes the keys as it opens, its text selected to type over; RENAME stays where it is,
+        where DELETE slid into its place, so a double click on RENAME asked to delete. ADD's "replace?" says CANCEL for
+        what it does, where it said KEEP BOTH OFF."""
+        from pathlib import Path
+        b, _ = self._a_game()
+        warnings = []
+        eng, win = self._window(b, warnings)
+        win.show()
+        win.setProperty("tab", 2)
+        self.pump(0.5)
+        rename, delete = _item(win, "rename:test_quest"), _item(win, "delete:test_quest")
+        where = (rename.x(), delete.x())
+        _click(self, win, rename)
+        self.pump(0.2)
+        field = _item(win, "renameField:test_quest")
+        self.assertTrue(field.isVisible())
+        self.assertTrue(field.property("activeFocus"))
+        self.assertEqual(field.property("selectedText"), "test_quest")
+        self.assertTrue(rename.isVisible())
+        self.assertTrue(rename.property("on"))
+        self.assertEqual((rename.x(), delete.x()), where)
+        _click(self, win, rename)                                      # a double click's second
+        self.pump(0.2)
+        self.assertEqual((win.property("packRenaming"), win.property("packConfirm")), ("test_quest", ""))
+        _click(self, win, _item(win, "delete:test_quest"))             # DELETE asks, and closes the rename
+        self.pump(0.2)
+        self.assertEqual((win.property("packRenaming"), win.property("packConfirm")), ("", "test_quest"))
+        win.setProperty("packConfirm", "")
+        b.add_path(str(Path(self.tmp.name) / "made" / "pack.json"))    # the same pack again
+        self.pump(0.2)
+        cancel = _item(win, "cancelAdd")
+        self.assertTrue(cancel.isVisible())
+        self.assertEqual(cancel.property("text"), "CANCEL")
+        _click(self, win, cancel)
+        self.pump(0.2)
+        self.assertEqual(b.importState["pendingAdd"], "")
+        self.assertFalse(cancel.isVisible())
+        self.assertEqual([p["name"] for p in b.packs], ["test_quest"])
         self.assertEqual(warnings, [])
         win.close()
         del eng, win
