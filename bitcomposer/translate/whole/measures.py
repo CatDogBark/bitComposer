@@ -1,49 +1,25 @@
-"""Whole songs written from a pack's tables (phase 4 of docs/IDIOM.md, the
-integration): no original to follow, every part free, on a skeleton the
-tables give.
+"""One whole written song from end to end, and its measures (phase 4 of
+docs/IDIOM.md). The account of the path is plan.py's.
 
-    python tools/whole.py --pack PACK.json --seeds 1-20 -o DIR
+compose is the one call that makes a song: the plan (plan.plan), the
+samples (render.samples_for), the parts written (plan.write), the echo
+(the vocabulary's word, the sound set's habits, or what the caller hands
+in), the score (render.score_of) and, where asked, the score read back
+by the readers. `written.compose_written` and tools/whole.py both go
+through it.
 
-The plan comes first, each draw from the pack's tables, once a song: the
-key and the tempo; the form, part by part (new, again or back by index,
-each new part's length by the song's length habit, a repeat as long as the
-part it repeats) and the bar the loop returns to (after an intro: a first
-part the form never comes back to); the band with each part's weight (one
-of the game's songs' balances); the chords, bar by bar from the chord
-mixture (a repeated part keeps its chords; the loop's first bar from the
-loops table); the texture a part of the form (which parts sound through
-it, among the band's: the part-textures table, a part keeping one texture
-through nine bars in ten in the readings); each part's register, sounded
-share and habits, the drums' each group's own. Then the parts are written
-in turn by the free writers on a Song built from the plan: the drums, the
-bass, the upper parts (harmony, accompaniment, arp), the melody and the
-counter-line, each reading the band written before it (its shared hits
-to lock to, counted against the band the plan has playing in the bar; its
-sounding tones to stay clear of), as a part substituted into a game's
-song reads the song. The band's energy is not read here: the texture is
-the arrangement, and a part the plan has play alone plays. Last the notes
-become a score on the pack's samples, rendered by the converter's back
-end as a game's song is (spc.convert.render), and the score is read back
-by the readers for the measures.
-
-What is hand-set here is the rendering, not the writing: the voices'
-levels and pans (LEVELS, PANS), how the eight voices are shared out
-(WANTS, allot) and the pool a part's sample comes from (POOLS); the echo
-follows the pack's own echo habits as the generator's did (score.of_song).
+measures gives a song read back its numbers part by part (the share of
+bars a part plays, its strikes a bar, bars repeating the bar before,
+distinct bars over SPAN), with the band, the form and the tune's own
+(tune_measures: chord tones on the beat, repeated notes, steps and leaps,
+distinct bar cells, bars echoing an earlier bar, its range).
 """
 from __future__ import annotations
-import math
 import random
-from fractions import Fraction
-import re
 import statistics
-from collections import Counter
-from dataclasses import dataclass, field
 
-from .. import harmony, harness, rhythm, tables, vocab, writer
-from ..writer import scale_index, scale_pitch
+from .. import harmony, rhythm, vocab
 from .. import roles as R
-from ..vocab import Span
 
 from . import plan as plan_mod, render as render_mod   # noqa: E402  the package's other sections
 
@@ -110,7 +86,8 @@ def compose(models: dict, pack: dict, own: set, pack_name: str, seed: int, game:
             echo="habit") -> dict:
     """One whole song: the plan, the parts written, the score (and {role: first voice}), the song read back and its
     measures; {"plan", "song", "written", "score", "first", "samples", "echo", "read", "measures"}. `echo`: "habit"
-    draws it from the pack's habits (the tools' way, and the default); a dict is used as given; None is a dry song.
+    (the default, the tools' way) draws it: the vocabulary's echo word where it has one, else the sound set's habits; a
+    dict is used as given; None is a dry song.
     The caller may hand in a function of the plan too, called once the plan is drawn (the product's policy lives
     outside this package: bitcomposer.performance)."""
     p = plan_mod.plan(models, seed, game, title, max_bars, min_bars, themed=themed, band_returns=band_returns)

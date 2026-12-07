@@ -26,7 +26,7 @@ import math
 import random
 from dataclasses import dataclass
 
-ECHO_HABIT = "habit"                  # whole.compose's default: the echo as the sound set's habits give it (the tools' way)
+ECHO_HABIT = "habit"                  # whole.compose's default (the tools' way): the vocabulary's echo word where it has one, else the sound set's habits
 
 # The player's old vibrato rule, the fallback where a vocabulary has no `vibrato` word (an import counted before round 72)
 VIBRATO_HOLD = 0.35                   # seconds a note must sound to take vibrato (the word's count uses the same threshold)
@@ -48,7 +48,7 @@ class Performance:
     loops: int                        # how many times the loop plays in all
     tail_bars: int                    # the loop's first bars once more after the form, fading
     fade: float                       # seconds
-    echo: str                         # ECHO_HABIT (the sound set's habit), "song" (the player's policy) or "off"
+    echo: str                         # ECHO_HABIT (the writer's own draw), "song" (the player's policy) or "off"
     vibrato: bool
 
     @classmethod
@@ -186,9 +186,10 @@ def perform(out: dict, performance: Performance, models: dict | None = None, see
     it did, for the song's message and its info: {"vibrato": notes, "vibrato_from": "word" | "rule" | None}."""
     done = {"vibrato": 0, "vibrato_from": None}
     if performance.vibrato:
-        words = vibrato_words(models, out["plan"], vibrato_stream(seed)) if seed is not None else None
+        stream = vibrato_stream(seed) if seed is not None else None   # one stream for both (round 184): the notes' draws had started
+        words = vibrato_words(models, out["plan"], stream) if seed is not None else None   # it again, on the numbers the words took
         done["vibrato_from"] = "word" if words is not None else "rule"
-        done["vibrato"] = vibrato(out["score"], out["plan"], out["first"], words, vibrato_stream(seed) if seed is not None else None)
+        done["vibrato"] = vibrato(out["score"], out["plan"], out["first"], words, stream)
     return done
 
 

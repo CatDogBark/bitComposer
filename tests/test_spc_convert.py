@@ -287,6 +287,20 @@ class Envelopes(unittest.TestCase):
         self.assertEqual(len(snes_chip.envelope_track(0xFF, 0xE0, 0xB8, [], 10 * 32000)), 3)   # attack, decay, held: no more
         self.assertIn(3200, level)
 
+    def test_a_bent_increase_after_a_decrease_below_0(self):
+        # GAIN 0x9F (a linear decrease, every sample) takes a level of 0 below 0 and holds it there; at sample 188 the
+        # driver switches to GAIN 0xFF (the bent increase, every sample). The SNES chip compares the level it worked
+        # out unsigned, so the -0x20 reads as past 0x600 and the first step is 8: the emulator's levels are 8, 40, 72
+        # (signed, the model's were 32, 64, 96)
+        levels = lambda changes: [lv for _, lv in snes_chip.envelope_track(0x00, 0x00, 0x9F, changes, 240, start=9)]  # noqa: E731
+        self.assertEqual(levels([(188, 0x00, 0x00, 0xFF)])[:4], [0, 8, 40, 72])
+        # GAIN 0xFA steps every 8 samples. The SNES chip works the next level out in every sample, stepping or not, and
+        # compares the one from the sample before: so the level below 0 is still there only when the switch is seen in
+        # a sample the rate steps in (sample 9 + 191 = 200); otherwise it has been worked out again from 0, and the
+        # first step is 0x20 (the emulator's levels, both ways)
+        self.assertEqual(levels([(188, 0x00, 0x00, 0xFA)])[:3], [0, 32, 64])
+        self.assertEqual(levels([(191, 0x00, 0x00, 0xFA)])[:3], [0, 8, 40])
+
     def test_adsr_rises_decays_and_holds(self):
         # attack 15 (at once), decay 7, sustain level 3 (boundary 0x400), sustain rate 0 (hold)
         nodes = convert.envelope(0x8F | 0x70, 3 << 5, 0, 100.0)
@@ -297,6 +311,121 @@ class Envelopes(unittest.TestCase):
     def test_direct_gain_is_flat(self):
         nodes = convert.envelope(0x00, 0x00, 0x40, 100.0)                  # GAIN direct, level 0x40 << 4
         self.assertTrue(all(level == 32 for _, level in nodes))
+
+
+class PitchModulationRecordings(unittest.TestCase):
+    """_bake_pitch_modulation's walk over its groups of notes played alike, on notes built in code and a stand-in for
+    the emulator's recording of the voice (no emulator): group g is heard as the value g + 1, or silent."""
+
+    SPAN = 1600                                            # samples of the recording each group has to itself
+
+    def bake(self, sizes, silent=(), room=None):
+        found, tapped = [], array("h")
+        for g, size in enumerate(sizes):
+            t = (g * self.SPAN + 320) / 32000
+            for _ in range(size):                          # alike: the same sample, pitch and envelope, nothing below
+                found.append(notes.Note(voice=1, start=t, sample=0, pitch=0x400 + g, volume=(50, 50), adsr=(0, 0), gain=0x7F,
+                                        echo=False, noise=False, brr=(0x0400, 0x0409), end=t + 0.005, pmon=True))
+            tapped.extend([0 if g in silent else g + 1] * self.SPAN)
+        score = convert.Score(found, len(sizes) * self.SPAN / 32000, 8, [(0.0, 127, 127)])
+        song = convert._Song(score, convert._Master(score.master))
+        if room is not None:                               # IT's samples taken but for `room`
+            song.samples = [None] * (it_song.MAX_SAMPLES - room)
+        from types import SimpleNamespace
+        from unittest import mock
+        with mock.patch.object(convert, "emulate_run", lambda snap, seconds, taps=0: SimpleNamespace(tapped={1: tapped})):
+            convert._bake_pitch_modulation(song, score.seconds)
+        return song, found
+
+    def heard(self, song, ins, key):
+        """The group whose recording a key of an instrument of recordings plays."""
+        smp = song.samples[song.instruments[ins - 1].keyboard[key][1] - 1]
+        return struct.unpack_from("<h", smp.data)[0] - 1
+
+    def test_a_silent_first_group_is_left_out(self):
+        # the commonest group's recording is silent: the next is the first kept, and makes the first instrument
+        # (counted by the walk, it went on key 2 of an instrument never made: a TypeError)
+        song, found = self.bake([2, 1], silent={0})
+        self.assertEqual([song.baked_of.get(id(n)) for n in found], [None, None, (1, 1)])   # the silent group plays as notes
+        self.assertEqual((self.heard(song, 1, 1), len(song.instruments), len(song.samples)), (1, 1, 1))
+
+    def test_a_silent_recording_at_a_keyboard_s_start(self):
+        # 122 groups, the 120th silent: the 121st and 122nd open the second instrument (counted by the walk, they went
+        # on keys 2 and 3 of the first, over groups 1 and 2, whose notes then played them)
+        song, found = self.bake([1] * 122, silent={119})
+        self.assertEqual(len(song.instruments), 2)
+        for g, n in enumerate(found):
+            if g == 119:
+                self.assertNotIn(id(n), song.baked_of)
+                continue
+            self.assertEqual(self.heard(song, *song.baked_of[id(n)]), g, g)
+        self.assertEqual([song.baked_of[id(found[g])] for g in (0, 118, 120, 121)], [(1, 1), (1, 119), (2, 1), (2, 2)])
+
+    def test_what_did_not_fit_is_counted_in_the_walk_s_order(self):
+        # groups of 1, 1, 1, 5 and 5 notes, as found, with room for two recordings: the two of five are kept and the three
+        # of one are left out (counted in the order found, from the third on, it said 11)
+        song, found = self.bake([1, 1, 1, 5, 5], room=2)
+        self.assertEqual((len(song.baked_of), song.unbaked), (10, 3))
+
+
+class Lengths(unittest.TestCase):
+    """How long a snapshot is run for and its module lasts (no emulator: a stand-in records what it is asked)."""
+
+    def tagged(self, length: bytes, fade: bytes, binary: bool = False):
+        data = bytearray(tiny().raw)
+        data[0x23] = 26                                    # an ID666 tag
+        if binary:
+            data[0xA9:0xAC], data[0xAC:0xB0] = length, fade
+        else:
+            data[0x9E:0xA9], data[0xA9:0xAC], data[0xAC:0xB1] = b"12/05/2026\0", length, fade
+        return spc.read(bytes(data))
+
+    def run_for(self, snap):
+        from unittest import mock
+        asked = []
+
+        def run(snap_, seconds, **kw):
+            asked.append(seconds)
+            return emulate.Run(writes=[], keyons=[], seconds=seconds, instructions=0, audio=None)
+        with mock.patch.object(convert, "emulate_run", run):
+            score = convert.score_of(snap)
+        return asked, score
+
+    def test_a_tag_that_claims_days_is_run_for_twenty_minutes(self):
+        # a binary tag can claim 0xFFFFFF s and 0xFFFFFFFF ms of fade: the driver is run for convert.LONGEST and no more,
+        # the fade kept at the end. A text tag says 999 s and 99.999 at the most, and any song a game plays through is
+        # shorter (the longest of 1,836 read is under twelve minutes): run as its tag says, none is cut by this
+        asked, score = self.run_for(self.tagged(b"\xff\xff\xff", b"\xff\xff\xff\xff", binary=True))
+        self.assertEqual((asked, score.seconds, score.fade), ([convert.LONGEST], convert.LONGEST, convert.LONGEST))
+        asked, score = self.run_for(self.tagged(b"999", b"99999"))
+        self.assertEqual((asked, score.seconds, score.fade), ([1098.999], 1098.999, 99.999))
+        asked, score = self.run_for(self.tagged(b"691", b"00000"))
+        self.assertEqual((asked, score.seconds), ([691.0], 691.0))
+        asked, score = self.run_for(self.tagged(b"120", b"10000"))
+        self.assertEqual((asked, score.seconds, score.fade), ([130.0], 130.0, 10.0))
+
+    def test_a_song_past_it_s_patterns_says_so_and_keeps_its_fade(self):
+        # 500 s at 100 rows a second is 50,000 rows; IT's 200 patterns hold 40,000. The module stops at 400 s, says so,
+        # and fades over its last 10 s, where its fade had lain past the end and it stopped at full volume
+        import warnings
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            song = convert.render(convert.Score([], 500.0, 1, [(0.0, 127, 127)], fade=10.0))
+        info = song["info"]
+        self.assertEqual((sum(p.rows for p in song["patterns"]), info["seconds"], info["cut"]), (40000, 400.0, 100.0))
+        self.assertEqual(len(caught), 1)
+        self.assertIn("the module stops at 400.0 s, faded over its last 10 s", str(caught[0].message))
+        master = info["channels"] - 1
+        levels = [(p * it_song.ROWS_PER_PATTERN + r, row[master].effect_val) for p, pat in enumerate(song["patterns"])
+                  for r, row in enumerate(pat.data) if row[master].effect == it_song.FX_SET_GLOBAL_VOLUME]
+        self.assertTrue(39000 <= levels[0][0] < 39100, levels[0])           # the fade starts 10 s from the module's end
+        self.assertEqual([v for _, v in levels], sorted((v for _, v in levels), reverse=True))
+        self.assertLessEqual(levels[-1][1], 1)                               # and ends near silence
+        # a song within IT's patterns: no warning, nothing cut, its fade where it was
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            short = convert.render(convert.Score([], 1.37, 1, [(0.0, 127, 127)], fade=0.5))
+        self.assertEqual((caught, short["info"]["seconds"], short["info"]["cut"]), ([], 1.37, 0.0))
 
 
 class Clock(unittest.TestCase):
@@ -369,7 +498,6 @@ class Cells(unittest.TestCase):
             it_song._NOTHING.note = 1                            # the blank that is read in a cell's place takes no writing
 
 
-@unittest.skipUnless(emulate.available(), "needs the compiled emulator")
 class ITSong(unittest.TestCase):
     """The IT half alone: lines written as cells, no emulator."""
 
@@ -436,8 +564,46 @@ class Voices(unittest.TestCase):
         self.assertFalse(any(run.tapped[1]))                                # never keyed on
 
 
-@unittest.skipUnless(emulate.available() and _have_openmpt(), "needs the compiled emulator and libopenmpt")
+@unittest.skipUnless(emulate.available(), "needs the compiled emulator")
+class EnvelopeAgainstTheEmulator(unittest.TestCase):
+    def test_a_bent_increase_after_a_decrease_below_0(self):
+        # keyed on with GAIN 0x9F (a linear decrease: the level goes below 0 and is held at 0), then a bent increase
+        # written a few milliseconds on, `nops` NOPs later; the voice's own output on a sample of one held value gives
+        # the emulator's envelope, and the model's first levels after the switch are the same
+        def snap_for(bent, nops):
+            data = bytearray(tiny(()).raw)
+            dc = block(12, 0, [7] * 16) + block(12, 0, [7] * 16, loop=True, end=True)   # 28672 throughout
+            data[spc.RAM + 0x0400:spc.RAM + 0x0400 + len(dc)] = dc
+            regs = ((0x5D, 0x10), (0x04, 0), (0x03, 0x10), (0x00, 100), (0x01, 100), (0x05, 0x00), (0x07, 0x9F),
+                    (0x0C, 0x7F), (0x1C, 0x7F), (0x6C, 0x20), (0x4C, 0x01))
+            code = b"".join(bytes([0x8F, r, 0xF2, 0x8F, v, 0xF3]) for r, v in regs)
+            code += bytes([0x8F, 4, 0x10, 0x8D, 0x00, 0xFE, 0xFE, 0x6E, 0x10, 0xF9]) + bytes(nops)   # 4 x 256 loops, then NOPs
+            code += bytes([0x8F, 0x07, 0xF2, 0x8F, bent, 0xF3, 0x2F, 0xFE])
+            data[spc.RAM + 0x0200:spc.RAM + 0x0200 + len(code)] = code
+            return spc.read(bytes(data))
+
+        firsts = {}
+        for bent, nops in [(0xFF, 0)] + [(0xFA, k) for k in range(0, 64, 4)]:   # 0xFA steps every 8 samples: the switch
+            snap = snap_for(bent, nops)                                          # seen in a sample it steps in, or not
+            run = emulate.run(snap, 0.1, taps=1)
+            heard = []
+            for v in run.tapped[0]:
+                level = round(v * 2048 / 28672)
+                if level and (not heard or level != heard[-1]):
+                    heard.append(level)
+            n, = notes.decode(snap, run.writes, keyons=run.keyons)
+            start = snes_chip.envelope_start(n.start)
+            changes = [(snes_chip.seen(t) - start, a1, a2, g) for t, a1, a2, g in n.envelopes]
+            model = [lv for _, lv in snes_chip.envelope_track(*n.adsr, n.gain, changes, 3200, start) if lv]
+            self.assertEqual(model[:3], heard[:3], (hex(bent), nops))
+            self.assertIn(heard[:3], ([8, 40, 72], [32, 64, 96]))
+            firsts.setdefault(bent, set()).add(heard[0])
+        self.assertEqual(firsts, {0xFF: {8}, 0xFA: {8, 32}})                 # both ways seen
+
+
+@unittest.skipUnless(emulate.available(), "needs the compiled emulator")
 class Convert(unittest.TestCase):
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_pitch_modulation_is_kept_as_played(self):
         # voice 1 plays the same sample with its pitch bent by voice 0's output (PMON bit 1)
         voice1 = ((0x14, 0), (0x12, 0x00), (0x13, 0x10), (0x10, 100), (0x11, 100), (0x15, 0x00), (0x17, 0x7F), (0x2D, 0x02))
@@ -487,6 +653,7 @@ class Convert(unittest.TestCase):
         start = next(r for r, c in enumerate(rows) if 0 < c.note < 120)
         self.assertEqual(rows[start + 1].note, itf.NOTE_CUT)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_notes_under_it_s_lowest_key(self):
         # a sample played five octaves and more under its rate (DKC2's bass): pitch 0x0080 is C-0 on a
         # 32 kHz C5Speed, which a cell cannot write (its note 0 reads as none), and 0x0070 is under it;
@@ -505,6 +672,7 @@ class Convert(unittest.TestCase):
             level = lambda a: math.sqrt(sum(v * v for v in a[6400:]) / len(a[6400:]))   # noqa: E731
             self.assertAlmostEqual(level(pcm[:len(emu)]) / level(emu), 1.0, delta=0.1)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_held_note_panned_by_its_driver(self):
         # keyed hard left, then after a wait (0.38 s: 256 x 256 loops) moved hard right, still held:
         # the module follows, its left side silent after the move as the emulator's is
@@ -542,6 +710,7 @@ class Convert(unittest.TestCase):
         frames.frombytes(copy.data)
         self.assertEqual(next(i for i, v in enumerate(frames) if v), 256 + 7)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_an_echo_of_delay_0(self):
         # EDL 0: the echo's buffer holds one sample, so the echo is a loop of a sample's delay through
         # the filter (FIR7 alone, passing all) and the feedback (0.5): a gain of 2 at the bottom, at echo
@@ -557,6 +726,7 @@ class Convert(unittest.TestCase):
         level = lambda a: math.sqrt(sum(v * v for v in a[6400:]) / len(a[6400:]))   # noqa: E731
         self.assertAlmostEqual(level(pcm[:len(emu)]) / level(emu), 1.0, delta=0.12)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_note_keyed_at_pitch_0_and_given_its_pitch_after(self):
         # keyed with its pitch at 0, the pitch written a moment later (EarthBound sweeps up from 0)
         start = tuple((r, {0x4D: 0, 0x00: 50, 0x01: 50, 0x02: 0, 0x03: 0}.get(r, v)) for r, v in TINY) + KON0
@@ -573,6 +743,7 @@ class Convert(unittest.TestCase):
         self.assertEqual(song["info"]["notes"], 1)
         self.assertGreater(max(abs(v) for v in pcm), 1000)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_voice_over_it_s_volume_ceiling_under_a_low_master(self):
         # voice volume 100 (IT's stop at 64) under a master of 0x40: the global volume rises to 100
         # and the channel's volume falls to 64, the product the same, so the note is as loud as played
@@ -589,6 +760,7 @@ class Convert(unittest.TestCase):
         level = lambda a: math.sqrt(sum(v * v for v in a[6400:]) / len(a[6400:]))   # noqa: E731
         self.assertAlmostEqual(level(pcm[:len(emu)]) / level(emu), 1.0, delta=0.1)
 
+    @unittest.skipUnless(_have_openmpt(), "needs libopenmpt")
     def test_a_tiny_driver_becomes_a_playable_module(self):
         snap = tiny()
         with tempfile.TemporaryDirectory() as d:

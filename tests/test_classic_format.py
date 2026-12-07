@@ -106,10 +106,6 @@ class CliNaming(unittest.TestCase):
             self.assertEqual(names, sorted([f"{title}.it", f"{title} (auto).it", f"{title} 2.it", f"(auto) {title}.it"]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SongMessage(unittest.TestCase):
     """The machine-readable lines players read: voices by role, what the song drew."""
 
@@ -148,3 +144,6 @@ class Pitch(unittest.TestCase):
                if 0 < p.data[r][pattern.CH_MELODY].note < 120]
         self.assertGreaterEqual(min(mel), 55)          # the lead sits above the chords
 
+
+if __name__ == "__main__":
+    unittest.main()

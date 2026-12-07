@@ -4,6 +4,10 @@ from collections import Counter
 from fractions import Fraction
 import unittest
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer.translate import rhythm, tables, writer
 from bitcomposer.translate.vocab import Span
 
@@ -225,10 +229,6 @@ class WriterTests(unittest.TestCase):
         self.assertFalse(m.fits("0:R 1:R 2:R 3:R"))                  # one tone, all anchors
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DrumWriterTests(unittest.TestCase):
     def _kit_song(self, sid="d", bars=4, figure=((0.0, "k"), (1.0, "s"), (2.0, "k"), (3.0, "s"), (0.5, "h"), (1.5, "h"), (2.5, "h"), (3.5, "h"))):
         chords = [Span(0.0, 4.0 * bars, 0, "", 1.0)]
@@ -382,6 +382,18 @@ class UpperPartTests(unittest.TestCase):
 
 
 class MelodyTests(unittest.TestCase):
+
+    def test_the_move_a_half_that_comes_back_ends_on(self):
+        """Round 181: after a half bar that comes back, the next new note is drawn after the half's own last move, as
+        after a bar that comes back. It had been the half's last note's distance from the note before the half."""
+        import importlib
+        tune = importlib.import_module("bitcomposer.translate.writer.tune")
+        self.assertEqual(tune.last_move_of([60.0, 62.0, 64.0], 67.0), "+2")                         # not -3, the way from the note before
+        self.assertEqual(tune.last_move_of([64.0, 64.0], 60.0), "0")
+        self.assertEqual(tune.last_move_of([65.0, 62.0], None), "-3")
+        self.assertEqual(tune.last_move_of([64.0], 67.0), "-3")                                     # one note: its move is from the note before
+        self.assertEqual(tune.last_move_of([64.0], None), "0")                                      # the tune's first note of all
+
     def test_scale_steps_round_trip_and_the_urn(self):
         major = {0, 2, 4, 5, 7, 9, 11}
         line = [60, 62, 64, 67, 65, 64]
@@ -443,3 +455,37 @@ class MelodyTests(unittest.TestCase):
         self.assertTrue(any("bar" in line for line in w.log))
         new = harness.score_with(ctx, [w], "melody", ["test"])
         self.assertEqual(len([n for n in new.notes if n.voice in w.replaced]), len(w.notes))
+
+
+class ReferenceSetTests(unittest.TestCase):
+    """The tune-copy reference set is kept outside the repository, and the code names no path of its own for it."""
+
+    def test_the_set_is_the_file_the_environment_names(self):
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        from bitcomposer.translate import harness
+        with mock.patch.dict(os.environ), tempfile.TemporaryDirectory() as folder:
+            os.environ.pop(harness.REFERENCE_ENV, None)
+            self.assertIsNone(harness.reference_path())
+            self.assertIsNone(harness.reference_index())      # no file named: none is looked for, in a home folder or anywhere
+            os.environ[harness.REFERENCE_ENV] = ""
+            self.assertIsNone(harness.reference_path())       # named empty is not named
+            missing = os.path.join(folder, "none.json")
+            os.environ[harness.REFERENCE_ENV] = missing
+            self.assertEqual(harness.reference_path(), missing)
+            self.assertIsNone(harness.reference_index())      # named, and not on this machine
+            held = os.path.join(folder, "phrases.json")
+            with open(held, "w", encoding="utf-8") as fh:
+                json.dump({"about": "a set of one", "phrases": [{"song": "s", "game": "g", "title": "t", "bar": 0, "rhythm": [0, 12], "intervals": [2]}]}, fh)
+            os.environ[harness.REFERENCE_ENV] = held
+            index = harness.reference_index()
+            self.assertEqual(len(index.rows), 1)
+            self.assertTrue(index.matches([0, 12], [2]))
+            self.assertIs(harness.reference_index(held), index)   # loaded once
+        self.assertFalse(hasattr(harness, "REFERENCE"))           # the home path the code once held
+
+
+if __name__ == "__main__":
+    unittest.main()

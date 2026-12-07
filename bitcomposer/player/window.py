@@ -13,7 +13,25 @@ from .openmpt import LibraryMissing, lib as openmpt_lib
 from .audio import make_output, OutputUnavailable
 from . import desktop
 
-QT_HINT = "PySide6 is missing: the player's window needs it. pipx install --force bitcomposer puts it back"
+# What puts a missing part back: the Windows build's own installer or zip, or pipx for a copy from PyPI.
+PUT_BACK = "installing bitComposer again" if getattr(sys, "frozen", False) else "pipx install --force bitcomposer"
+QT_HINT = f"PySide6 is missing: the player's window needs it, and {PUT_BACK} puts it back"
+MB_ICONERROR = 0x10
+
+
+def say_failure(text: str) -> None:
+    """Say why the player could not start: on the console it was started from, or in a message box where it has none.
+    The Windows build's exe is a windowed program, whose stderr is None: the reason went nowhere, and a double-click on
+    a player that could not start did nothing at all. sys.__stderr__ is asked as well, since it stays None where a
+    stand-in has been put in stderr's place, and a stand-in is no console either."""
+    if sys.stderr is not None and sys.__stderr__ is not None:
+        print(text, file=sys.stderr)
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, f"bitComposer could not start.\n\n{text}", "bitComposer", MB_ICONERROR)
+    except (AttributeError, OSError):         # not Windows: there is nowhere left to say it
+        pass
 
 
 def check() -> int:
@@ -54,8 +72,15 @@ def install_desktop() -> int:
     if not sys.platform.startswith("linux"):
         print("desktop entries are a Linux thing; on Windows the installer makes the Start menu entry")
         return 1
-    cmd = desktop.launch_command() or f"{sys.executable} -m bitcomposer.player"
-    entry = desktop.write_entry(f'"{cmd}"' if " " in cmd else cmd)
+    # Only an installed copy gets an entry, as at a first launch (desktop.ensure_entry) and for start at login: a menu
+    # starts a program, not `python -m` in a checkout's folder. The entry once written for one quoted the whole command
+    # line as one program's path, which the menu could not start, and said it was written.
+    cmd = desktop.launch_command()
+    if cmd is None:
+        print("the app-menu entry is for an installed copy (pipx install bitcomposer, then bitcomposer-player "
+              "--install-desktop); a checkout run as python -m bitcomposer.player cannot be started from a menu")
+        return 1
+    entry = desktop.write_entry(desktop._quote(cmd))
     desktop.announce_icons()
     print(f"wrote {entry} (runs {cmd})")
     return 0
@@ -98,12 +123,15 @@ def main(argv=None) -> int:
     try:
         openmpt_lib()
     except LibraryMissing as e:
-        print(e, file=sys.stderr)
+        say_failure(str(e))
         return 1
     try:
+        # Qt itself, here: app.py loads it only once run() has started, so a Qt that could not load went past this
+        # as a traceback.
+        from PySide6 import QtQuick, QtWidgets  # noqa: F401
         from .app import run
     except ImportError as e:
-        print(f"{QT_HINT} ({e})", file=sys.stderr)
+        say_failure(f"{QT_HINT} ({e})")
         return 1
     return run(args.music_dir, screenshot=args.screenshot, screen=args.screen, scale=args.scale, panels=args.panels,
                minimized=args.minimized, try_update=args.try_update)

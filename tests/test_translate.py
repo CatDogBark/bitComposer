@@ -1,5 +1,6 @@
 """The translator: songs read as music (synthetic: no game files).
 Run with: python3 -m unittest discover -s tests"""
+import os
 import random
 
 from support import unittest  # noqa: F401
@@ -336,6 +337,21 @@ class Form(unittest.TestCase):
         # at the scale of sections, a four-bar part played twice at once is one section
         self.assertEqual([(p.label, p.bar, p.bars) for p in f.sections], [("A", 0, 2), ("B", 2, 8), ("C", 10, 4)])
 
+    def test_silent_bars_at_the_grids_end_read_as_one(self):
+        # a grid drawn to a score's whole length runs on past its notes (a written song read back): with three bar lines
+        # or more past the last note the last bar's end was read past the half bars' edges, an IndexError. More silent
+        # bars read as one does (a song with no loop heard has its last part run to the grid's first bar past the notes)
+        import dataclasses
+        from bitcomposer.translate import form
+        for order, loop, last in (("IABABAB", (2, 8), ("C", 6, 4)), ("IAAB", (None, None), ("C", 10, 5))):
+            song = self.song_in_parts(order)
+            g = beat.find([(p.start, p.level, p.voice) for p in song.notes])
+            bar = (g.bar_times[-1] - g.bar_times[0]) / (len(g.bar_times) - 1)
+            for extra in (1, 2, 3, 4, 8):
+                f = form.read(song, dataclasses.replace(g, bar_times=list(g.bar_times) + [g.bar_times[-1] + bar * k for k in range(1, extra + 1)]))
+                self.assertEqual(((f.loop_bar, f.loop_bars), (f.parts[-1].label, f.parts[-1].bar, f.parts[-1].bars), len(f.parts)),
+                                 (loop, last, 3 if loop[0] else 4), (order, extra))
+
 
 class Events(unittest.TestCase):
     def test_a_sample_s_notes_are_named_against_its_own_tuning(self):
@@ -511,6 +527,171 @@ class Archives(unittest.TestCase):
         (self.d / "Test Quest.rsn").write_bytes(b"Rar!")
         with self.assertRaisesRegex(ValueError, "7-Zip or unar"):
             archives.spc_files([self.d / "Test Quest.rsn"], self.d / "unpacked")
+
+    def zip_of(self, name, flags=None, method=None, damaged=False):
+        """A zip of one stored SPC file, its bytes then changed: the general flags and the method in both headers, or
+        the member's first byte (its CRC then no longer matches)."""
+        import struct
+        import zipfile
+        path, member = self.d / name, "01 Title.spc"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+            z.writestr(member, b"SNES-SPC700 snapshot")
+        raw = bytearray(path.read_bytes())
+        central = raw.find(b"PK\x01\x02")
+        for value, local, there in ((flags, 6, 8), (method, 8, 10)):
+            if value is not None:
+                struct.pack_into("<H", raw, local, value)
+                struct.pack_into("<H", raw, central + there, value)
+        if damaged:
+            raw[30 + len(member)] ^= 0xFF                            # past the 30-byte local header and the name
+        path.write_bytes(bytes(raw))
+        return path
+
+    def test_a_zip_it_cannot_read_says_so(self):
+        # a locked member, a method zipfile has not and a damaged member each raised its own error (RuntimeError,
+        # NotImplementedError, BadZipFile), past what the import says of an archive that cannot be read (ValueError)
+        from bitcomposer.translate import archives
+        for path in (self.zip_of("locked.zip", flags=0x1), self.zip_of("method.zip", method=99), self.zip_of("damaged.zip", damaged=True)):
+            with self.assertRaisesRegex(ValueError, rf"{path.name}: cannot unpack 01 Title\.spc", msg=path.name):
+                archives.spc_files([path], self.d / "unpacked")
+        self.assertEqual([f.read_bytes() for f in archives.spc_files([self.zip_of("whole.zip")], self.d / "unpacked")],
+                         [b"SNES-SPC700 snapshot"])                  # the same zip unchanged reads
+
+    def test_a_zip_is_held_to_what_an_archive_may_unpack_to(self):
+        import unittest.mock
+        import zipfile
+        from bitcomposer.translate import archives
+        path = self.d / "Test Quest.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("01 Title.spc", b"x" * 8)
+            z.writestr("02 Field.spc", b"y" * 8)
+        with unittest.mock.patch.object(archives, "UNPACKED_BYTES", 15):
+            with self.assertRaisesRegex(ValueError, "too big for one game's set"):
+                archives.spc_files([path], self.d / "unpacked")
+        with unittest.mock.patch.object(archives, "UNPACKED_BYTES", 16):
+            self.assertEqual(len(archives.spc_files([path], self.d / "unpacked")), 2)
+
+    def test_names_windows_cannot_hold_are_written_with_underscores(self):
+        """An SPC named with a character Windows cannot hold failed the whole zip there ("Invalid argument"), and a `:`
+        wrote into a hidden stream of a file named for what came before it. Each becomes _, trailing dots and spaces
+        go, on every system; other names are kept as they are."""
+        import zipfile
+        from bitcomposer.translate import archives
+        into = self.d / "into"
+        into.mkdir()
+        for c in '<>:"|?*\x00\x01\x1f':
+            self.assertEqual(archives._keep(f"Who Goes There{c}.spc", into).name, "Who Goes There_.spc", repr(c))
+        self.assertEqual(archives._keep("set/disc 2\\Boss?.spc", into).name, "Boss_.spc")     # its folders never were kept
+        self.assertEqual(archives._keep("Song.spc. . ", into).name, "Song.spc")
+        self.assertEqual(archives._keep('?*:"', into).name, "____")
+        self.assertEqual(archives._keep(". . .", into).name, "song.spc")                          # nothing left
+        kept = "01 Title (Remix) [v2] #1 & Co's, Élan.spc"
+        self.assertEqual(archives._keep(kept, into).name, kept)
+        zipped = self.d / "Odd Names.zip"
+        with zipfile.ZipFile(zipped, "w") as z:
+            for i, name in enumerate(("01 Who Goes There?.spc", "02 A:B.spc", "03 <Boss>.spc", "04 Who Goes There_.spc")):
+                z.writestr(name, bytes([i]))
+        files = archives.spc_files([zipped], self.d / "unpacked")
+        self.assertEqual([f.name for f in files], ["01 Who Goes There_.spc", "02 A_B.spc", "03 _Boss_.spc", "04 Who Goes There_.spc"])
+        self.assertEqual([f.read_bytes() for f in files], [b"\0", b"\1", b"\2", b"\3"])
+
+    @unittest.skipUnless(os.name == "posix", "the stand-in archive program is a script")
+    def test_a_name_an_archive_program_unpacks_is_kept_the_same_way(self):
+        from bitcomposer.translate import archives
+        (self.d / "Test Quest.7z").write_bytes(b"7z")
+        tool = self.stand_in_7z(b"Path = x\nSize = 3\n\n", unpacks="Who Goes There?.spc")
+        files = archives.unpack(self.d / "Test Quest.7z", self.d / "unpacked" / "Test Quest", tool)
+        self.assertEqual([f.name for f in files], ["Who Goes There_.spc"])
+
+    def test_an_archive_program_runs_without_a_console_window(self):
+        """7-Zip is a console program: started from the windowed player's import, it opened a console window, which
+        took the focus. The flag is Windows' (0 elsewhere, where subprocess has no such name)."""
+        import subprocess
+        from unittest import mock
+        from bitcomposer.translate import archives, lead
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                mock.patch.object(subprocess, "run", return_value=done) as run:
+            archives._run(["7z", "l", "set.7z"], "set.7z")
+            lead.lufs("song.it")                                     # ffmpeg, in the lead pass the import runs
+        self.assertEqual([c[1]["creationflags"] for c in run.call_args_list], [0x08000000, 0x08000000])
+
+    def test_an_error_names_no_path_as_a_repr(self):
+        # str() of an OSError gives its path as a repr, every backslash doubled on Windows: the message names the file
+        from bitcomposer.translate import archives
+        self.assertEqual(archives._said(OSError(22, "Invalid argument", "C:\\Temp\\set\\a?.spc")), "Invalid argument")
+        self.assertEqual(archives._said(ValueError("no SPC files")), "no SPC files")
+
+    def stand_in_7z(self, listing: bytes, fails: bytes = b"", unpacks: str = "Uber.spc"):
+        """A stand-in for 7-Zip: its listing these bytes; it unpacks one SPC file, or fails saying `fails`."""
+        import sys
+        fake = self.d / "bin" / "7z"
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                        f"if sys.argv[1] == 'l':\n    sys.stdout.buffer.write({listing!r})\n"
+                        f"elif {fails!r}:\n    sys.stderr.buffer.write({fails!r}); sys.exit(2)\n"
+                        "else:\n    out = next(a[2:] for a in sys.argv if a.startswith('-o'))\n"
+                        f"    open(os.path.join(out, {unpacks!r}), 'wb').write(b'one')\n", encoding="utf-8")
+        fake.chmod(0o755)
+        return "7z", str(fake)
+
+    @unittest.skipUnless(os.name == "posix", "the stand-in archive program is a script")
+    def test_an_archive_programs_words_are_read_whatever_bytes_they_hold(self):
+        # 7-Zip writes names to a pipe in the console's code page on Windows: read strictly in the locale's encoding a
+        # byte that did not decode raised UnicodeDecodeError, though only the sizes are read from a listing
+        from bitcomposer.translate import archives
+        (self.d / "Test Quest.7z").write_bytes(b"7z")
+        tool = self.stand_in_7z(b"Path = \x9aber.spc\nSize = 3\n\n")
+        files = archives.unpack(self.d / "Test Quest.7z", self.d / "unpacked" / "Test Quest", tool)
+        self.assertEqual([(f.name, f.read_bytes()) for f in files], [("Uber.spc", b"one")])
+        tool = self.stand_in_7z(b"Path = \x9aber.spc\nSize = 3\n\n", fails=b"ERROR: \x9aber.7z: cannot open\n")
+        with self.assertRaisesRegex(ValueError, "Test Quest.7z: cannot unpack it .ERROR: .*cannot open"):
+            archives.unpack(self.d / "Test Quest.7z", self.d / "unpacked" / "Test Quest", tool)
+
+
+class Manifest(unittest.TestCase):
+    def test_a_sets_json_is_read_as_utf_8_whatever_the_locale(self):
+        """drivers.json beside the game folders (reading.manifest) and the parts marked by ear (phrases.marked) are
+        JSON, UTF-8: read in the locale's encoding, a composer's ō did not decode where that is not UTF-8 (Windows'
+        cp1252; here a C locale's ASCII), and every song of the set failed to read."""
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        from support import ROOT
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "Test Quest"))
+            with open(os.path.join(d, "drivers.json"), "w", encoding="utf-8") as fh:
+                json.dump({"Test Quest": {"driver": "akao", "game": "Test Quest", "composer": "Kōji Kondō"}}, fh, ensure_ascii=False)
+            with open(os.path.join(d, "heard-form.json"), "w", encoding="utf-8") as fh:
+                json.dump({"set2:Test Quest/Kōji's Theme.spc": {"marks_s": [["A", 0.0], ["B", 8.0]], "starts_over_s": 16.0}}, fh,
+                          ensure_ascii=False)
+            code = ("import json, sys\nfrom bitcomposer.translate import phrases, reading\n"
+                    "print(json.dumps([reading.manifest(sys.argv[1]), [k[0] for k in phrases.marked(sys.argv[2])]]))")
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "LANG"))}
+            env.update(LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+            out = subprocess.run([sys.executable, "-c", code, os.path.join(d, "Test Quest"), os.path.join(d, "heard-form.json")],
+                                 capture_output=True, text=True, env=env, cwd=ROOT)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [{"driver": "akao", "game": "Test Quest", "composer": "Kōji Kondō"}, ["Kōji's Theme.spc"]])
+
+
+class Commands(unittest.TestCase):
+    def test_the_rhythm_counts_run_as_their_package(self):
+        # python -m bitcomposer.translate.rhythm, the command the docs give, found no __main__ once rhythm.py was split
+        # into a package
+        import subprocess
+        import sys
+        import tempfile
+        from support import ROOT
+        out = subprocess.run([sys.executable, "-m", "bitcomposer.translate.rhythm", "--help"], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("usage: python -m bitcomposer.translate.rhythm", out.stdout)
+        self.assertEqual(out.stderr, "")                                 # loaded once: no warning of a module run twice
+        with tempfile.TemporaryDirectory() as d:                         # and it counts: an empty database has nothing to count
+            out = subprocess.run([sys.executable, "-m", "bitcomposer.translate.rhythm", "--db", os.path.join(d, "readings.db")],
+                                 capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual((out.returncode, out.stderr.strip()), (1, "bitcomposer.translate.rhythm: no songs on a beat to count"))
 
 
 class Measures(unittest.TestCase):
@@ -1257,10 +1438,6 @@ class Against(unittest.TestCase):
         self.assertEqual(rows["the melody's moves"][0], ("songs / notes", f"1 / {len(r.notes['melody'])}", None))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Phrases(unittest.TestCase):
     """Progressions by part and the melody's phrase shapes (phrases.py) on readings made up here."""
 
@@ -1400,3 +1577,7 @@ class Phrases(unittest.TestCase):
         self.assertEqual(lines[-1], "parts: 1 of 2 marked starts read (recall 0.50), 1 read (precision 1.00)")
         self.assertEqual([(p.label, p.bar, p.bars) for p in read[0].parts], [("A", 0, 2), ("B", 2, 2)])
         self.assertEqual([(p.label, p.bar, p.bars) for p in marked[0].parts], [("A", 0, 2), ("B", 2, 1), ("C", 3, 1)])
+
+
+if __name__ == "__main__":
+    unittest.main()

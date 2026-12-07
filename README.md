@@ -367,7 +367,9 @@ python3 tools/analyze.py --grid out/song.it  # tracker-style pattern dump
 [docs/ANALYSIS.md](docs/ANALYSIS.md) is the story of this project: the
 output was once limited by three silent arrangement bugs that nine commits
 of ear-checking never caught, and every improvement since has been measured
-before and after. Read it before changing Classic. The writer has its own
+before and after. It is Classic's record: Classic no longer changes
+([CONTRIBUTING.md](CONTRIBUTING.md)), and the analyzer reads Classic's
+songs, not a written one. The writer has its own
 record: [docs/IDIOM.md](docs/IDIOM.md) for the plan, and [docs/idiom/phase-4-writing.md](docs/idiom/phase-4-writing.md)
 for its rounds, each measured against Final Fantasy VI's own songs and
 most passed by ear. What the written songs do that can sound odd, and why it
@@ -400,7 +402,7 @@ Every release is approved by hand before it is signed. Everyone with these roles
 
 bitComposer composes and plays music on your computer. It collects nothing about you, your music or how you use it, and sends none of it anywhere.
 
-One thing goes over the network on its own: when the player starts, it asks GitHub's public releases list (`api.github.com`) whether a newer version exists, so it can offer the UPDATE button. That request carries only what any web request does (your IP address and the program's name), and [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) covers it. Turn it off in the player under SET → PLAYER → UPDATES. Updating itself downloads only when you press UPDATE: the installer from GitHub on Windows, the package from PyPI with pipx. GET THE EMULATOR downloads the emulator from PyPI the same way, and only when you press it. Importing a game's music reads your files on your machine and sends nothing.
+One thing goes over the network on its own: when the player starts, it asks GitHub's public releases list (`api.github.com`) whether a newer version exists, so it can offer the UPDATE button. That request carries only what any web request does (your IP address and the program's name), and [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) covers it. Turn it off in the player under SET → UPDATES. On Windows the check and an update's download are verified by Windows itself, as a browser's are: a Windows that does not yet hold the root certificate GitHub's chains to fetches it once from Microsoft's Windows Update, as it would for a browser. Updating itself downloads only when you press UPDATE: the installer from GitHub on Windows, the package from PyPI with pipx. GET THE EMULATOR downloads the emulator from PyPI the same way, and only when you press it. Importing a game's music reads your files on your machine and sends nothing.
 
 The [listening page](https://catdogbark.github.io/bitComposer/) is a website: GitHub Pages serves it and Google Fonts serves its fonts, each under its own privacy policy. It plays the songs in your browser and keeps nothing.
 

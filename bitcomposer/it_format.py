@@ -169,21 +169,6 @@ def _pack_pattern(pattern) -> bytes:
     return bytes(out)
 
 
-def midi_to_it_note(midi_note: int) -> int:
-    """Convert MIDI note number to IT note value.
-    IT notes: 0=C-0, 1=C#0, ... 12=C-1, etc.
-    MIDI: 0=C-(-1), 12=C-0, 24=C-1, 60=C-4
-    IT format stores notes as (octave * 12 + semitone) but starting from C-0.
-
-    IT note 60 is C-5, and C-5 is the note that plays a sample at its C5Speed;
-    our samples carry one period of 261.6 Hz at that rate, so IT 60 sounds
-    at middle C, which is MIDI 60. The numbers agree; there is no offset.
-    Until 2026-10-17 this subtracted 12, so every tonal part sounded an
-    octave below its label (label 60 rendered at 130.8 Hz, measured), and
-    the registers were then tuned by ear around the error."""
-    return max(0, min(119, midi_note))
-
-
 NOTE_CUT = 254
 NOTE_OFF = 255
 
@@ -217,14 +202,8 @@ DEFAULT_CHANNEL_PANS = [
 ] + [32] * 45
 
 
-def bpm_to_it_tempo(bpm: float, speed: int, rows_per_beat: int = 4) -> int:
-    """Convert a musical BPM to the value to store in the IT tempo field."""
-    raw = round(bpm * speed * rows_per_beat / _IT_TEMPO_FACTOR)
-    return max(32, min(255, raw))
-
-
 def it_tempo_to_bpm(tempo: int, speed: int, rows_per_beat: int = 4) -> float:
-    """Actual musical tempo of a module — inverse of bpm_to_it_tempo."""
+    """Actual musical tempo of a module, from its tempo and speed."""
     return _IT_TEMPO_FACTOR * tempo / (speed * rows_per_beat)
 
 # IT effect commands (letter = number)
@@ -233,31 +212,12 @@ FX_PORTA_DOWN = 5      # Exx - pitch down; EFx fine (x/16 semitone), EEx extra f
 FX_PORTA_UP = 6        # Fxx - pitch up, the same
 FX_PORTAMENTO = 7      # Gxx - tone portamento (slide to note)
 FX_VIBRATO = 8         # Hxy - vibrato (x=speed, y=depth)
-FX_ARPEGGIO = 10       # Jxy - cycle note / note+x / note+y semitones per tick
 FX_RETRIGGER = 17      # Qxy - retrigger note every y ticks (x = volume change)
-FX_TREMOLO = 18        # Rxy - tremolo (x=speed, y=depth)
 FX_SPECIAL = 19        # Sxy - command group; SDx delays the note by x ticks
-FX_SET_TEMPO = 20      # Txx - set tempo
 FX_SET_PAN = 24        # Xxx - set panning, 0 = left, 128 = centre, 255 = right
 
 # Sub-command of Sxy: note delay. Parameter is 0xD0 | ticks.
 S_NOTE_DELAY = 0xD0
-
-
-def arpeggio_param(played_note: int, chord_notes: list[int]) -> int:
-    """Jxy parameter that voices chord_notes upward from played_note.
-
-    J cycles the channel between the note, note+x and note+y semitones once
-    per tick, which is how a chip with few channels fakes a whole chord on
-    one of them. Offsets are taken modulo an octave from whatever note the
-    voice actually landed on, so inversions arpeggiate correctly too.
-    """
-    base = played_note % 12
-    offsets = sorted({(n % 12 - base) % 12 for n in chord_notes})
-    upper = [o for o in offsets if o != 0][:2]
-    while len(upper) < 2:
-        upper.append(0)
-    return ((upper[0] & 0x0F) << 4) | (upper[1] & 0x0F)
 
 
 def write_it_file(

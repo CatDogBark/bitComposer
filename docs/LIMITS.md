@@ -1069,3 +1069,13 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   the tune's pace alone, not whether the theme's chords suit the part.
   What would change it: a return that leaves a looping part's harmony
   standing whatever the tune does.
+- **The tune's holds count the tune its writer wrote, and later holds
+  change it** (round 182). The tune is held to its token song's shares
+  by counts kept as it is written. The parts written after it, and the
+  holds that settle the band, move some of its notes afterwards: over
+  400 seeds the tune as finally written is not the tune its writer
+  counted in 110 songs (its repeated notes, by the writer's own log).
+  The tunes' share of repeated notes sits where the token songs' does
+  all the same (0.12 at the median of 394). What would change it: the
+  later holds keeping the tune's counts, or the tune's shares checked
+  once more at the end.

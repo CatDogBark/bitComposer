@@ -12799,3 +12799,204 @@ an earlier version keeps its reading until it is imported again.
 **Heard.** Ten songs each way, the same notes in each pair (Shadow,
 Blackjack, Celes, Cyan, Last Dungeon, Metamorphasis, Gogo, Johnny C.
 Bad, Under Martial Law, Epitaph): "its all better".
+
+### Round 180: a cell taken up keeps the tune's note lengths (2026-12-05, found by reading the code, not by ear)
+
+**Why.** Round 37's word (`cell_handoffs`) has a part take up one of
+the tune's half-bar cells some bars on, "the tune's note lengths
+kept". A reading of `hand_off_cells` found they were not.
+
+**Found.** A copied note's start is the half's start plus the note's
+place in the cell. Its end was written as that start plus the note's
+end counted from the cell's start: the note's place counted twice. A
+note half a beat into the cell sounded half a beat longer than the
+tune's, to the half bar's end at most. One written cell, the tune's
+notes as (place, length): (0.5, 0.475) and (1.0, 2.5); as copied,
+(0.5, 0.975) and (1.0, 1.0).
+
+**Built.** The end is the half's start plus the tune's note's end
+counted from its cell's start, to the half's end at most. A drawing
+fault put right: no word, weight or draw added.
+
+**Measured.** Suite 671 tests, 2 skipped. Over 400 seeds (1 to 400, as
+the command line writes them) against dev: 201 files differ. Every
+song is on the token it was on, and no part's onsets change. The
+counter-line differs in 127 songs, the bass in 85, the accompaniment
+in 80: 1,169 notes end sooner, by half a beat at the median (0.01 to
+0.93 of a beat), and 2 notes change pitch. In a part that differs, 2
+notes in a hundred at the median, 17 at the most.
+
+**Open.** Nothing new.
+
+### Round 181: a new note after a half that comes back is drawn after the half's last move (2026-12-05, found by reading the code)
+
+**Why.** The tune's moves are drawn from the `moves` table under the
+move before. Round 38's half bar that comes back (`half_recall`) left
+the wrong move behind it.
+
+**Found.** After a half that came back, the move kept for the next
+draw was the distance from the note before the half to the half's last
+note: after 67, a half of 60, 62 and 64 left "-3", a move the tune did
+not make, where its last move is "+2". A bar that comes back whole
+(`again`) and a new cell both keep the last interval. So the first new
+note after such a half was drawn in a context the table was not
+counted in, and every draw after it follows from that one.
+
+**Built.** `writer/tune.py`, `last_move_of`: the move a run of notes
+ends on, its last interval, or the way from the note before it where
+the run is one note. The half that comes back keeps it. A drawing
+fault put right; nothing added.
+
+**Measured.** Suite 672 tests, 2 skipped. Over 400 seeds against round
+180: 153 files differ, every song on its token. The tune differs in
+all 153, and with it the parts written against it: the counter-line in
+103, the accompaniment in 55, the bass in 53, the harmony in 7. 12,769
+notes change pitch, 844 onsets come and 805 go; in a part that
+differs, 9 notes in a hundred at the median, and the whole part in the
+songs where such a half comes early. The tunes' share of repeated
+notes is where it was: 0.02, 0.12 and 0.28 at the tenth, the median
+and the ninetieth of 394 tunes, before and after.
+
+**Open.** Nothing new. The batch's measures against the game are in
+round 185's record.
+
+### Round 182: the tune counts a phrase's last note as its ending wrote it (2026-12-05, found by reading the code)
+
+**Why.** The tune is held to its token song's shares (its repeated
+notes, its far moves, its strong-beat notes on the chord, its notes
+off the scale and a semitone from a sounding part) by counts kept as
+it is written. A phrase's ending re-pitches the phrase's last note
+after the note has been counted.
+
+**Found.** The counts kept the first pitch, a note a phrase, and the
+holds drawn for the rest of the tune read them. At the tune writer's
+return the count of repeated notes it logs was not the count over the
+notes it returned in 3 of seeds 1 to 12 (8, 10 and 11). On the main
+path the move kept for the next phrase's first draw was the one before
+the ending's too.
+
+**Built.** `recount_last`, in the tune writer: where an ending moves
+the phrase's last note, the old pitch's counts are taken back and the
+new pitch's made, and the next phrase is drawn after the move the
+ending made. Nothing is drawn for it. The cell keeps the intervals it
+was written with: a cell that comes back comes back as first written,
+not with a cadence it happened to end a phrase on.
+
+**Measured.** Suite 673 tests, 2 skipped. At the writer's return the
+logged count is the notes' count in every one of seeds 1 to 24. Over
+400 seeds against round 181: 192 files differ, every song on its
+token; the tune in all 192, the counter-line in 147, the accompaniment
+in 84, the bass in 66, the harmony in 9, the arp in 1. Over the song
+as finally written the tune's logged count differs from its notes in
+110 songs where it did in 212. The tunes' share of repeated notes:
+0.03, 0.12 and 0.28 at the tenth, the median and the ninetieth (0.02,
+0.12, 0.28); its mean distance from the token song's rate 0.072
+(0.071). The counts are right now, and the tunes sit no nearer their
+songs' rates for it.
+
+**Open.** In 110 of 400 songs the tune as finally written is not the
+tune its writer counted: the holds that run after it (LIMITS).
+
+### Round 183: an arp's voice beside its line is drawn from the voice tables (2026-12-05, found by reading the code)
+
+**Why.** A chord part's voice beside its line takes its interval to
+the line and its own moves from two words, `voice_intervals` and
+`voice_moves` (round 66). Both hold an arp's units. An arp never drew
+them.
+
+**Found.** The upper-part writer sends an arp written a voice at a
+time to the arp line's own branch, and every call for an arp is a
+voice at a time: the call for a voice beside the line went there too.
+The voice walked the chord's tones as the line does, and the check
+that a voice does not take a pitch the part already holds at the onset
+was never reached. The plan's log said "its interval to the line and
+its own moves drawn" all the same. The arp's line, for its part, never
+shared its notes, so there was nothing for a voice to be beside.
+
+**Built.** The line's branch is the line's alone (`writer/upper.py`),
+the arp's line shares each note it writes and marks it taken, as the
+other parts' lines do, and a voice beside it is drawn as any part's
+is. A drawing fault put right: the words were counted and not drawn.
+
+**Measured.** Suite 674 tests, 2 skipped. Over 400 seeds against round
+182: 5 files differ (seeds 7, 112, 166, 330 and 380, one token song's
+band: an arp with a voice "apart -8"), the other 395 the same files.
+In the five the arp differs, and the tune, the counter-line and in
+three the bass, written after it and against it. Of the 808 onsets the
+voice strikes with its line it took the line's own pitch at 0.37 and
+its pitch class at 0.48; now at none and 0.18. The other parts' voices
+beside a line, for scale: the accompaniment's 0.08 and 0.26 over 323
+voices, the counter-line's 0.12 and 0.35.
+
+**Open.** Nothing new.
+
+### Round 184: the vibrato's draws on one stream, a stretch sample's floor at its voice's speed (2026-12-05, three small faults found by reading the code)
+
+**Why.** Three places where the code did not do what its own
+description says. None writes a note.
+
+**Found and built.** The player's vibrato draws its words a part, then
+each held note's draw, "on the performance's own stream"
+(`performance.py`): each was given the stream made anew from the same
+name, so the notes' draws began on the numbers the words had just
+taken. They are on the one stream. A sample that a voice beside the
+line plays through a stretch (`role:v:stretch:i`, round 92) had its
+note floor drawn at the line's written speed, its key read as the
+line's (`render.floors_for`); it is drawn at the voice's. And where a
+struck voice is put on its token voice's places (round 159), a part of
+the form whose letter the word does not have "is left": its notes were
+kept and then given the token voice's length all the same
+(`settle.strike_where_token_does`); they keep their lengths.
+
+**Measured.** Suite 676 tests, 2 skipped. Over 400 seeds against round
+183: 144 files differ and no written note. The vibrato alone, tried on
+dev: 136 files, 11,704 notes with a vibrato where 11,717 had one, the
+count a song moved in 109. The floor alone: 15 files. The struck
+voice's lengths: none of the 400, the path not reached on the shipped
+vocabulary at the player's asking.
+
+**Open.** Nothing new.
+
+### Round 185: a written song's title takes its key's mood (2026-12-05, found by reading the code)
+
+**Why.** A title's adjectives are kept by the mood of the scale
+(`names.MOOD`: dark for the minors, bright for the majors, some of
+each for the modes between), with a neutral list beside them.
+
+**Found.** The moods are kept under the scale's name (`natural_minor`,
+`major`), and a written song gave its key's name ("A minor"), which is
+under none: every written song's title since 2.0 was drawn from the
+neutral adjectives alone, the dark and the bright ones never.
+
+**Built.** `written.py` gives the scale's name. No note changes.
+
+**Measured.** Suite 677 tests, 2 skipped. Over 400 seeds against round
+184 (324 songs minor, 76 major): 264 titles differ and nothing else.
+The listening page's five: seed 1 "The Buried Arcade" (The Starlit
+Arcade), seed 4 "The Scorched Arcade" (The Endless Arcade), seed 5
+"Blooming Tidepool" (Northern Tidepool); seeds 2 and 3 keep their
+titles.
+
+**The batch, rounds 180 to 185, against dev.** Over 400 seeds 376
+files differ: the written notes in 315 songs (the tune in 255, the
+counter-line in 232, the accompaniment in 149, the bass in 143, the
+harmony in 15, the arp in 5), the titles of 264. Over the 68 test
+songs the measures against the game stand where they stood. The tune:
+4.16 notes a bar where it plays (4.07; the game's 4.44), 0.13 of its
+moves a fourth or more (0.14; 0.10), 0.70 of its notes held or cut as
+the note before (0.69; 0.87), the bar before again in 42 of 1,633 bars
+(38; the game's 71 of 1,547), its share on a quarter of the beat over
+a tenth from its song's in 13 songs (14). The counter-line: 3.55 notes
+a bar (3.55; 4.44), a fourth or more 0.13 (0.14; 0.15). What moved the
+wrong way: the counter-line's notes held or cut as the note before
+fall a tenth or more under the song's in 25 songs (23); Dancing Mad
+(Full)'s counter-line plays on a quarter of the beat in 0.02 of its
+notes (the game's 0.13) and joins the five songs whose counter-line
+nearly never does; The Unforgiven's tune plays a bar twice running
+once where it did not.
+
+**Heard.** Rounds 180 to 185 together, twelve songs each way on one
+page, the same seed before and after (seeds 2, 3, 5, 6, 7, 14, 15,
+149, 262, 330, 357, 380): "all the songs pass".
+
+**Open.** Nothing new.

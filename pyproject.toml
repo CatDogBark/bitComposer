@@ -1,5 +1,10 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+# setuptools 77 is the first that reads a license given as an SPDX string
+# (license = "MIT" below, PEP 639), and 77.0.3 the floor the Python packaging
+# guide gives for it; an older one stops at that line. pip's isolated build
+# takes a newer one anyway; the floor is for a build without isolation, which
+# uses the setuptools already installed.
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -20,9 +25,14 @@ requires-python = ">=3.10"
 # (Fatal Python error: bool_dealloc). 6.11 is clean, and from 3.12 on True
 # is immortal. tests/test_player.py's signal test tells when a newer
 # PySide6 may come back.
+# truststore has the update check verify GitHub through Windows itself,
+# which fetches a root certificate the machine lacks (a fresh Windows 11
+# lacks the one GitHub's API needs); pure Python, Windows only
+# (player/update.py).
 dependencies = ["PySide6-Essentials>=6.5,!=6.12.*; python_version < '3.12'",
                 "PySide6-Essentials>=6.5; python_version >= '3.12'",
-                "jeepney>=0.8; sys_platform == 'linux'"]
+                "jeepney>=0.8; sys_platform == 'linux'",
+                "truststore>=0.9; sys_platform == 'win32'"]
 authors = [
     { name = "CatDogBark", email = "catdogbark@pm.me" },
 ]

@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import shutil
 import sys
 import tempfile
 import threading
@@ -100,6 +101,135 @@ class Library(unittest.TestCase):
             library.add(bad)
         self.assertFalse((Path(self.dir.name) / "data" / "flute.wav").exists())
 
+    def test_a_file_named_zip_that_is_no_zip_is_refused_as_a_pack_is(self):
+        """ADD of a file that only ends in .zip, or of a zip with a member that cannot be unpacked, raised what zipfile
+        raises (BadZipFile, an error ADD's callers do not catch: the player showed nothing). It is a PackError."""
+        fake = Path(self.dir.name) / "notes.zip"
+        fake.write_text("this is not a zip")
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(fake)
+        self.assertIn("notes.zip: not a zip file", str(cm.exception))
+        whole = Path(self.dir.name) / "whole.zip"
+        with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("pack.json", json.dumps(self.data))
+            for wav in sorted(self.src.glob("*.wav")):
+                z.writestr(wav.name, wav.read_bytes())
+        raw = whole.read_bytes()
+        cut = Path(self.dir.name) / "cut.zip"                          # its last bytes gone: the list of its members with them
+        cut.write_bytes(raw[:len(raw) // 2])
+        with self.assertRaises(packfile.PackError):
+            library.add(cut)
+        at = raw.index(b"flute.wav") + len(b"flute.wav") + 40         # a byte inside the first WAV's packed data turned over
+        hurt = Path(self.dir.name) / "hurt.zip"
+        hurt.write_bytes(raw[:at] + bytes([raw[at] ^ 0xFF]) + raw[at + 1:])
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(hurt)
+        self.assertIn("hurt.zip: cannot unpack", str(cm.exception))
+        self.assertEqual(library.listing(), [])                       # nothing of any of them was added
+        self.assertEqual(library.add(whole), "test_quest")             # and the whole one is
+
+    def test_a_zip_or_a_pack_file_naming_a_drive_is_refused(self):
+        """A name with a drive (`c:flute.wav`) is relative on POSIX but joins outside the pack's folder on Windows: a zip's
+        member is refused before anything is unpacked, and EXPORT refuses a pack file naming one before reading it."""
+        bad = Path(self.dir.name) / "drive.zip"
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("pack.json", json.dumps(self.data))
+            z.writestr("c:flute.wav", (self.src / "flute.wav").read_bytes())
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(bad)
+        self.assertIn("c:flute.wav: not a file a pack holds", str(cm.exception))
+        self.assertEqual(library.listing(), [])
+        library.add(self.src)
+        data = json.loads(library.pack_file("test_quest").read_text())
+        data["samples"]["flute"]["file"] = "C:flute.wav"
+        library.pack_file("test_quest").write_text(json.dumps(data))
+        with self.assertRaises(packfile.PackError) as cm:
+            library.export("test_quest", Path(self.dir.name) / "out.zip")
+        self.assertIn("samples.flute.file", str(cm.exception))
+
+    def test_a_pack_whose_voice_would_be_a_built_in_voice_is_not_added_or_renamed_to(self):
+        """packfile.check_voices on ADD and RENAME as on load: a pack `mmx` with a sample `bell` would register megamanx's
+        `mmx_bell`. Refused before anything is copied or written, naming the voice."""
+        self.assertIn("mmx_bell", packfile.BUILTIN_VOICES)
+        data = dict(self.data, name="mmx", samples=dict(self.data["samples"], bell=self.data["samples"]["flute"]))
+        (self.src / "pack.json").write_text(json.dumps(data))
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(self.src)
+        self.assertIn("mmx_bell", str(cm.exception))
+        self.assertEqual(library.listing(), [])
+        (self.src / "pack.json").write_text(json.dumps(dict(data, name="test_quest")))
+        self.assertEqual(library.add(self.src), "test_quest")
+        with self.assertRaises(packfile.PackError) as cm:
+            library.rename("test_quest", "mmx")
+        self.assertIn("mmx_bell", str(cm.exception))
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])
+        self.assertEqual(json.loads(library.pack_file("test_quest").read_text())["name"], "test_quest")
+        self.assertFalse((library.packs_dir() / "mmx").exists())
+
+    def test_a_wav_cut_short_is_refused_when_the_pack_is_added(self):
+        """A WAV whose data ends before its header says had passed ADD and failed only when a song came to play it."""
+        raw = (self.src / "oboe.wav").read_bytes()
+        (self.src / "oboe.wav").write_bytes(raw[:len(raw) - 1000])
+        with self.assertRaises(packfile.PackError) as cm:
+            library.add(self.src)
+        self.assertIn("oboe.wav is cut short", str(cm.exception))
+        self.assertEqual(library.listing(), [])
+
+    def test_a_broken_pack_file_is_left_out_and_said(self):
+        """One malformed pack.json in the library had stopped every run of the command line (--version and --help
+        included) and every song the player wrote: the listing read its voices as an object. The pack is left out, the
+        others are listed, and the command line says which folder and what was wrong, once, on stderr."""
+        import contextlib
+        import io
+        import subprocess
+        from bitcomposer import cli, vocabularies
+        library.add(self.src)
+        (library.packs_dir() / "test_quest" / library.WHY).write_text("[1, 2]")      # an unreadable why is no reason to leave a pack out
+        broken = {"voices_list": json.dumps({"name": "voices_list", "voices": ["lead"]}),
+                  "not_json": "{", "a_list": "[]", "nested": "[" * 200_000 + "]" * 200_000,
+                  "sample_a_name": json.dumps(dict(self.data, name="sample_a_name", samples={"flute": "flute.wav"})),
+                  "label_a_list": json.dumps(dict(self.data, name="label_a_list", label=["x"])),
+                  "pool_a_number": json.dumps(dict(self.data, name="pool_a_number", voices={"lead": 3})),
+                  "kit_a_list": json.dumps(dict(self.data, name="kit_a_list", voices={"drums": ["thump"]})),
+                  "tables_a_list": json.dumps(dict(self.data, name="tables_a_list", bitcomposer_pack=2, tables=[]))}
+        for name, text in broken.items():
+            (library.packs_dir() / name).mkdir()
+            (library.packs_dir() / name / "pack.json").write_text(text)
+        faults = []
+        self.assertEqual([p["name"] for p in library.listing(faults)], ["test_quest"])
+        self.assertEqual(len(faults), len(broken))
+        said = dict(zip(sorted(broken), faults))
+        for name, line in said.items():
+            self.assertTrue(line.startswith(f"{library.packs_dir() / name}: "), line)
+        self.assertIn("voices: an object of roles", said["voices_list"])
+        self.assertIn("pack.json: cannot be read (", said["not_json"])
+        self.assertTrue(said["nested"].endswith("pack.json: cannot be read (nested deeper than a pack file is)"), said["nested"])   # the same words every run
+        self.assertIn("file: a pack file is one JSON object", said["a_list"])
+        self.assertIn("samples: an object", said["sample_a_name"])
+        self.assertIn("label: ", said["label_a_list"])
+        self.assertIn("voices.lead: a list of voice names", said["pool_a_number"])
+        self.assertIn("voices.drums: ", said["kit_a_list"])
+        self.assertIn("tables: an object", said["tables_a_list"])
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])       # and with no list to tell, as quietly as before
+        self.assertEqual([v["name"] for v in vocabularies.listing()], vocabularies.shipped())
+        # the command line: --version, --help and a song run, and the broken packs are said once each
+        out = io.StringIO()
+        self.addCleanup(lambda: [cli._SAID.discard(f) for f in faults])
+        with contextlib.redirect_stderr(out):
+            self.assertEqual(cli._vocabulary_names(), vocabularies.shipped())
+            cli._vocabulary_names()
+        self.assertEqual(out.getvalue().splitlines(), [f"bitcomposer: a pack left out: {f}" for f in faults])
+        cli.build_parser().parse_args(["-s", "1"])
+        root = Path(__file__).resolve().parent.parent
+        song = Path(self.dir.name) / "song.it"
+        for argv in (["--version"], ["--help"], ["-s", "1", "-o", str(song)]):
+            r = subprocess.run([sys.executable, "-m", "bitcomposer", *argv], cwd=root, capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, PYTHONPATH=str(root)))
+            self.assertEqual(r.returncode, 0, (argv, r.stderr[-2000:]))
+            self.assertEqual([line for line in r.stderr.splitlines() if "a pack left out" in line],
+                             [f"bitcomposer: a pack left out: {f}" for f in faults], argv)
+        self.assertTrue(song.is_file())
+
     def test_a_renamed_pack_moves_its_folder(self):
         library.add(self.src)
         library.rename("test_quest", "quest_two")
@@ -179,6 +309,226 @@ class Library(unittest.TestCase):
         done = self.run_import("import sys; sys.stderr.write('Traceback...\\nKeyError: 3\\n'); sys.exit(1)")
         self.assertEqual(done, [(None, "KeyError: 3")])
         self.assertEqual(library.listing(), [])
+
+    def test_an_import_s_temporary_files_go_with_it(self):
+        """The worker's temporary folder is its own, beside the packs (TMPDIR, TEMP and TMP point there), and goes at
+        the import's end, a stopped import's too. In the system's, a STOP (the worker ended by force, so its own
+        cleanup never ran) left every stopped import's unpacked SPC files behind."""
+        temp = library.packs_dir() / ".import-test_quest.temp"
+        worker = ("import os, sys, tempfile\n"
+                  "d = tempfile.mkdtemp(prefix='bitcomposer-spc-')\n"
+                  "open(os.path.join(d, 'a.spc'), 'wb').write(b'x')\n"
+                  "sys.stderr.write(tempfile.gettempdir() + '\\n'); sys.exit(1)")
+        self.assertEqual(self.run_import(worker), [(None, str(temp))])    # where the worker's tempfile put it
+        self.assertFalse(temp.exists())
+        # stopped part way, its files still there
+        started, finished, said = threading.Event(), threading.Event(), []
+
+        class Slow(library.Import):
+            def command(self):
+                return [sys.executable, "-c", "import os, sys, tempfile, time\n"
+                        "d = tempfile.mkdtemp(prefix='bitcomposer-spc-')\n"
+                        "open(os.path.join(d, 'a.spc'), 'wb').write(b'x')\n"
+                        "open(sys.argv[1], 'a').write('stage unpacking the set\\n')\n"
+                        "time.sleep(30)", str(self.progress)]
+        job = Slow(self.src, "test_quest", on_stage=lambda words: started.set(),
+                   on_done=lambda name, error: (said.append((name, error)), finished.set()))
+        original = library.can_import
+        library.can_import = lambda: True
+        self.addCleanup(setattr, library, "can_import", original)
+        job.start()
+        self.assertTrue(started.wait(20))
+        self.assertEqual([f.name for d in temp.iterdir() for f in d.iterdir()], ["a.spc"])
+        job.cancel()
+        self.assertTrue(finished.wait(20))
+        self.assertEqual(said, [(None, "cancelled")])
+        self.assertFalse(temp.exists())
+        self.assertEqual(list(library.packs_dir().iterdir()), [])
+
+    def refused(self, folder: Path, error=PermissionError):
+        """os.replace as Windows answers it while a file in `folder` is open: moving the folder is refused."""
+        from unittest import mock
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(src) == folder:
+                raise error(13, "Permission denied", str(src))
+            return real(src, dst)
+        return mock.patch("os.replace", replace)
+
+    def test_windows_device_names_are_refused_as_pack_names(self):
+        """A pack is a folder of its name, and Windows can make none named con, nul, com1 and the rest: RENAME to nul
+        said a pack of that name was here already. Refused on every platform, for RENAME, ADD and IMPORT alike."""
+        library.add(self.src)
+        for name in sorted(library.DEVICES):
+            with self.assertRaises(packfile.PackError) as cm:
+                library.rename("test_quest", name)
+            self.assertEqual(str(cm.exception), f"{name} is a name Windows keeps for itself: choose another")
+            with self.assertRaises(packfile.PackError):
+                library.Import(self.src, name)
+        self.assertEqual(len(library.DEVICES), 22)
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])
+        nul = Path(self.dir.name) / "nul"
+        nul.mkdir()
+        make_pack(nul)
+        (nul / "pack.json").write_text(json.dumps(dict(self.data, name="nul")))
+        with self.assertRaisesRegex(packfile.PackError, "nul is a name Windows keeps for itself"):
+            library.add(nul)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+        # an import named from its source gets _spc, so a device's name never reaches it
+        for name in library.DEVICES:
+            for source in (name, name.upper() + ".zip", f"{name} (SPC).7z"):
+                self.assertEqual(library.Import(Path(self.dir.name) / source).name, f"{name}_spc")
+
+    def test_a_rename_windows_refuses_leaves_the_pack_as_it_was(self):
+        """RENAME moves the folder first and writes the new name second: a move Windows refuses (a file of the pack
+        open) leaves the pack untouched. Written first, pack.json had said the new name in the old folder."""
+        library.add(self.src)
+        before = library.pack_file("test_quest").read_bytes()
+        with self.refused(library.packs_dir() / "test_quest"):
+            with self.assertRaises(packfile.PackError) as cm:
+                library.rename("test_quest", "quest_two")
+        self.assertEqual(str(cm.exception), "the pack is in use: close what has a file of it open, then rename it again")
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+        # moved, but its new pack file not written: moved back
+        from unittest import mock
+        with mock.patch.object(library, "_write", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                library.rename("test_quest", "quest_two")
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+
+    def test_a_pack_in_use_is_not_lost_to_its_import_made_anew(self):
+        """Importing a game again while a file of its pack is open: on Windows the file survived the old pack's removal,
+        the new pack's move in was refused inside the following thread, and the window waited at its last step for ever
+        over a gutted pack. The old pack is moved aside first; refused, it is left whole and the import says why."""
+        library.add(self.src)
+        library.move("test_quest", "oboe", "out")
+        before = library.pack_file("test_quest").read_bytes()
+        worker = f"import shutil, sys; shutil.copytree({str(self.src)!r}, sys.argv[1])"
+        with self.refused(library.packs_dir() / "test_quest"):
+            done = self.run_import(worker)
+        self.assertEqual(done, [(None, "the pack test_quest is in use: close what has a file of it open, then import again")])
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in (library.packs_dir() / "test_quest").iterdir()),
+                         sorted(p.name for p in self.src.iterdir()))
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])   # the stage is gone
+        self.assertEqual(self.run_import(worker), [("test_quest", None)])                    # closed, it goes through
+        self.assertEqual(library.listing()[0]["parts"]["lead"], ["flute", "oboe"])
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+
+    def test_whatever_goes_wrong_finishing_an_import_reaches_the_window(self):
+        """Any error in the import's last step is said through on_done, and the pack here before stays."""
+        from unittest import mock
+        library.add(self.src)
+        before = library.pack_file("test_quest").read_bytes()
+        worker = f"import shutil, sys; shutil.copytree({str(self.src)!r}, sys.argv[1])"
+        stage = library.packs_dir() / ".import-test_quest"
+        with self.refused(stage, error=OSError):                   # the new pack's move in fails: the old one back
+            [(name, why)] = self.run_import(worker)
+        self.assertIsNone(name)
+        self.assertEqual(why, f"the import could not be finished (Permission denied: {stage})")   # no repr's quotes
+        with mock.patch.object(library, "unload", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.run_import(worker), [(None, "the import could not be finished (RuntimeError: boom)")])
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+
+    def test_what_a_stopped_import_left_is_cleared(self):
+        """A quit or a crash during an import leaves its stage, its progress and errors files, or a pack moved aside;
+        the player clears them as it starts. Packs and the rest stay."""
+        library.clear_leftovers()                                  # no packs folder yet: nothing to do
+        library.add(self.src)
+        root = library.packs_dir()
+        for d in (".import-game_spc", ".import-game_spc.temp", ".import-test_quest.old"):
+            (root / d / "sub").mkdir(parents=True)
+            (root / d / "sub" / "a.wav").write_bytes(b"x")
+        for f in (".import-game_spc.progress", ".import-game_spc.errors"):
+            (root / f).write_text("stage reading the songs\n")
+        (root / ".elsewhere").mkdir()
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), [".elsewhere", "test_quest"])
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])
+
+    def test_an_old_pack_moved_aside_is_put_back_where_it_is_the_only_copy(self):
+        """An import made anew moves the old pack aside to .import-<name>.old. Where the player stopped before the new
+        pack got in, or putting the old one back failed, that is the pack's only copy: the next start puts it back, and
+        removes it only where the new pack is in. A stage of the same name is not taken for it."""
+        root = library.packs_dir()
+        old = root / ".import-foo.old"
+        shutil.copytree(self.src, old)
+        (root / ".import-foo").mkdir()                             # the stage: removed, never put back
+        (root / ".import-foo" / "pack.json").write_text("{}")
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["foo"])
+        self.assertEqual(sorted(p.name for p in (root / "foo").iterdir()), sorted(p.name for p in self.src.iterdir()))
+        self.assertEqual((root / "foo" / "pack.json").read_bytes(), (self.src / "pack.json").read_bytes())
+        shutil.copytree(self.src, old)                             # the new pack got in: the old one goes
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["foo"])
+        shutil.rmtree(root / "foo")
+        shutil.copytree(self.src, old)                             # cannot be put back: left for a later start
+        with self.refused(old):
+            library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), [".import-foo.old"])
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["foo"])
+
+    def test_stopping_an_import_on_windows_ends_its_helpers_too(self):
+        """cancel() ended only the worker; its pool's helpers ran on (each until its broken pipe had been said, in a box
+        of its own). On Windows the worker's whole tree is ended (taskkill /T), the worker's own kill if that fails."""
+        import subprocess
+        from unittest import mock
+
+        class Worker:
+            pid, killed = 4321, 0
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                self.killed += 1
+        job = library.Import(self.src, "test_quest")
+        for platform, code, runs, kills in (("win32", 0, 1, 0), ("win32", 128, 1, 1), ("linux", 0, 0, 1)):
+            job.proc, job._cancelled = Worker(), False
+            with mock.patch.object(sys, "platform", platform), \
+                    mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                    mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code)) as run:
+                job.cancel()
+            self.assertTrue(job._cancelled)
+            self.assertEqual((run.call_count, job.proc.killed), (runs, kills), platform)
+            if runs:
+                cmd, kw = run.call_args[0][0], run.call_args[1]
+                self.assertEqual((Path(cmd[0].replace("\\", "/")).name, cmd[1:]), ("taskkill.exe", ["/T", "/F", "/PID", "4321"]))
+                self.assertEqual(kw["creationflags"], 0x08000000)    # no console window
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(subprocess, "run", side_effect=FileNotFoundError):
+            job.proc = Worker()
+            job.cancel()
+        self.assertEqual(job.proc.killed, 1)                         # no taskkill: the worker's own kill
+
+    def test_the_windows_launcher_gives_a_helper_somewhere_to_write(self):
+        """A pool helper of the windowed executable starts with no sys.stderr, and its broken pipe, said there when the
+        import stopped, raised in a box of PyInstaller's. A helper gets os.devnull; the window and the worker do not
+        (the worker takes up the handles it is given)."""
+        import runpy
+        launcher = Path(__file__).resolve().parent.parent / "tools" / "windows" / "launch_player.py"
+        streams = runpy.run_path(str(launcher), run_name="launcher")["helper_streams"]   # not __main__: nothing runs
+        saved = sys.argv, sys.stdout, sys.stderr
+        given = []
+        try:
+            for argv in ([str(launcher), "--multiprocessing-fork", "parent_pid=1", "pipe_handle=2"], [str(launcher)],
+                         [str(launcher), library.WORKER, "--pack", "out"]):
+                sys.argv, sys.stdout, sys.stderr = argv, None, None
+                streams()
+                given.append((sys.stdout, sys.stderr))
+        finally:
+            sys.argv, sys.stdout, sys.stderr = saved
+        (out, err), window, worker = given
+        self.addCleanup(out.close)
+        self.addCleanup(err.close)
+        self.assertEqual((out.name, err.name), (os.devnull, os.devnull))
+        err.write("BrokenPipeError\n")                               # said to nowhere, raising nothing
+        self.assertEqual((window, worker), ((None, None), (None, None)))
 
     def test_the_worker_is_this_python_or_the_windows_exe(self):
         args = ["--pack", "out", "game"]

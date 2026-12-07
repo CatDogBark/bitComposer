@@ -2,7 +2,7 @@
 
     python -m bitcomposer.spc song.spc [...]              tags, echo, voices, samples
     python -m bitcomposer.spc --export DIR song.spc [...]  every sample, once, as WAV + samples.json
-    python -m bitcomposer.spc --notes [SECONDS] song.spc   run the driver: the notes it plays
+    python -m bitcomposer.spc song.spc --notes [SECONDS]   run the driver: the notes it plays
     python -m bitcomposer.spc --to-it OUT.it [--seconds N] song.spc   the song as an IT module, one to one
     python -m bitcomposer.spc --pack OUT [--name NAME] FOLDER|ARCHIVE   a pack of a game's songs: its samples, its habits
 
@@ -77,18 +77,20 @@ def _swapped(pcm) -> bytes:
 
 
 def show_notes(snap, seconds: float) -> str:
-    from . import emulate, notes, tuning
+    """The notes the driver plays, as the translator takes them (notes.played: a note keyed at pitch 0 takes the pitch
+    written after it, where naming it at 0 was a math domain error), each named on the sample the SNES chip read."""
+    from . import brr, emulate, notes, tuning
     run = emulate.run(snap, seconds)
-    found = notes.decode(snap, run.writes)
+    found = notes.played(snap, run.writes, keyons=run.keyons)
     f0 = {}
     for n in found:
-        if n.sample not in f0:
-            s = snap.sample(n.sample)
-            f0[n.sample] = tuning.fundamental(s) if s is not None and not n.noise else None
+        if not n.noise and n.brr not in f0:
+            s = brr.decode(snap.ram, *n.brr) if 0 < n.brr[0] < 0xFFC0 else None
+            f0[n.brr] = tuning.fundamental(s) if s is not None and len(s.pcm) >= 16 else None
     lines = [f"== {Path(snap.source).name}: {len(found)} notes in {run.seconds:.1f} s "
              f"({run.instructions / 1e6:.1f} M instructions, {len(run.writes)} SNES chip writes)"]
     for n in found:
-        what = "noise" if n.noise else (tuning.name(tuning.midi(f0[n.sample], n.pitch)) if f0.get(n.sample) else "-")
+        what = "noise" if n.noise else (tuning.name(tuning.midi(f0[n.brr], n.pitch)) if f0.get(n.brr) else "-")
         length = f"{n.length:6.3f}" if n.length is not None else "  open"
         extra = (f" {len(n.bends)} bends" if n.bends else "") + (f" {len(n.swells)} swells" if n.swells else "")
         lines.append(f"  {n.start:8.3f}  voice {n.voice}  sample {n.sample:3d}  {what:10s} {length} s  "

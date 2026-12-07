@@ -1,51 +1,40 @@
-"""Whole songs written from a pack's tables (phase 4 of docs/IDIOM.md, the
-integration): no original to follow, every part free, on a skeleton the
-tables give.
+"""The render of a whole written song (phase 4 of docs/IDIOM.md): a plan and
+its written parts made into a score on a sound set's samples. The account
+of the whole path, plan first, is plan.py's.
 
-    python tools/whole.py --pack PACK.json --seeds 1-20 -o DIR
+Before the parts are written, each part's sample is chosen (samples_for:
+the token song's own sample where the set has it, else the best of the
+part's pool for its register and speed, best_sample; a layered part's pair,
+pair_for and counter_pair_for), and with it the register each voice is
+written in (bound_of, voice_bounds, second_register): a voice writes where
+the game plays its sample. After the writing, each sample's shortest note
+by the speed it was written at (floors_for, sample_floor).
 
-The plan comes first, each draw from the pack's tables, once a song: the
-key and the tempo; the form, part by part (new, again or back by index,
-each new part's length by the song's length habit, a repeat as long as the
-part it repeats) and the bar the loop returns to (after an intro: a first
-part the form never comes back to); the band with each part's weight (one
-of the game's songs' balances); the chords, bar by bar from the chord
-mixture (a repeated part keeps its chords; the loop's first bar from the
-loops table); the texture a part of the form (which parts sound through
-it, among the band's: the part-textures table, a part keeping one texture
-through nine bars in ten in the readings); each part's register, sounded
-share and habits, the drums' each group's own. Then the parts are written
-in turn by the free writers on a Song built from the plan: the drums, the
-bass, the upper parts (harmony, accompaniment, arp), the melody and the
-counter-line, each reading the band written before it (its shared hits
-to lock to, counted against the band the plan has playing in the bar; its
-sounding tones to stay clear of), as a part substituted into a game's
-song reads the song. The band's energy is not read here: the texture is
-the arrangement, and a part the plan has play alone plays. Last the notes
-become a score on the pack's samples, rendered by the converter's back
-end as a game's song is (spc.convert.render), and the score is read back
-by the readers for the measures.
+The score (score_of) takes each note's level (note_level: the part's share
+of the song's loudest part, the section's level, a voice's own share), its
+pan (pan_of, pan_at), whether it sends to the echo (sends_to_echo,
+piece_sends), a kit hit's note and rate (kit_note_of, kit_rate_wall,
+walled), each sample's envelope and loudness (sample_envelope,
+sample_strike_and_body, heard_rms) and the song's master volume
+(master_of). The echo itself is the vocabulary's echo word (echo_word) or
+the sound set's habits (echo_of); measures.compose chooses between them.
 
-What is hand-set here is the rendering, not the writing: the voices'
-levels and pans (LEVELS, PANS), how the eight voices are shared out
-(WANTS, allot) and the pool a part's sample comes from (POOLS); the echo
-follows the pack's own echo habits as the generator's did (score.of_song).
+Beside the score: each part alone as a module of its own (stems_of), and
+the score read back by the readers on the plan's own beat (read_back), for
+the measures.
 """
 from __future__ import annotations
 import math
 import random
-from fractions import Fraction
-import re
-import statistics
 from collections import Counter
-from dataclasses import dataclass, field
 
-from .. import harmony, harness, rhythm, tables, vocab, writer
+from .. import harmony, rhythm
 from ..writer import scale_index, scale_pitch
 from .. import roles as R
-from ..vocab import Span
 
-from . import plan as plan_mod, measures as measures_mod   # noqa: E402  the package's other sections
+from . import plan as plan_mod, measures as measures_mod   # noqa: E402,F401  the package's other sections. measures is not used here and must stay:
+# it is loaded here, while the package's `plan` still names the section; the package then gives that name to the function, and a
+# measures loaded after that would take the function for the section
 
 
 # --- the rendering: the written notes on the pack's samples, through the converter's back end ---
@@ -102,8 +91,8 @@ def floors_for(plan: plan_mod.Plan, written: dict, samples: dict, models: dict |
         role, _, which = key.partition(":")
         beside = {v for v, w in enumerate(plan_mod.layers_of(plan, role), start=1) if not w.startswith("doubling")}
         owned = {v for v in range(1, plan.voices.get(role, 1)) if f"{role}:{v}" in samples}   # on their own token sample (round 70)
-        if which.isdigit():
-            voices = {int(which)}
+        if which.split(":")[0].isdigit():                   # a voice beside the line, or one of its stretches (`role:v:stretch:i`, round 184:
+            voices = {int(which.split(":")[0])}             # a stretch's sample had its floor at the line's speed)
         elif which == "second":
             voices = beside - owned
         else:
@@ -666,7 +655,7 @@ def echo_word(models: dict | None, plan: plan_mod.Plan, rng: random.Random) -> d
     """The song's echo as the `echo` word gives it (round 70), drawn once on `rng` (compose: the song's own echo stream):
     {"delay": "80 ms", "seconds", "wet": the volume of full, "feedback", "sends": the parts that send, "dry": the parts
     that stay dry, "word": the outcome}, or None for a dry song (no part sends, or the volume is nothing). The delay is
-    the chip's EDL step nearest the counted ms (ECHO_STEP, 1 to 15). None where the pack has no such word (echo_of, the
+    the SNES chip's EDL step nearest the counted ms (ECHO_STEP, 1 to 15). None where the pack has no such word (echo_of, the
     sound set's habits, then stands)."""
     from ...score import ECHO_STEP
     word = (plan.extras.get("echo") or {}).get("word")       # the token song's own echo word (round 82): no draw, the same room as its kit
@@ -860,7 +849,7 @@ def walled(plan: plan_mod.Plan, slot: str, offset: float) -> float:
 def kit_note_of(plan: plan_mod.Plan, slot: str, name: str, sample, pack_name: str = "", at: float | None = None) -> float:
     """The note a kit slot's hit is written at. KIT_NOTE for the pack's own kit (a kit voice is registered to sound as
     recorded at KIT_NOTE). A percussion sample the balance token's song filled the slot with plays at the rate the game
-    struck it (round 78: the token's note slot carries the chip's rate as a note, 60 as recorded, 48 an octave under, so
+    struck it (round 78: the token's note slot carries the SNES chip's rate as a note, 60 as recorded, 48 an octave under, so
     KIT_NOTE plus the offset; FFVI plays its crash an octave down in all 22 songs that use it, and the written crash had
     been twice as bright and half as long), as recorded where the token carries none. A slot the song filled with one
     of its tonal samples (round 75; FFVI's "other" pieces are tonal in ten tokens of eleven: a lead struck as an accent,
@@ -883,7 +872,7 @@ def kit_note_of(plan: plan_mod.Plan, slot: str, name: str, sample, pack_name: st
     fold = ((plan.tonic - key[0] + 6) % 12) - 6 if key is not None else 0   # the written tonic's distance from the song's, within a tritone
     place = plan_mod.kit_place_offset(plan, slot, at) if at is not None else 0   # the piece's rate at this place in the bar (round 176)
     if samples_mod.is_percussion(name) or (pack_name and samples_mod.is_percussion(f"{pack_name}_{name}")):
-        rate = plan_mod.kit_piece_rate(plan, slot)        # the chip's rate as a note (round 78): 60 as recorded, 48 an octave under;
+        rate = plan_mod.kit_piece_rate(plan, slot)        # the SNES chip's rate as a note (round 78): 60 as recorded, 48 an octave under;
         shift = fold if plan_mod.kit_piece_tuned(plan, slot) else 0   # a tuned sample's rate moves with the key (round 79), inside the
         return float(KIT_NOTE + walled(plan, slot, (rate - 60) + shift) + place) if rate is not None else float(KIT_NOTE)   # game's rates (round 88)
     degree = plan_mod.kit_piece_degree(plan, slot)
@@ -899,7 +888,7 @@ def kit_note_of(plan: plan_mod.Plan, slot: str, name: str, sample, pack_name: st
     source = getattr(sample, "source_rate", None) or c5
     own = 60.0 + 12.0 * math.log2(source / c5) if c5 and source else float(KIT_NOTE)   # the note at the recording's own rate
     rate = plan_mod.kit_piece_rate(plan, slot)             # a tonal sample the namer took for a drum (Another World of Beasts' pad as a
-    shift = fold if plan_mod.kit_piece_tuned(plan, slot) else 0   # kick): the token carries the chip's rate, and the pitch is the rate's offset
+    shift = fold if plan_mod.kit_piece_tuned(plan, slot) else 0   # kick): the token carries the SNES chip's rate, and the pitch is the rate's offset
     return own + walled(plan, slot, (rate - 60) + shift) + place if rate is not None else own   # inside the game's rates for it (round 88)
 
 
@@ -939,13 +928,11 @@ def score_of(plan: plan_mod.Plan, written: dict, samples: dict, loops: int = 2, 
         if key not in instruments:                          # instrument of its own (round 119): one song may strike the recording and play it
             idx = len(instruments) + 1
             addr = (0x100 * idx, 0)
-            pcm_of[addr], key_of[addr] = score_mod._Pcm(sample, sustain=True), key   # a sustaining voice loops (its sustain loop is the chip's)
+            pcm_of[addr], key_of[addr] = score_mod._Pcm(sample, sustain=True), key   # a sustaining voice loops (its sustain loop is the SNES chip's)
             instruments[key] = (idx, addr, sample.c5_speed)
         return instruments[key]
     steps_s, wet, feedback = (echo["seconds"], echo["wet"], echo["feedback"]) if echo else (0.0, 0.0, 0.0)
     notes = []
-
-    from ... import samples as samples_mod
 
     loud_of, strike_of, drum_loud_of, capped = {}, {}, {}, Counter()   # a sample's own loudness (round 56): a note plays at its level over it
     over = {}                                             # (part, voice, sample) -> [its notes written over the sample's ceiling on the SNES chip, the ceiling] (round 119)

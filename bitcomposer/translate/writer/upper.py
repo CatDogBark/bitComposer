@@ -1,119 +1,25 @@
-"""A part written from the tables into a real song, in place of the song's
-own (phase 3's acceptance by ear, docs/idiom/phase-3-tables.md): the bass,
-and the drums the same way (DrumManner, drums()): the drums' figures are
-each hit's position and piece, written a limb at a time (rhythm.DRUM_GROUPS:
-kick, snare and tom as one line, the hat as another, cymbals and the rest
-each their own, since a whole kit's bar is too particular a figure for
-any inventory to hold many of, and a kit is what its limbs do together),
-each group from its own inventory over the readings, in the song's own
-manner for that group (the positions it strikes, the pieces it has), the
-envelope each bar's own piece by piece (a bar's strikes of each piece
-stay within TIGHT of the song's own bar's, so a snare roll never stands
-in for the hat), the spans and moments and locking as the bass's; a hit's voice, sample and
-length are the harness's, from the song's own kit.
+"""The chord parts written (a section of writer; the account of how a
+backing part is written is parts.py's).
 
-The song is one of the readings (rhythm.load's Song: its bars and chords
-in beats, its parts' notes); the table is fitted on every other song in
-the database, so the song never votes for its own bars; the habit is the
-song's own, read from its bass (the generator's writer draws one from the
-habits table); then bar by bar a figure is drawn as the song's own
-mixture over the table (tables.Cache: the figure before again, one the
-song played earlier, or a new one under the part, the meter, the habit
-and the figure before, in that order, so a figure never seen after this
-one backs off to the habit's own inventory, not the pooled one). A new
-figure must be a bar some song played (the floor serves the likelihood,
-not the writer: its invented bars were the runs heard by ear in
-Terra) and must be in the song's own manner, read from its bass (Manner),
-and within the song's own bar (envelope): striking between TIGHT times
-as often as the song's bass does in that bar, and the downbeat where
-that bar does (a song-wide window let Locke's one-note intro bars
-license a one-note bar where its line starts walking, and its busiest
-bar license sixteenths everywhere; density is the arrangement's, bar by
-bar, like the rests and the volume); placed only on positions in the bar
-the song's bass strikes in RARE of its strikes or more (its feel: Terra
-strikes quarters and triplets, so a sixteenth pickup was heard as
-"burst"; The Decisive Battle's riff strikes the and-a before beats one
-and three and never the and of two, so straight eighths were heard as "free
-spirited"); and in the song's tones as much as its rhythm: no
-octave-up roots where the song plays none, as many different tones in a
-bar as the song's own bars have (Terra's one, Locke's one to four), the
-roots' share of a bar and the roots and fifths' share each within the
-song's own bars' range (by MARGIN; Terra's third span came back as a
-pedal on the fifth under a bass that plays nothing but roots), and a bar
-on one tone struck PEDAL times or more only where PEDAL_SHARE of the
-song's own such bars are (Locke's walking bass came back as sixteen
-fifths in a row). Where the song's own bass changes its rhythm bar to
-bar (a bar in no span), the written bar changes its rhythm from the one
-before too, since the song's mixture would otherwise bring one figure
-back again and again.
+upper writes an upper part (the harmony, the accompaniment, the arp)
+under the song's chords: its rhythm from the part's bar table, its chord
+tones a span from the voicings, laid onto the part's voices lowest
+first.
 
-A bass holds its figures over spans and changes with the music, which a
-bar drawn at a time cannot do (by ear: "no section awareness, no
-throughline"). Over the readings' 1,324 basses, 63 % of the bars sit in a
-span repeating a rhythm with a period of one, two or four bars (spans of
-6.6 bars on average), and a new span's rhythm is one an earlier span had
-in 35 % of cases (EARLIER). So the writer reads the song's own spans from
-its bass (by rhythm, marks dropped: a walking bass keeps its rhythm and
-moves its tones) and writes a pattern a span: one of an earlier span's
-patterns with EARLIER's chance (never the one just before), else as
-many new figures as the span's period, their rhythms differing from one
-another and from the pattern before (a span's figures alternate, and a
-new span is a change, by construction), held through the span; where
-the song's own span repeats its
-figures exactly, the pattern repeats exactly, and where only the rhythm
-repeats, each bar is drawn anew with the pattern's rhythm, so the tones
-move, except that a bar on a chord an earlier bar of the span had takes
-that bar's figure again with REUSE's chance (the readings' basses repeat
-their figure on a repeated chord inside a span 53 % of the time walking,
-59 % root-fifth, 73 % roots). A bar in no span is drawn on its own. A
-new figure uses only the marks the song's own bass uses in RARE of its
-notes or more (The Decisive Battle came back with sus tones it plays
-once). The bars the song's own bass
-rests through are left silent and never drawn for (the arrangement stays
-the song's: which bars the bass plays is the arrangement table's, not
-this one's), and a playing bar never draws a rest; so are the song's
-moments: a bar the caller names in `hold` (the harness: a bar where the
-other parts' energy drops under MOMENT of the song's median, The
-Decisive Battle's regear at 18 s, which the written bass "blasted
-through") keeps the song's own figure, since what a bass does in a break
-is the song's choice (over the readings' breaks it keeps its figure in
-35 %, rests in 32 %, thins in 27 %); and so is its locking to the band: at
-a shared hit (a position where most of the other playing parts strike
-together) the readings' basses strike too two times in three, and on a
-stop (a beat no other part sounds in) they rest two times in three, so
-where the song's own bass does either, the written one must (`lock`: a
-bar's positions it must strike and beats it must leave). Each token
-becomes a note:
-its pitch the chord tone its mark names in the chord sounding at its
-onset (R the root, r the root an octave up, 3 5 7 the chord's own, s the
-sus tone, ? the root; no chord fitting, the last root, or the tonic),
-in the octave nearest the note before it; a passing tone (+) passes: a
-scale step from the note before toward the next note of the bar, or on
-in the line's direction (over the readings' basses a passing tone is a
-step from its neighbour far more often than the second over the root,
-which is where the first writer put every one), the key's step above the
-root with no note before;
-within the song's own bass register (from the lowest tenth of its bass
-notes up to REACH above it, the first note lowest), so a walking line
-walks (placed in a fixed octave, Locke's leapt by thirds and fifths
-where its own moves by step); its length to the next onset in
-the bar or the bar's end, sounding the share of that the song's bass
-sounds of its own gaps (the median, between SOUNDS). A bar of another
-length than the meter's is written too, with the table's figures for
-that many beats (the readings hold 3/4 and 2/4 songs) or, where nothing
-fits, the song's own bar: the first writer left such bars silent, and
-Johnny C. Bad's bass vanished for four bars the beat reader had put in
-3/4 and came back in at the song's stop-time.
+Its helpers: a voicing's tones as notes and whether a voicing may be
+written (stack, voiced); a note moved by octaves into a voice's register
+(in_register); the pitch classes a line sounds at a time, and a note kept
+off a semitone from the tune (sounding_pcs, unclashed); a line's tones on
+and off the chord by its token song's tone figures (tone_figure_for,
+tone_degree_for, off_tone).
 """
 from __future__ import annotations
 import math
 import random
-from types import SimpleNamespace
-import statistics
 from collections import Counter
 from fractions import Fraction
 
-from .. import harmony, phrases, rhythm, roles as R, tables
+from .. import harmony, rhythm, roles as R, tables
 from ..vocab import FIT, tone_of
 
 from . import figures as figures_mod, tune as tune_mod, parts as parts_mod   # noqa: E402  the package's other sections
@@ -411,7 +317,7 @@ def upper(song: rhythm.Song, role: str, voices: list, registers: dict, models: d
             pitches = stack(marks, chord[0], chord[1], scale, regs[voices[0]][0], previous_low)
             previous_low = float(pitches[0]) if pitches else previous_low
             tune = sounding_pcs(tune_line, start)
-            if role == R.ARP and len(voices) == 1:
+            if role == R.ARP and len(voices) == 1 and not beside:   # the arp's line; a voice beside it is drawn below as any part's is (round 183)
                 midi = profiled(in_register(pitches[i % len(pitches)], regs[voices[0]]), i, regs[voices[0]])
                 if tones is not None:                       # the line's onset off the chord by its tone figure (round 96)
                     off[1] += 1
@@ -421,8 +327,12 @@ def upper(song: rhythm.Song, role: str, voices: list, registers: dict, models: d
                             midi = in_register(off_tone(midi, chord[0], degree), regs[voices[0]])
                             off[0] += 1
                             prev_degree = str(degree)
+                if shared is not None and not tone_index:
+                    shared[("line", (k, p))] = midi     # the line's note here, for the voices beside it (round 183: an arp's line had shared none)
                 midi = unclashed(midi, [in_register(m, regs[voices[0]]) for m in pitches], tune)
                 midi = held(midi, [in_register(m, regs[voices[0]]) for m in pitches], start, p)
+                if shared is not None:
+                    shared.setdefault(("taken", (k, p)), set()).add(int(round(midi)))
                 if tone_profile and not tone_index:
                     tone_counts[tone_of(int(round(midi)) % 12, chord[0], chord[1])] += 1
                 notes.append((start, start + (until - start) * tune_mod.share_at(sounds, until - start), float(midi), voices[0]))

@@ -24,6 +24,12 @@ APP_ID = "CatDogBark.bitComposer"
 # Logical pixels a taskbar or panel takes from a screen's height: what the
 # screenshot mode subtracts, since an offscreen screen has none.
 TASKBAR = 48
+# Held while the player runs on Windows: the uninstaller asks for the player
+# to be quit first while it is (tools/windows/installer.iss, PlayerMutex).
+# In the session's own namespace, not Global\, so a user's uninstaller sees
+# that user's player.
+RUNNING_MUTEX = "bitComposer-player-running"
+_running_mutex = None
 
 
 def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", minimized=False, try_update=None) -> int:
@@ -80,7 +86,8 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         if entry_state:
             announce_icons()
 
-    # One player at a time: a second launch shows the first one's window.
+    # One player at a time: a second launch shows the first one's window,
+    # and hands it a --try-update it was given (it had been dropped).
     # "One" per settings folder, so a run with its own XDG_CONFIG_HOME (a
     # test, a second profile) never hands off to the everyday player.
     server = None
@@ -96,7 +103,7 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
             # XDG_ACTIVATION_TOKEN), goes along: GNOME brings a window forward
             # only with one, and says "is ready" in a notification otherwise.
             token = os.environ.get("XDG_ACTIVATION_TOKEN", "")
-            probe.write(f"show {token}\n".encode())
+            probe.write(_hand_off(token, try_update))
             probe.flush()
             probe.waitForBytesWritten(300)
             probe.disconnectFromServer()
@@ -104,6 +111,7 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         QLocalServer.removeServer(name)      # a stale socket from a crash
         server = QLocalServer()
         server.listen(name)
+        hold_running_mutex()                 # here, so a launch that handed off above never holds it
 
     if screenshot:
         _compose_demo(Path(music_dir))
@@ -113,7 +121,8 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         backend.notify("bitComposer is in your app menu now")
 
     # The media keys: MPRIS on Linux (the desktop routes the keys, the media
-    # applet and the lock screen to it), global hot keys on Windows.
+    # applet and the lock screen to it), global hot keys on Windows, held
+    # only while a song is playing or paused (Backend._refresh).
     media_keys = None
     if not screenshot:
         if sys.platform.startswith("linux"):
@@ -128,7 +137,8 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
                 media_keys = MediaKeys(backend, log=backend.notify)
                 app.installNativeEventFilter(media_keys)
                 app.aboutToQuit.connect(media_keys.release)
-                backend.set_media_keys(f"{len(media_keys.ids)} of 4 keys" if media_keys.ids else "taken by another program")
+                backend.media_keys = media_keys
+                backend.set_media_keys(media_keys.describe())
             except Exception as e:
                 print(f"bitcomposer-player: media keys unavailable: {e}", file=sys.stderr)
     if screenshot:
@@ -159,9 +169,14 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
                                  "startMaster": "mix" in open_panels, "still": bool(screenshot),
                                  "startTab": start_tab,
                                  "startHidden": bool(minimized and not screenshot)})
+    # The QML errors go to stderr as they come, which the Windows build's exe does not have: the first is kept to say.
+    qml_errors = []
+    engine.warnings.connect(lambda found: qml_errors.extend(e.toString() for e in found))
     engine.load(QUrl.fromLocalFile(str(HERE / "qml" / "Main.qml")))
     if not engine.rootObjects():
-        print("bitcomposer-player: the window failed to load (see the QML errors above)", file=sys.stderr)
+        from .window import PUT_BACK, say_failure
+        said = f" ({qml_errors[0]})" if qml_errors else ""
+        say_failure(f"the window failed to load{said}: {PUT_BACK} puts its files back")
         return 1
     window = engine.rootObjects()[0]
 
@@ -197,9 +212,15 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         def on_connection():
             sock = server.nextPendingConnection()
             if sock is not None:
+                pending = bytearray()
+
                 def got():
-                    words = bytes(sock.readAll()).decode(errors="replace").split()
-                    show_window(words[1] if len(words) > 1 and words[0] == "show" else "")
+                    pending.extend(bytes(sock.readAll()))
+                    for word, rest in _requests(pending):
+                        if word == "show":
+                            show_window(rest)
+                        elif word == "try-update":
+                            _try_update(backend, rest)
                 sock.readyRead.connect(got)
                 sock.disconnected.connect(sock.deleteLater)
         server.newConnection.connect(on_connection)
@@ -277,10 +298,7 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
     backend.quitRequested.connect(app.quit)
 
     if try_update:
-        if upd.install_kind() in ("frozen", "pipx"):
-            backend.offer(upd.local_release(try_update, __version__))
-        else:
-            backend.notify("--try-update is for an installed copy (the Windows build, or pipx)")
+        _try_update(backend, try_update)
     app.aboutToQuit.connect(backend.shutdown)
     # Ctrl+C in a terminal and a SIGTERM quit cleanly (state saved, audio
     # closed). Python only sees a signal when it runs, so a slow timer
@@ -292,12 +310,74 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
     wake = QTimer()
     wake.timeout.connect(lambda: None)
     wake.start(500)
+    # The installer an UPDATE downloaded goes once the player it reopened is
+    # up. That installer may still be finishing, holding its own file, so a
+    # refusal is tried once more a little later (not while this player is
+    # downloading an installer of its own).
+    upd.remove_leftover_installer()
+    QTimer.singleShot(30000, lambda: backend.updating or upd.remove_leftover_installer())
     backend.start()
     code = app.exec()
     del window, engine             # the window goes before the backend it binds to
     if backend.restart_after_quit:
         upd.restart_self()
     return code
+
+
+def _hand_off(token: str, try_update=None) -> bytes:
+    """What a second launch sends the player already open, a line each:
+    "show" with the desktop's activation token, then "try-update" with the
+    file's whole path (the open player's folder is not this one's)."""
+    lines = [f"show {token}"]
+    if try_update:
+        lines.append(f"try-update {Path(try_update).expanduser().resolve()}")
+    return "".join(line + "\n" for line in lines).encode(errors="replace")
+
+
+def _requests(pending: bytearray) -> list:
+    """The whole lines a second launch has sent so far, taken out of
+    pending, as (word, the rest): a line can come in pieces. The rest of a
+    try-update line is a path, spaces and all."""
+    *lines, rest = bytes(pending).split(b"\n")
+    pending[:] = rest
+    out = []
+    for line in lines:
+        word, _, arg = line.decode(errors="replace").rstrip("\r").partition(" ")
+        if word:
+            out.append((word, arg.strip() if word == "show" else arg))
+    return out
+
+
+def _try_update(backend, path: str) -> None:
+    """--try-update, given at start or handed on by a second launch: UPDATE
+    offered for a file on this machine. In the zip copy UPDATE opens the
+    release page, here the file's folder."""
+    if upd.install_kind() in ("frozen", "portable", "pipx"):
+        backend.offer(upd.local_release(path, __version__))
+    else:
+        backend.notify("--try-update is for an installed copy (the Windows build, or pipx)")
+
+
+def hold_running_mutex(kernel32=None):
+    """On Windows, create the named mutex the uninstaller looks for, once,
+    and keep its handle: Windows closes it when the player ends, however it
+    ends. Nothing elsewhere. A failure is ignored, since it only means the
+    uninstaller will not ask for the player to be quit; the player starts
+    either way. kernel32 is for the tests."""
+    global _running_mutex
+    if _running_mutex is not None or sys.platform != "win32":
+        return _running_mutex
+    try:
+        if kernel32 is None:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.WinDLL("kernel32")    # its own copy, so the types set here reach no other caller
+            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+        _running_mutex = kernel32.CreateMutexW(None, False, RUNNING_MUTEX) or None
+    except Exception:
+        pass
+    return _running_mutex
 
 
 def _wait_for_tray(app, seconds: float = 20.0) -> bool:

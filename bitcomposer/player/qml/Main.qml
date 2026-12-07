@@ -227,6 +227,18 @@ ApplicationWindow {
         if (!root._loading && builtinSounds.indexOf(root.settSound) < 0 && !isLibraryPack(root.settSound)) root.settSound = "random"
         if (root.packOpen !== "" && !isLibraryPack(root.packOpen)) root.packOpen = ""
     }
+    // RENAME's SAVE: what used the pack's old name goes with it to the new one. Run here, not in the pack's panel: the
+    // packs change inside backend.renamePack and the panel is made anew, so the panel's code after the call found no
+    // `root` (a ReferenceError), and by then the handlers above had closed the pack in SOUNDS, PLAYED ON had gone back
+    // to random and WRITTEN FROM to the default.
+    function renamePackTo(old, n) {
+        var used = root.settSound === old, opened = root.packOpen === old, writing = root.settVocabulary === "pack:" + old
+        backend.renamePack(old, n)
+        if (!isLibraryPack(n)) return                    // refused (the name taken, or not a pack's name): the footer says why
+        if (opened) root.packOpen = n
+        if (used) root.settSound = n
+        if (writing && vocabularyOptions.indexOf("pack:" + n) >= 0) root.settVocabulary = "pack:" + n
+    }
     function pickVoice(pack, voice, part) {
         root.packVoice = voice
         root.packVoicePart = part
@@ -437,7 +449,7 @@ ApplicationWindow {
         backend.saveUi(JSON.stringify(o))
     }
     function _load() {
-        var s = backend.loadUi()
+        var s = backend.loadUi(), gone = false
         if (s) {
             try {
                 var o = JSON.parse(s)
@@ -447,9 +459,14 @@ ApplicationWindow {
                 if (o.savedRev === undefined && root.settGenerator !== "classic" && soundsWith(root.settVocabulary) !== "" && !isLibraryPack(root.settSound))
                     root.settSound = soundsWith(root.settVocabulary)
                 root.savedRev = 1
+                // A game's vocabulary deleted or renamed since (outside the player, or with it closed): the default, as
+                // onVocabularyOptionsChanged does while the window is open. Kept, every GENERATE and AUTO failed on it.
+                gone = root.settVocabulary !== "default" && vocabularyOptions.indexOf(root.settVocabulary) < 0
+                if (gone) root.settVocabulary = "default"
             } catch (e) {}
         }
         root._loading = false
+        if (gone) { backend.setAutoFlags(_buildSettingsFlags().trim()); root._save() }   // and saved so, AUTO's flags too
     }
 
     function applyPreset(name) {
@@ -550,8 +567,12 @@ ApplicationWindow {
         return prefix + (cp.length > 1 ? cp.join("  ·  ") : "Classic  ·  everything left to chance")
     }
 
+    // The seed as typed: the field applies it on Enter or when it loses focus, and the buttons take no focus, so a seed
+    // typed and then WRITE AND PLAY wrote a song drawn at random.
+    function _takeSeed() { if (seedField.text !== root.settSeed) root.settSeed = seedField.text }
     function generateTrack() {
         if (root.generating) return
+        root._takeSeed()
         backend.generate(_buildSettingsFlags().trim())
     }
     property bool _autoDebounce: false
@@ -560,6 +581,7 @@ ApplicationWindow {
         if (root._autoDebounce) return
         root._autoDebounce = true
         autoDebounceTimer.restart()
+        root._takeSeed()
         backend.setAutoGenerate(!root.autoGenerate, _buildSettingsFlags().trim())
     }
 
@@ -968,9 +990,10 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.leftMargin: Math.round(16 * root.ui)
                 anchors.rightMargin: Math.round(16 * root.ui)
-                spacing: Math.round(16 * root.ui)
+                spacing: Math.round((backend.updateVersion !== "" ? 12 : 16) * root.ui)    // closer with UPDATE in it: see there
                 Lockup {}
                 Flow {
+                    objectName: "tabs"
                     Layout.fillWidth: true
                     spacing: Math.round(8 * root.ui)
                     Repeater {
@@ -984,17 +1007,22 @@ ApplicationWindow {
                         }
                     }
                 }
+                // UPDATE takes the version's room, names no version (the footer says which is out, and its screen which
+                // it goes to) and keeps its word while the update runs (dimmed; its screen shows the progress), and the
+                // header's items stand closer while it shows. With the version beside it and named on it, the header had
+                // no room for the four screens at the window's starting width, and they wrapped to two rows.
                 PButton {
+                    objectName: "updateButton"
                     visible: backend.updateVersion !== ""
                     small: true
-                    text: backend.updating ? "UPDATING…" : "UPDATE " + backend.updateVersion
+                    text: "UPDATE"
                     hot: !backend.updating
                     enabledLook: !backend.updating
                     onClicked: backend.applyUpdate()
                 }
                 PButton { small: true; text: "MIX"; on: root.showMaster; onClicked: root.showMaster = !root.showMaster }
                 PButton { small: true; text: "SET"; on: root.showSettings; onClicked: root.showSettings = !root.showSettings }
-                Text { text: "v" + backend.version; color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(9 * root.ui) }
+                Text { visible: backend.updateVersion === ""; text: "v" + backend.version; color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(9 * root.ui) }
             }
         }
 
@@ -1064,6 +1092,12 @@ ApplicationWindow {
                             onPicked: function(c) { if ((c === "on") !== backend.checkUpdates) backend.setCheckUpdates(c === "on") }
                         }
                         Body { text: "At start the player asks GitHub's releases list whether a newer version exists, for the UPDATE button; nothing else is sent." }
+                        Body {
+                            objectName: "updateError"
+                            visible: backend.checkUpdates && backend.updateError !== ""
+                            color: root.warn
+                            text: "Could not check for updates (" + backend.updateError + ")."
+                        }
                         OptionRow {
                             visible: backend.checkUpdates
                             label: "CANDIDATES"; options: ["on", "off"]; value: backend.prereleases ? "on" : "off"
@@ -1232,6 +1266,7 @@ ApplicationWindow {
                                 PButton { id: autoB; text: root.autoGenerate ? "AUTO: ON" : "AUTO"; on: root.autoGenerate; onClicked: root.toggleAutoGenerate() }
                                 PButton {
                                     id: generateButton
+                                    objectName: "generate"
                                     text: root.generating ? "WRITING…" : "GENERATE"
                                     hot: !root.generating
                                     enabledLook: !root.generating
@@ -1388,9 +1423,11 @@ ApplicationWindow {
                                 PButton { small: true; text: "FOLDER"; onClicked: backend.chooseFolder() }
                             }
                             Text {
+                                objectName: "musicDirLine"
                                 Layout.fillWidth: true
-                                text: root.shortDir() + "  ↗"
-                                color: dirMouse.containsMouse ? root.accentPink : root.dimText
+                                // the folder in use; where it stands in for the one chosen (a drive not plugged in), says so
+                                text: root.shortDir() + (backend.state.unreachableDir ? "  in place of " + backend.state.unreachableDir + ", which cannot be reached" : "") + "  ↗"
+                                color: dirMouse.containsMouse ? root.accentPink : backend.state.unreachableDir ? root.warn : root.dimText
                                 font.family: root.mono; font.pixelSize: Math.round(9 * root.ui); elide: Text.ElideMiddle
                                 MouseArea { id: dirMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openMusicDir() }
                             }
@@ -1537,6 +1574,7 @@ ApplicationWindow {
                                     PxLabel { text: "SEED"; Layout.preferredWidth: Math.round(56 * root.ui) }
                                     TextField {
                                         id: seedField
+                                        objectName: "seedField"
                                         Layout.preferredWidth: Math.round(120 * root.ui)
                                         text: root.settSeed
                                         maximumLength: 9
@@ -1666,7 +1704,7 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: Math.round(10 * root.ui)
-                                PButton { text: root.generating ? "WRITING…" : "WRITE AND PLAY"; hot: !root.generating; enabledLook: !root.generating; font.bold: true; font.pixelSize: Math.round(13 * root.ui); implicitHeight: Math.round(44 * root.ui); onClicked: root.generateTrack() }
+                                PButton { objectName: "writeAndPlay"; text: root.generating ? "WRITING…" : "WRITE AND PLAY"; hot: !root.generating; enabledLook: !root.generating; font.bold: true; font.pixelSize: Math.round(13 * root.ui); implicitHeight: Math.round(44 * root.ui); onClicked: root.generateTrack() }
                                 PButton { text: root.autoGenerate ? "AUTO: ON" : "AUTO: OFF"; on: root.autoGenerate; implicitHeight: Math.round(44 * root.ui); onClicked: root.toggleAutoGenerate() }
                                 Item { Layout.fillWidth: true }
                                 PxLabel { text: "WRITER" }
@@ -1717,6 +1755,8 @@ ApplicationWindow {
                                         ? "IMPORT needs the SNES emulator, which this player can add from PyPI. ADD works without it."
                                         : backend.updateKind === "frozen"
                                         ? "IMPORT needs the SNES emulator, which this Windows build is missing: reinstall bitComposer from the latest installer."
+                                        : backend.updateKind === "portable"
+                                        ? "IMPORT needs the SNES emulator, which this Windows build is missing: get the latest zip from the release page."
                                         : "IMPORT needs the SNES emulator: pip install 'bitcomposer[import]' (on pipx: pipx install --force 'bitcomposer[import]')."
                                 }
                                 PButton { objectName: "getEmulator"; visible: backend.updateKind === "pipx"; text: "GET THE EMULATOR"; hot: !backend.updating; enabledLook: !backend.updating; onClicked: backend.getEmulator() }
@@ -1743,7 +1783,7 @@ ApplicationWindow {
                                 spacing: Math.round(10 * root.ui)
                                 Body { color: root.warn; text: "A pack named " + String(backend.importState.pendingAdd || "") + " is here already." }
                                 PButton { small: true; text: "REPLACE IT"; hot: true; onClicked: backend.confirmReplace(true) }
-                                PButton { small: true; text: "KEEP BOTH OFF"; onClicked: backend.confirmReplace(false) }
+                                PButton { objectName: "cancelAdd"; small: true; text: "CANCEL"; onClicked: backend.confirmReplace(false) }     // the add: the pack here stays as it is
                             }
                         }
                     }
@@ -1782,8 +1822,14 @@ ApplicationWindow {
                                     PButton { small: true; text: "SOUNDS"; onClicked: { root.packOpen = packItem.p.name; root.packVoice = ""; root.tab = 3 } }
                                     PButton { small: true; visible: !!packItem.voc && packItem.voc.ready; text: root.settVocabulary === "pack:" + packItem.p.name ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "pack:" + packItem.p.name; onClicked: { root.settGenerator = "bitcomposer"; root.writeFrom("pack:" + packItem.p.name); root.tab = 1 } }
                                     PButton { small: true; text: "EXPORT"; onClicked: backend.exportPack(packItem.p.name) }
-                                    PButton { small: true; visible: root.packRenaming !== packItem.p.name; text: "RENAME"; onClicked: { root.packRenaming = packItem.p.name; root.packConfirm = "" } }
-                                    PButton { small: true; visible: root.packConfirm !== packItem.p.name; text: "DELETE"; onClicked: root.packConfirm = packItem.p.name }
+                                    // RENAME stays where it is while the name is edited, lit, so DELETE does not slide under the pointer
+                                    // (a double click on RENAME asked to delete); the field takes the keys, its text selected.
+                                    PButton {
+                                        objectName: "rename:" + packItem.p.name
+                                        small: true; text: "RENAME"; on: root.packRenaming === packItem.p.name
+                                        onClicked: { root.packRenaming = packItem.p.name; root.packConfirm = ""; renameField.forceActiveFocus(); renameField.selectAll() }
+                                    }
+                                    PButton { objectName: "delete:" + packItem.p.name; small: true; visible: root.packConfirm !== packItem.p.name; text: "DELETE"; onClicked: { root.packConfirm = packItem.p.name; root.packRenaming = "" } }
                                     PxLabel { visible: root.packConfirm === packItem.p.name; text: "DELETE IT?"; color: root.accentPink; topPadding: Math.round(6 * root.ui) }
                                     PButton { small: true; visible: root.packConfirm === packItem.p.name; text: "YES"; hot: true; onClicked: { var n = packItem.p.name; root.packConfirm = ""; if (root.packOpen === n) root.packOpen = ""; backend.deletePack(n) } }
                                     PButton { small: true; visible: root.packConfirm === packItem.p.name; text: "NO"; onClicked: root.packConfirm = "" }
@@ -1794,6 +1840,7 @@ ApplicationWindow {
                                     spacing: Math.round(8 * root.ui)
                                     TextField {
                                         id: renameField
+                                        objectName: "renameField:" + packItem.p.name
                                         Layout.fillWidth: true
                                         text: packItem.p.name
                                         maximumLength: 24
@@ -1806,17 +1853,12 @@ ApplicationWindow {
                                     }
                                     PButton {
                                         id: saveRename
+                                        objectName: "renameSave:" + packItem.p.name
                                         small: true; text: "SAVE"
                                         onClicked: {
                                             var n = renameField.text.trim().toLowerCase(), old = packItem.p.name
-                                            var used = root.settSound === old
                                             root.packRenaming = ""
-                                            if (n === old) return
-                                            backend.renamePack(old, n)
-                                            if (root.isLibraryPack(n)) {
-                                                if (root.packOpen === old) root.packOpen = n
-                                                if (used) root.settSound = n
-                                            }
+                                            if (n !== old) root.renamePackTo(old, n)    // last: this panel is made anew inside it
                                         }
                                     }
                                     PButton { small: true; text: "CANCEL"; onClicked: root.packRenaming = "" }
@@ -2008,6 +2050,7 @@ ApplicationWindow {
                     if (st === "confirm") {
                         if (kind === "pipx") return "pipx reinstalls bitComposer at the new version (with Qt, a minute or so), then the player restarts. Your songs, packs and settings stay."
                         if (kind === "frozen") return "The new installer downloads here, then runs with its own window; this player closes when it starts. Your songs, packs and settings stay."
+                        if (kind === "portable") return "This is the copy that runs without installing (the zip), so it is not updated here: the release page has the new zip, to put in this folder's place. Your songs, packs and settings stay."
                         return "This copy was not installed by pipx or the installer (a checkout, or a plain pip install), so it updates the way it was installed: see the release page."
                     }
                     if (st === "running") return (kind === "frozen" ? "Downloading the installer…" : "Updating…  " + root._updElapsed + " s")
@@ -2057,9 +2100,12 @@ ApplicationWindow {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: Math.round(10 * root.ui)
+                // The way out of a download (the Windows build's installer): STOP, then CLOSE. pipx runs to its end.
+                PButton { objectName: "updateStop"; visible: backend.updateState === "running" && backend.updateKind === "frozen"; text: "STOP"; onClicked: backend.stopUpdate() }
                 PButton { visible: backend.updateState === "confirm" || backend.updateState === "failed"; text: backend.updateState === "failed" ? "CLOSE" : "LATER"; onClicked: backend.closeUpdate() }
-                PButton { visible: backend.updateState === "failed" || (backend.updateState === "confirm" && backend.updateKind === "other"); text: root.gettingEmulator ? "BUILDING IT" : "RELEASE PAGE"; onClicked: backend.openReleasePage() }
-                PButton { objectName: "updateNow"; visible: backend.updateState === "confirm" && backend.updateKind !== "other"; text: root.gettingEmulator ? "GET IT" : "UPDATE NOW"; hot: true; onClicked: backend.confirmUpdate() }
+                // A copy that UPDATE cannot update (a checkout, the zip) is sent to the release page instead.
+                PButton { objectName: "updatePage"; visible: backend.updateState === "failed" || (backend.updateState === "confirm" && (backend.updateKind === "other" || backend.updateKind === "portable")); text: root.gettingEmulator ? "BUILDING IT" : "RELEASE PAGE"; hot: backend.updateState === "confirm" && backend.updateKind === "portable"; onClicked: backend.openReleasePage() }
+                PButton { objectName: "updateNow"; visible: backend.updateState === "confirm" && backend.updateKind !== "other" && backend.updateKind !== "portable"; text: root.gettingEmulator ? "GET IT" : "UPDATE NOW"; hot: true; onClicked: backend.confirmUpdate() }
             }
         }
     }

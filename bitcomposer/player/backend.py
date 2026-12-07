@@ -19,6 +19,7 @@ from ..packs.packfile import PackError
 from .engine import Player, VOLUME_MAX, AUTOGEN_MAX, state_file
 from . import autostart as startup   # the module; `autostart` below is the Qt property
 from . import update as upd
+from . import said
 
 
 class _Dispatcher(QObject):
@@ -62,6 +63,7 @@ class Backend(QObject):
     autostartChanged = Signal()
     mediaKeysChanged = Signal()
     packsChanged = Signal()
+    importChanged = Signal()          # an import's progress, and ADD's "replace?": the packs themselves are unchanged
     packImportRequested = Signal()
     packAddRequested = Signal()
     packExportRequested = Signal(str)
@@ -70,6 +72,10 @@ class Backend(QObject):
         super().__init__()
         self._dispatch = _Dispatcher()
         self.quiet = quiet
+        # Footer lines that a later action makes untrue, kept so that action can clear them (_clear_notice): they had
+        # stayed on screen after it. An audio error, untrue once a song plays; the music folder's "cannot reach", once
+        # the folder in use is the one chosen; an ADD's error, once the next ADD begins.
+        self._said_audio = self._said_folder = self._said_add = ""
         self.player = Player(music_dir=music_dir, schedule=self._dispatch.call.emit, output_kind=output_kind)
         self.player.on_change = self._changed
         self.player.on_log = self._log
@@ -83,11 +89,13 @@ class Backend(QObject):
         self._screen = [0, 0]
         self._notice = ""
         self._release = None
+        self._upd_error = ""                # why the last check could not say (SET > UPDATES), or ""
         self._updating = False
         # The update screen: "" (closed), "confirm", "running", "failed", "done".
         self._upd_state = ""
         self._upd_log = []
         self._upd_progress = -1.0           # 0..1, or -1 while it cannot be known
+        self._upd_stop = None               # set by STOP: the Windows build's download ends at its next block
         # What the update screen is doing: "" (an update to a newer release)
         # or "emulator" (LIBRARY's GET THE EMULATOR: this version again, with
         # the import extra), and the release-like record it runs.
@@ -97,11 +105,12 @@ class Backend(QObject):
         self._dirty = False
         self.restart_after_quit = False
         self.mpris = None                 # app.py starts one on Linux
+        self.media_keys = None            # and gives one on Windows (mediakeys_win.MediaKeys)
         self._media_keys = ""
         self._tick = QTimer(self)
         self._tick.setInterval(100)             # the position, and the meters' levels
         self._tick.timeout.connect(self._update_position)
-        # PACKS: the packs on this machine, an import while one runs, an ADD
+        # LIBRARY: the packs on this machine, an import while one runs, an ADD
         # waiting for "replace?", and where voice previews are written.
         self._packs = []
         self._import = None
@@ -112,6 +121,10 @@ class Backend(QObject):
         self._pending_name = ""
         self._previews = None
         self._can_import = None
+        # What an import stopped by a quit or a crash left beside the packs. Only the player itself (app.py hands a
+        # second start to it, so no import runs yet): a screenshot run or a test (quiet) may share the folder with one.
+        if not quiet:
+            library.clear_leftovers()
         self._load_packs()
         self.player.scan()
         self._refresh()
@@ -129,13 +142,26 @@ class Backend(QObject):
             print(msg, file=sys.stderr)
         text = msg.split("] ", 1)[1] if msg.startswith("[") and "] " in msg else msg
         if threading.current_thread() is threading.main_thread():
-            self._set_notice(text)        # in order with what the caller says next
+            self._say(msg, text)          # in order with what the caller says next
         else:
-            self._dispatch.call.emit(lambda: self._set_notice(text))
+            self._dispatch.call.emit(lambda: self._say(msg, text))
+
+    def _say(self, msg: str, text: str):
+        if msg.startswith("[AUDIO] "):
+            self._said_audio = text
+        elif msg.startswith("[FOLDER] cannot reach "):
+            self._said_folder = text
+        self._set_notice(text)
 
     def _set_notice(self, text: str):
         self._notice = text
         self.noticeChanged.emit()
+
+    def _clear_notice(self, text: str):
+        """Clear the footer's line if it still says `text`, a line the action just taken has made untrue. Anything
+        said since is left as it is."""
+        if text and self._notice == text:
+            self._set_notice("")
 
     def _refresh(self):
         self._dirty = False
@@ -146,6 +172,8 @@ class Backend(QObject):
             "volume": p.volume, "width": p.width, "level": p.level_on, "levelTrim": p.level_trim(),
             "currentIndex": p.current_index, "generating": p._generating,
             "musicDir": str(p.music_dir), "shortDir": _short(p.music_dir),
+            # the folder chosen, where another stands in for it because it cannot be reached; else ""
+            "unreachableDir": _short(p.chosen_dir) if p.chosen_dir != p.music_dir else "",
         }
         if m:
             st.update({
@@ -157,6 +185,10 @@ class Backend(QObject):
                 # The deck's line beside the title (key, tempo, form) and what MORE opens.
                 "facts": m["facts"], "details": m["details"],
             })
+        if p.status == "Playing":
+            self._clear_notice(self._said_audio)        # the output works again
+        if not st["unreachableDir"]:
+            self._clear_notice(self._said_folder)       # FOLDER chose another folder ("is back" says itself)
         old_title = self._state.get("title", "")
         self._state = st
         self.stateChanged.emit()
@@ -185,6 +217,11 @@ class Backend(QObject):
             self._tick.stop()
         if self.mpris:
             self.mpris.update()
+        if self.media_keys:
+            # Held while a song is playing or paused and given back otherwise. A next song stops the player and starts
+            # it again in one turn of the event loop, and this runs once after it: the keys are not let go between.
+            self.media_keys.follow(p.status)
+            self.set_media_keys(self.media_keys.describe())
 
     def _update_position(self):
         pos = self.player.position()
@@ -244,6 +281,9 @@ class Backend(QObject):
     def _get_upd_progress(self): return self._upd_progress
     updateProgress = Property(float, _get_upd_progress, notify=updateChanged)
 
+    def _get_upd_error(self): return self._upd_error
+    updateError = Property(str, _get_upd_error, notify=updateChanged)
+
     def _get_upd_kind(self): return upd.install_kind()
     updateKind = Property(str, _get_upd_kind, constant=True)
 
@@ -269,8 +309,9 @@ class Backend(QObject):
     mediaKeys = Property(str, _get_media_keys, notify=mediaKeysChanged)
 
     def set_media_keys(self, text: str):
-        self._media_keys = text
-        self.mediaKeysChanged.emit()
+        if text != self._media_keys:
+            self._media_keys = text
+            self.mediaKeysChanged.emit()
 
     def _get_version(self): return __version__
     version = Property(str, _get_version, constant=True)
@@ -284,8 +325,10 @@ class Backend(QObject):
     def _get_packs(self): return self._packs
     packs = Property("QVariantList", _get_packs, notify=packsChanged)
 
+    # Its own signal: on packsChanged, every progress line had the window read every vocabulary again (each pack file
+    # parsed several times) and build LIBRARY's panels anew, which also wiped a name being typed into RENAME.
     def _get_import_state(self): return dict(self._import_state, pendingAdd=self._pending_name)
-    importState = Property("QVariantMap", _get_import_state, notify=packsChanged)
+    importState = Property("QVariantMap", _get_import_state, notify=importChanged)
 
     def _get_can_import(self):
         if self._can_import is None:
@@ -326,7 +369,7 @@ class Backend(QObject):
 
     def start(self):
         """After the window is up: the update check, off the main thread,
-        unless it is turned off (SET > PLAYER > UPDATES)."""
+        unless it is turned off (SET > UPDATES)."""
         if not self.player.check_updates:
             return
 
@@ -334,9 +377,23 @@ class Backend(QObject):
 
         def check():
             rel = upd.newer_release(__version__, prereleases=prereleases)
-            if rel:
-                self._dispatch.call.emit(lambda: self._offer(rel))
+            err = upd.last_error
+            if err is not None and not self.quiet:
+                print(f"[UPDATE] could not check for updates: {err!r}", file=sys.stderr)   # the whole of it, for a terminal
+            reason = upd.failure_reason(err) if err is not None else ""
+            self._dispatch.call.emit(lambda: self._checked(rel, reason))
         threading.Thread(target=check, daemon=True).start()
+
+    def _checked(self, rel, reason: str):
+        """A check's answer: a release to offer, and why it failed (SET >
+        UPDATES says so; a failed check had said nothing at all), or "".
+        An offer made by --try-update (tag "local") is kept: the check,
+        which answers a few seconds after the start, put GitHub's release
+        in its place, and UPDATE then installed that one."""
+        self._upd_error = reason
+        self.updateChanged.emit()
+        if rel and not (self._release and self._release.get("tag") == "local"):
+            self._offer(rel)
 
     def offer(self, rel):
         """Show UPDATE for this release (the check's, or --try-update's)."""
@@ -355,6 +412,7 @@ class Backend(QObject):
         self._upd_state = "running"
         self._upd_log = []
         self._upd_progress = -1.0
+        self._upd_stop = stop = threading.Event()
         self.updateChanged.emit()
 
         def report(text, progress):            # from the update thread
@@ -362,9 +420,9 @@ class Backend(QObject):
 
         def work():
             try:
-                quit_now = upd.apply_update(rel, report, restart=None)
+                quit_now = upd.apply_update(rel, report, restart=None, stop=stop)
             except Exception as e:               # never leave the screen spinning
-                report(f"update failed: {e}", None)
+                report(f"update failed: {said(e)}", None)
                 quit_now = False
             self._dispatch.call.emit(lambda: self._update_done(quit_now))
         threading.Thread(target=work, daemon=True).start()
@@ -455,10 +513,16 @@ class Backend(QObject):
         self._set_notice("composing…")
 
         def done(path):
-            if path:
-                self._set_notice(f"composed {Path(path).name}")
-            else:
+            if not path:
                 self._set_notice(self.player.last_error or "generation failed")
+            elif self.player.status != "Playing":
+                # Written, and it could not be played (no sound device): "composed" alone was said over the audio
+                # error. Untrue once a song plays, as that error is.
+                why = self.player.last_error
+                self._said_audio = f"composed {Path(path).name}, but it cannot be played" + (f": {why}" if why else "")
+                self._set_notice(self._said_audio)
+            else:
+                self._set_notice(f"composed {Path(path).name}")
         self.player.generate(flags, play=True, on_done=done)
         self._refresh()
 
@@ -498,14 +562,22 @@ class Backend(QObject):
     @Slot(int)
     def keep(self, idx):
         new = self.player.keep_track(idx)
-        self._set_notice(f"kept as {new}" if new else "nothing to keep")
+        if new:
+            self._set_notice(f"kept as {new}")
+        elif not 0 <= idx < len(self.player.playlist):
+            self._set_notice("nothing to keep")
+        # else the rename failed, and the engine has said why
 
     @Slot()
     def rescan(self): self.player.scan()
 
     @Slot()
     def openFolder(self):
-        self.player.music_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.player.music_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as e:                  # gone since the last scan (a drive unplugged): REFRESH finds another
+            self._set_notice(f"cannot open {_short(self.player.music_dir)}: {e.strerror or e}")
+            return
         self.openFolderRequested.emit(str(self.player.music_dir))
 
     @Slot()
@@ -527,6 +599,16 @@ class Backend(QObject):
             self.start_update()
 
     @Slot()
+    def stopUpdate(self):
+        """STOP while the Windows build downloads its installer: the download ends at its next block, the player is
+        unchanged and the screen offers CLOSE. The screen had no way out while it ran, so a stalled download held the
+        window until the player was quit from the tray. pipx is never stopped part way (a reinstall cut short can leave
+        the player unable to start): the stop is looked at by the download alone."""
+        if self._updating and self._upd_stop is not None and upd.install_kind() == "frozen":
+            self._upd_stop.set()
+            self._update_line("stopping the download…", None)
+
+    @Slot()
     def closeUpdate(self):
         if not self._updating:
             self._upd_state = ""
@@ -541,7 +623,7 @@ class Backend(QObject):
 
     @Slot()
     def getEmulator(self):
-        """PACKS: add the SNES emulator to this pipx install, through the
+        """LIBRARY: add the SNES emulator to this pipx install, through the
         update screen: pipx install --force bitcomposer[import] at this very
         version, then a restart. Asked for, never added by an update: where
         no wheel matches, pip would fail the whole update trying to build it."""
@@ -557,7 +639,7 @@ class Backend(QObject):
 
     @Slot(bool)
     def setPrereleases(self, on):
-        """SET > PLAYER > CANDIDATES: release candidates offered too. Turned
+        """SET > CANDIDATES: release candidates offered too. Turned
         on, the check runs again now; turned off, a candidate offered to a
         release player is withdrawn (on a candidate, they are its line)."""
         self.player.prereleases = bool(on)
@@ -578,6 +660,8 @@ class Backend(QObject):
         self.player.persist()
         if not on and self._release and not self._updating:
             self._release = None              # no UPDATE offer from a check the user turned off
+        if not on:
+            self._upd_error = ""
         self._set_notice("checks GitHub for a newer version at start" if on else "never checks for updates")
         self.updateChanged.emit()
 
@@ -589,17 +673,24 @@ class Backend(QObject):
 
     @Slot()
     def hiddenToTray(self):
+        """The window closed to the tray: said once, the first time, as it is. It said "still playing" whatever the
+        player was doing, stopped or paused too."""
         if not getattr(self, "_told_tray", False):
             self._told_tray = True
-            self._set_notice("still playing in the tray; quit from its menu")
+            doing = {"Playing": "still playing in the tray", "Paused": "paused in the tray"}
+            self._set_notice(f"{doing.get(self.player.status, 'in the tray')}; quit from its menu")
 
-    # ── PACKS ──
+    # ── LIBRARY and SOUNDS ──
     def _load_packs(self):
+        left_out = []                                       # packs whose pack file is broken: listed without them, said when new
         try:
-            self._packs = library.listing()
+            self._packs = library.listing(left_out)
         except OSError as e:
             self._packs = []
-            self._set_notice(f"cannot read the packs folder: {e}")
+            self._set_notice(f"cannot read the packs folder: {said(e)}")
+        if left_out and left_out != getattr(self, "_left_out", None):
+            self._set_notice(f"a pack left out: {_short(left_out[0])}" + (f" (and {len(left_out) - 1} more)" if len(left_out) > 1 else ""))
+        self._left_out = left_out
         self.packsChanged.emit()
 
     def _pack_action(self, fn, done: str = ""):
@@ -607,7 +698,7 @@ class Backend(QObject):
         try:
             fn()
         except (PackError, OSError) as e:
-            self._set_notice(str(e))
+            self._set_notice(said(e))
         else:
             if done:
                 self._set_notice(done)
@@ -632,16 +723,16 @@ class Backend(QObject):
             job = library.Import(source, on_progress=progress, on_done=finished, on_stage=stage)
             job.start()
         except (PackError, OSError) as e:
-            self._set_notice(str(e))
+            self._set_notice(said(e))
             return
         self._import = job
         self._import_state = {"busy": True, "done": 0, "total": 0, "name": job.name, "error": "", "stage": "", "step": 0, "steps": 0, "bar": -1.0}
         self._set_notice(f"importing {Path(source).name}…")
-        self.packsChanged.emit()
+        self.importChanged.emit()
 
     def _import_progress(self, done, total):
         self._import_state = dict(self._import_state, done=done, total=total, bar=done / total if total else -1.0)
-        self.packsChanged.emit()
+        self.importChanged.emit()
 
     def _import_stage(self, text):
         # Each stage has the bar to itself: nothing to count until the
@@ -650,7 +741,7 @@ class Backend(QObject):
         step = STAGES.index(text) + 1 if text in STAGES else 0
         self._import_state = dict(self._import_state, stage=text, step=step, steps=len(STAGES) if step else 0,
                                   done=0, total=0, bar=-1.0)
-        self.packsChanged.emit()
+        self.importChanged.emit()
 
     def _import_done(self, name, error):
         job, self._import = self._import, None
@@ -659,7 +750,8 @@ class Backend(QObject):
             self._set_notice(f"imported {name}: {job.songs} songs read")
         else:
             self._set_notice(f"import stopped: {error}")
-        self._load_packs()
+        self.importChanged.emit()
+        self._load_packs()                    # the packs as they are now: packsChanged, and the window reads them again
 
     @Slot()
     def cancelImport(self):
@@ -667,7 +759,9 @@ class Backend(QObject):
             self._import.cancel()
 
     @Slot()
-    def addPack(self): self.packAddRequested.emit()
+    def addPack(self):
+        self._clear_notice(self._said_add)              # an earlier ADD's error, not this one's
+        self.packAddRequested.emit()
 
     def add_path(self, path: str):
         """ADD from app.py's dialog: an exported pack (.zip) or a pack file.
@@ -676,10 +770,11 @@ class Backend(QObject):
             name = library.add(path)
         except library.Exists as e:
             self._pending_add, self._pending_name = path, e.name
-            self.packsChanged.emit()
+            self.importChanged.emit()
             return
         except (PackError, OSError) as e:
-            self._set_notice(str(e))
+            self._said_add = said(e)
+            self._set_notice(self._said_add)
             return
         self._set_notice(f"added {name}")
         self._load_packs()
@@ -687,10 +782,9 @@ class Backend(QObject):
     @Slot(bool)
     def confirmReplace(self, yes):
         path, self._pending_add, self._pending_name = self._pending_add, "", ""
+        self.importChanged.emit()
         if yes and path:
             self._pack_action(lambda: library.add(path, replace=True), "replaced")
-        else:
-            self.packsChanged.emit()
 
     @Slot(str)
     def exportPack(self, name): self.packExportRequested.emit(name)
@@ -718,7 +812,7 @@ class Backend(QObject):
                 self._previews = tempfile.mkdtemp(prefix="bitcomposer-preview-")
             path = library.preview(name, voice, part, Path(self._previews) / "preview.it")
         except (PackError, OSError, ValueError) as e:
-            self._set_notice(f"cannot preview {voice}: {e}")
+            self._set_notice(f"cannot preview {voice}: {said(e)}")
             return
         self.player.preview(str(path))
 

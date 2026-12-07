@@ -20,9 +20,10 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
-from .packfile import KIT, POOLS, PackError, check_name, parse, unload, _NAME
+from .packfile import KIT, POOLS, TABLES, PackError, check_name, check_voices, parse, stays_inside, unload, _NAME
 
 PACK = "pack.json"
 WHY = "translator.json"              # translate.pack.WHY, kept beside an imported pack
@@ -32,6 +33,11 @@ OUT = "out"                          # in the pack, in no part
 STAGE = ".import-"                   # a pack being imported, beside the others until it is done
 MAX_UNZIPPED = 256 * 1024 * 1024     # bytes an exported pack may unpack to
 MAX_FILES = 600
+IN_USE = "close what has a file of it open"   # Windows refuses to move a folder while a file in it is open
+# The names Windows keeps for its devices. A pack is a folder of its name, and a folder of one of these cannot be made
+# there (Path("nul").exists() is even true, so RENAME to nul said a pack of that name was here already). Refused on
+# every platform, so that a pack made on one can be added on any (decided 2026-12-06).
+DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))})
 
 
 class Exists(PackError):
@@ -40,6 +46,15 @@ class Exists(PackError):
     def __init__(self, name: str):
         super().__init__(f"a pack named {name} is here already")
         self.name = name
+
+
+def check_folder_name(name: str, source: str = "pack") -> str:
+    """A name a pack's folder is to take (RENAME, ADD, IMPORT): check_name's rule, and none of Windows' device names.
+    Loading a pack file asks only check_name: a pack already here keeps working."""
+    check_name(name, source=source)
+    if name in DEVICES:
+        raise PackError(f"{name} is a name Windows keeps for itself: choose another")
+    return name
 
 
 def data_dir() -> Path:
@@ -82,14 +97,24 @@ def _load(name: str) -> dict:
         raise PackError(f"{name}: cannot read its pack file ({e})") from None
 
 
-def _save(name: str, data: dict) -> None:
-    """Write a pack's pack.json in place, once it checks."""
+def _check(name: str, data: dict) -> None:
+    """Pack file data for the pack in the folder `name`, checked as it would be written there: nothing is written."""
+    pack, own = parse(data, packs_dir() / name, source=name)
+    check_voices(pack["name"], own, source=name)            # RENAME gives the voices new registered names
+
+
+def _write(name: str, data: dict) -> None:
     folder = packs_dir() / name
-    parse(data, folder, source=name)
     tmp = folder / (PACK + ".tmp")
     tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, folder / PACK)
     unload(name)
+
+
+def _save(name: str, data: dict) -> None:
+    """Write a pack's pack.json in place, once it checks."""
+    _check(name, data)
+    _write(name, data)
 
 
 def parts(data: dict) -> tuple[dict, dict, list]:
@@ -114,22 +139,71 @@ def is_drum(spec: dict) -> bool:
     return bool(spec.get("percussion")) or ("note" not in spec and "hz" not in spec)
 
 
-def listing() -> list[dict]:
-    """The packs here, by name: what the panel shows of each."""
+def _broken(data) -> str | None:
+    """What keeps a pack file's data from being listed, as "where: problem", or None: the fields the panel and the
+    vocabularies read (the label, the voices by part, the samples, the tables), in the shapes they read them.
+    packfile.parse checks the rest when the pack is used."""
+    if not isinstance(data, dict):
+        return "file: a pack file is one JSON object"
+    if not isinstance(data.get("label", ""), str):
+        return "label: a short name to show for the pack"
+    voices = data.get("voices", {})
+    if not isinstance(voices, dict):
+        return "voices: an object of roles"
+    for pool in POOLS:
+        if pool in voices and (not isinstance(voices[pool], list) or not all(isinstance(v, str) for v in voices[pool])):
+            return f"voices.{pool}: a list of voice names"
+    drums = voices.get("drums", {})
+    if not isinstance(drums, dict) or not all(isinstance(v, str) for v in drums.values()):
+        return "voices.drums: an object of kit pieces, each a voice name"
+    samples = data.get("samples", {})
+    if not isinstance(samples, dict) or not all(isinstance(s, dict) for s in samples.values()):
+        return "samples: an object of the pack's own voices, by name, each an object"
+    tables = data.get(TABLES)
+    if tables is not None and (not isinstance(tables, dict) or not isinstance(tables.get("source"), dict)
+                               or not isinstance(tables.get("tables"), dict)):
+        return f"{TABLES}: an object with \"source\" (the game, its songs) and \"tables\" (the tables by name)"
+    return None
+
+
+def read_packs(faults: list | None = None) -> list[tuple[Path, dict]]:
+    """The packs here, by name, each pack file read once: [(its folder, its pack file's data)]. A pack whose pack
+    file cannot be read, or is not in the shape of one, is left out, so that one broken pack costs only itself; it
+    had stopped every run of the command line and every song the player wrote. Where `faults` is given, a line is
+    added to it for each pack left out: its folder and what was wrong."""
     root = packs_dir()
     out = []
     for folder in sorted(root.iterdir()) if root.is_dir() else []:
         if folder.name.startswith(".") or not (folder / PACK).is_file():
             continue
         try:
-            data = _load(folder.name)
-        except PackError:
+            data = json.loads((folder / PACK).read_text(encoding="utf-8"))
+        except RecursionError:                              # said in words of our own: the interpreter's say how much stack was
+            why = f"{PACK}: cannot be read (nested deeper than a pack file is)"   # used, which differs from one run to the next
+        except (OSError, ValueError) as e:
+            why = f"{PACK}: cannot be read ({e})"
+        else:
+            why = _broken(data)
+        if why:
+            if faults is not None:
+                faults.append(f"{folder}: {why}")
             continue
+        out.append((folder, data))
+    return out
+
+
+def listing(faults: list | None = None) -> list[dict]:
+    """The packs here, by name: what the panel shows of each (read_packs leaves a broken one out, and says why in
+    `faults`)."""
+    out = []
+    for folder, data in read_packs(faults):
         why = {}
         if (folder / WHY).is_file():
             try:
                 why = json.loads((folder / WHY).read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                why = {}
+            if not isinstance(why, dict):
                 why = {}
         tonal, kit, left = parts(data)
         samples = data.get("samples") or {}
@@ -177,13 +251,23 @@ def move(name: str, voice: str, to: str) -> None:
 def rename(name: str, new: str) -> None:
     if not _NAME.match(new or ""):
         raise PackError("a pack's name is lower-case letters, digits and _, starting with a letter, at most 24")
-    check_name(new, source=new)
+    check_folder_name(new, source=new)
     if (packs_dir() / new).exists():
         raise Exists(new)
     data = _load(name)
     data["name"] = new
-    _save(name, data)
-    os.replace(packs_dir() / name, packs_dir() / new)
+    _check(name, data)
+    # The folder moves first and the new name is written after it. Windows refuses the move while a file of the pack
+    # is open, and the pack is then left as it was; written first, pack.json said the new name in the old folder.
+    try:
+        os.replace(packs_dir() / name, packs_dir() / new)
+    except PermissionError:
+        raise PackError(f"the pack is in use: {IN_USE}, then rename it again") from None
+    try:
+        _write(new, data)
+    except OSError:
+        os.replace(packs_dir() / new, packs_dir() / name)    # back as it was
+        raise
     unload(name)
 
 
@@ -200,7 +284,7 @@ def _files(base: Path, data: dict) -> list[str]:
     names = [PACK] + ([WHY] if (base / WHY).is_file() else [])
     for key, spec in (data.get("samples") or {}).items():
         f = spec.get("file") if isinstance(spec, dict) else None
-        if not isinstance(f, str) or Path(f).is_absolute() or ".." in Path(f).parts or "\\" in f:
+        if not isinstance(f, str) or not stays_inside(f) or "\\" in f:
             raise PackError(f"samples.{key}.file: a file beside the pack file, in it or a folder under it")
         names.append(f)
     return list(dict.fromkeys(names))
@@ -220,19 +304,29 @@ def export(name: str, dest) -> Path:
 
 def _unzip(src: Path, into: Path) -> Path:
     """An exported pack's files (plain names, nothing outside the zip), and
-    the folder its pack file is in (the zip's top, or one folder down)."""
-    with zipfile.ZipFile(src) as z:
-        members = [m for m in z.infolist() if not m.is_dir()]
-        if len(members) > MAX_FILES or sum(m.file_size for m in members) > MAX_UNZIPPED:
-            raise PackError(f"{src.name}: too big for a pack")
-        for m in members:
-            parts_ = Path(m.filename).parts
-            if Path(m.filename).is_absolute() or ".." in parts_ or "\\" in m.filename:
-                raise PackError(f"{src.name}: {m.filename}: not a file a pack holds")
-            target = into.joinpath(*parts_)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(m) as fin, open(target, "wb") as fout:
-                shutil.copyfileobj(fin, fout)
+    the folder its pack file is in (the zip's top, or one folder down). A
+    file that is no zip, or a zip with a member that cannot be unpacked (cut
+    short, locked, packed a way zipfile has not), is a PackError as any other
+    pack that cannot be read: the errors zipfile raises for them are not ones
+    ADD's callers expect, and the player showed nothing."""
+    try:
+        with zipfile.ZipFile(src) as z:
+            members = [m for m in z.infolist() if not m.is_dir()]
+            if len(members) > MAX_FILES or sum(m.file_size for m in members) > MAX_UNZIPPED:
+                raise PackError(f"{src.name}: too big for a pack")
+            for m in members:
+                parts_ = Path(m.filename).parts
+                if not stays_inside(m.filename) or "\\" in m.filename:   # a drive-relative name (a:b.wav) joins outside on Windows
+                    raise PackError(f"{src.name}: {m.filename}: not a file a pack holds")
+                target = into.joinpath(*parts_)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with z.open(m) as fin, open(target, "wb") as fout:
+                        shutil.copyfileobj(fin, fout)
+                except (RuntimeError, NotImplementedError, EOFError, zipfile.BadZipFile, zlib.error) as e:
+                    raise PackError(f"{src.name}: cannot unpack {m.filename} ({e})") from None
+    except zipfile.BadZipFile as e:
+        raise PackError(f"{src.name}: not a zip file ({e})") from None
     if (into / PACK).is_file():
         return into
     found = [p.parent for p in into.glob(f"*/{PACK}")]
@@ -260,8 +354,9 @@ def add(src, replace: bool = False) -> str:
             data = json.loads(file.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
             raise PackError(f"{src}: not a pack ({e})") from None
-        pack, _ = parse(data, base, source=str(src))
-        name = check_name(pack["name"], source=str(src))
+        pack, own = parse(data, base, source=str(src))
+        name = check_folder_name(pack["name"], source=str(src))
+        check_voices(name, own, source=str(src))
         target = root / name
         if target.exists() and not replace:
             raise Exists(name)
@@ -333,10 +428,15 @@ class Import:
         from ..translate.pack import name_for
         self.source = Path(source)
         self.name = name or name_for(self.source.stem if is_archive(self.source) else self.source.name)
-        check_name(self.name)
+        check_folder_name(self.name)
         self.stage = packs_dir() / (STAGE + self.name)
         self.progress = packs_dir() / f"{STAGE}{self.name}.progress"
         self.errors = packs_dir() / f"{STAGE}{self.name}.errors"
+        # The worker's temporary folder, where it unpacks an archive (pack.make) and renders the songs it hears (the
+        # lead pass): its own, beside the packs, and removed at the import's end whatever the end. In the system's it
+        # was removed only by the worker's own cleanup, which a STOP (the worker ended by force) never ran: every
+        # stopped import left its unpacked SPC files there. A quit before the end leaves it to clear_leftovers.
+        self.temp = packs_dir() / f"{STAGE}{self.name}.temp"
         self.on_progress = on_progress or (lambda done, total: None)
         self.on_done = on_done or (lambda name, error: None)
         self.on_stage = on_stage or (lambda words: None)
@@ -356,10 +456,13 @@ class Import:
             raise PackError(f"{self.source.name}: unpacking it needs an archive program, {archives.INSTALL}")
         packs_dir().mkdir(parents=True, exist_ok=True)
         shutil.rmtree(self.stage, ignore_errors=True)
+        shutil.rmtree(self.temp, ignore_errors=True)
+        self.temp.mkdir()
         self.progress.write_text("", encoding="utf-8")
         package = Path(__file__).resolve().parents[2]     # the folder holding this bitcomposer, for the child
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             [str(package)] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
+        env.update({name: str(self.temp) for name in ("TMPDIR", "TEMP", "TMP")})   # Python's tempfile reads them in turn
         quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # Windows: a console python.exe opens no console
         with open(self.errors, "w", encoding="utf-8") as errors:
             self.proc = subprocess.Popen(self.command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -404,6 +507,19 @@ class Import:
         seen, e = self._read_progress(seen)
         error = e or error
         code = self.proc.wait()
+        # Whatever goes wrong from here on is said to on_done: raised in this thread, it was said nowhere, and the
+        # window showed the last stage for ever.
+        try:
+            name, why = self._finish(code, error)
+        except Exception as e:
+            shutil.rmtree(self.stage, ignore_errors=True)
+            name, why = None, f"the import could not be finished ({_said(e)})"
+        _remove_tree(self.temp)
+        self.on_done(name, why)
+
+    def _finish(self, code: int, error: str) -> tuple[str | None, str | None]:
+        """The import's end, once its worker has stopped: (its pack's name, None), the pack made anew in its place;
+        or (None, why), the stage removed and the pack here before left as it was."""
         try:
             err = self.errors.read_text(encoding="utf-8", errors="replace").strip().splitlines()
         except OSError:
@@ -412,22 +528,106 @@ class Import:
             f.unlink(missing_ok=True)
         if self._cancelled:
             shutil.rmtree(self.stage, ignore_errors=True)
-            self.on_done(None, "cancelled")
-        elif code != 0 or not (self.stage / PACK).is_file():
+            return None, "cancelled"
+        if code != 0 or not (self.stage / PACK).is_file():
             shutil.rmtree(self.stage, ignore_errors=True)
             why = error or (err[-1] if err else f"the import stopped (exit {code})")
-            self.on_done(None, why.removeprefix("bitcomposer.spc: "))
-        else:
-            target = packs_dir() / self.name
-            unload(self.name)
-            shutil.rmtree(target, ignore_errors=True)
+            return None, why.removeprefix("bitcomposer.spc: ")
+        target = packs_dir() / self.name
+        old = packs_dir() / f"{STAGE}{self.name}.old"
+        unload(self.name)
+        shutil.rmtree(old, ignore_errors=True)
+        aside = target.exists()
+        if aside:
+            # The pack here is moved aside, not removed in place: on Windows a file of it held open survived the
+            # removal, the move in was refused, and the old pack was left gutted. Refused here, nothing has changed.
+            try:
+                os.replace(target, old)
+            except PermissionError:
+                shutil.rmtree(self.stage, ignore_errors=True)
+                return None, f"the pack {self.name} is in use: {IN_USE}, then import again"
+        try:
             os.replace(self.stage, target)
-            self.on_done(self.name, None)
+        except OSError:
+            if aside:
+                os.replace(old, target)                     # the old pack back in its place
+            raise
+        shutil.rmtree(old, ignore_errors=True)              # what is left of it goes at the next start (clear_leftovers)
+        return self.name, None
 
     def cancel(self) -> None:
         if self.proc and self.proc.poll() is None:
             self._cancelled = True
+            if sys.platform.startswith("win") and _end_tree(self.proc.pid):
+                return
             self.proc.kill()
+
+
+def _end_tree(pid: int) -> bool:
+    """End a process and every process it started (Windows): the import's worker with its pool's helpers, which it
+    starts as processes of their own. Killed alone, the worker left them running, each until its broken pipe had been
+    said. Returns whether taskkill ended them."""
+    taskkill = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "taskkill.exe")
+    try:
+        done = subprocess.run([taskkill, "/T", "/F", "/PID", str(pid)], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def _remove_tree(path: Path, tries: int = 10, wait: float = 0.2) -> None:
+    """Remove a folder, trying again for about 2 s while some of it is left: on Windows a process ended by force lets
+    go of its files a moment after taskkill returns. What is still left then goes at the next start (clear_leftovers)."""
+    for i in range(tries):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists() or i == tries - 1:
+            return
+        time.sleep(wait)
+
+
+def _said(e: Exception) -> str:
+    """An error in words: an OSError's own and the file it names, without the quotes and doubled backslashes of its
+    str() (a path's repr)."""
+    if isinstance(e, OSError) and e.strerror:
+        return f"{e.strerror}: {e.filename}" if e.filename else e.strerror
+    return f"{type(e).__name__}: {e}"
+
+
+def clear_leftovers() -> None:
+    """Take away what imports stopped before their end left beside the packs: a stage folder, its progress and errors
+    files and its worker's temporary folder (each named .import-...). A quit while an import runs, or a crash, leaves them. An old pack moved aside
+    (.import-<name>.old) is put back where no pack <name> is, since it is then the only copy (the player stopped before
+    the new pack got in, or putting it back failed); it is removed only where the new pack is in. Called as the player
+    starts, before any import of its runs."""
+    root = packs_dir()
+    if not root.is_dir():
+        return
+
+    def only_copy(p: Path) -> str | None:
+        """The pack's name, where p is an old pack moved aside and no pack of its name is here."""
+        name = p.name[len(STAGE):-len(".old")]
+        if p.name.endswith(".old") and p.is_dir() and not p.is_symlink() and not (root / name).exists():
+            return name
+        return None
+    for p in sorted(root.glob(STAGE + "*.old")):            # first, before anything is removed
+        name = only_copy(p)
+        if name and _NAME.match(name):
+            try:
+                os.replace(p, root / name)
+            except OSError:
+                pass                                        # left as it is, for a later start
+    for p in root.glob(STAGE + "*"):
+        if only_copy(p) is not None:
+            continue                                        # an old pack that could not be put back is never removed
+        try:
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+        except OSError:
+            pass                                            # one held open goes at a later start
 
 
 def preview(name: str, voice: str, part: str, path) -> Path:

@@ -7,10 +7,11 @@ name: Windows build
 # file, no Qt) on a Windows runner, checks IMPORT's worker mode, renders the
 # player offscreen at common screen sizes and scalings, then
 # zips the folder with a short readme, builds the installer, keeps all of it
-# as workflow artifacts, and on a tag (or a manual run naming one) attaches
-# the zip and the installer to that GitHub release. The release's pull
-# request builds it too, so a broken Windows build shows up before the tag
-# and not on release day (0.9.0 and 0.9.1 both found out at the tag).
+# as workflow artifacts, and on a tag (pushed, or a run started by hand on
+# the tag and naming it) attaches the zip and the installer to that GitHub
+# release. The release's pull request builds it too, so a broken Windows
+# build shows up before the tag and not on release day (0.9.0 and 0.9.1
+# both found out at the tag).
 # Tags and pull requests into main (a release); not pull requests into dev
 # (CI's tests run on those; this build takes ten minutes), and not pushes
 # to main: main takes nothing but a release's pull request, so its merge
@@ -25,7 +26,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach the zip to (leave empty to only build)"
+        # The run must be started on that tag (--ref vX.Y.Z): a tag named on a
+        # run of any other ref is refused before anything is built, so a
+        # branch's build never replaces a release's installer, the file every
+        # Windows player's UPDATE downloads.
+        description: "Release tag to attach the zip and installer to; start the run on that tag (leave empty to only build)"
         required: false
         default: ""
 
@@ -44,15 +49,31 @@ jobs:
     # as they would anyway (only a release build is signed).
     environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'signing' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # First, before anything is built or uploaded: a run started by hand
+      # that names a release tag must be a run of that tag. The attach step
+      # below uploads with --clobber, so a run of a branch (or of main) naming
+      # vX.Y.Z would replace that release's installer with the branch's build.
+      # Compared case for case, as git compares refs.
+      - name: A tag to attach to is the tag this run builds
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:GITHUB_REF -cne "refs/tags/$env:TAG") {
+            Write-Host "::error::This run builds $env:GITHUB_REF, not the tag $env:TAG, so it may not attach to that release. To rebuild the release, start the run on the tag itself: gh workflow run windows.yml --ref $env:TAG -f tag=$env:TAG. To only build this ref, leave tag empty."
+            exit 1
+          }
+          Write-Host "This run builds the tag $env:TAG and attaches to its release"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.12"
       - name: Install
         run: |
           python -m pip install --quiet --upgrade pip pyinstaller
           python -m pip install --quiet .
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca   # the stable branch
       - name: Build the emulator
         run: |
           # The SNES emulator (emu/, the bitcomposer-emu wheel) from this very
@@ -104,6 +125,24 @@ jobs:
           New-Item -ItemType Directory -Force -Path dll | Out-Null
           Copy-Item (Join-Path $dir.FullName '*.dll') dll/
           Get-ChildItem dll
+          # libopenmpt is under the OpenMPT project's BSD license, which asks
+          # that its notice go with its binaries: the zip carries it, and the
+          # Package step puts it beside the player, in the zip and the installer.
+          $lic = Get-ChildItem -Recurse -File libopenmpt | Where-Object { $_.Name -match '^LICEN[CS]E(\.txt)?$' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+          if (-not $lic) { throw "no license file (LICENSE or LICENSE.txt) found in $zip" }
+          $text = Get-Content -Raw $lic.FullName
+          if ($text -notmatch 'OpenMPT' -or $text -notmatch 'Redistribution and use in source and binary forms') { throw "$($lic.FullName) in $zip is not libopenmpt's BSD license" }
+          New-Item -ItemType Directory -Force -Path licenses | Out-Null
+          Copy-Item $lic.FullName licenses/LICENSE-libopenmpt.txt
+          Write-Host "libopenmpt's license: $($lic.FullName)"
+          # The DLLs beside libopenmpt's in the zip (mpg123, ogg, vorbis, zlib)
+          # are other projects' and come with their own licenses, in the zip's
+          # Licenses folder: the whole folder goes along too.
+          $others = Join-Path $lic.DirectoryName 'Licenses'
+          if (-not (Test-Path $others)) { throw "no Licenses folder beside $($lic.FullName) in $zip" }
+          Copy-Item -Recurse $others licenses/LICENSES-libopenmpt
+          # Every license file the zip carries, listed for the record.
+          Get-ChildItem -Recurse -File libopenmpt | Where-Object { $_.Name -match 'licen[cs]e|copying' } | ForEach-Object { Write-Host "  $($_.FullName)" }
       - name: Build executables
         run: |
           # Windows paths are case-insensitive: "bitcomposer" and "bitComposer"
@@ -114,13 +153,15 @@ jobs:
           # QML, font and icon. The command line leaves Qt out, and takes the
           # one data file it reads: the shipped vocabulary a song is written
           # from (without it the command line could write only with --classic).
+          # truststore, which the update check imports only on Windows and
+          # only when it is there, is named so the player carries it.
           # The version resources name the product, publisher and copyright
           # holder in Explorer's Properties > Details.
           python tools/windows/make_icon.py build/bitcomposer.ico
           python tools/windows/make_version_file.py build/version-cli.txt bitcomposer-cli.exe "bitComposer command line"
           python tools/windows/make_version_file.py build/version-player.txt bitComposer.exe "bitComposer"
           pyinstaller --noconfirm --onefile --name bitcomposer-cli --console --icon build/bitcomposer.ico --version-file build/version-cli.txt --collect-submodules bitcomposer --collect-data bitcomposer.vocabularies --exclude-module PySide6 --exclude-module shiboken6 tools/windows/launch_cli.py
-          pyinstaller --noconfirm --onedir --name bitComposer --windowed --icon build/bitcomposer.ico --version-file build/version-player.txt --collect-submodules bitcomposer --collect-data bitcomposer --hidden-import bitcomposer_emu --add-binary "dll/*.dll;." tools/windows/launch_player.py
+          pyinstaller --noconfirm --onedir --name bitComposer --windowed --icon build/bitcomposer.ico --version-file build/version-player.txt --collect-submodules bitcomposer --collect-data bitcomposer --hidden-import bitcomposer_emu --hidden-import truststore --add-binary "dll/*.dll;." tools/windows/launch_player.py
           Copy-Item dist/bitcomposer-cli.exe dist/bitComposer/
           dist\bitComposer\bitcomposer-cli.exe --version
       - name: Smoke test a written song from the built command line
@@ -150,7 +191,7 @@ jobs:
           if (-not $env:CLIENT_ID) { Write-Host "::notice::Code signing is not set up (the signing environment has no AZURE_CLIENT_ID): this build is unsigned"; "on=false" >> $env:GITHUB_OUTPUT }
           elseif ($env:RELEASE -ne "true") { Write-Host "Not a release build: unsigned"; "on=false" >> $env:GITHUB_OUTPUT }
           else { "on=true" >> $env:GITHUB_OUTPUT }
-      - uses: azure/login@v2
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6   # v2.3.1
         if: steps.sign.outputs.on == 'true'
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -246,11 +287,27 @@ jobs:
           bitcomposer-cli.exe   the command line, e.g.  bitcomposer-cli -n 10 --classic --sound megamanx -d "%USERPROFILE%\Music\bitComposer"
 
           Songs are Impulse Tracker (.it) files and play in any tracker player as well (XMPlay, OpenMPT).
+          The player plays them through libopenmpt (lib.openmpt.org), under the OpenMPT project's BSD license: LICENSE-libopenmpt.txt. The licenses of the libraries that come with it (mpg123, ogg, vorbis, zlib) are in LICENSES-libopenmpt.
+          The window is drawn with Qt (LGPL), and the program runs on Python: THIRD-PARTY.txt says what in this folder is whose, under what license, and where its source is.
 
           Classic's style packs (--classic): ffvi, mana, evermore, megamanx. Leave the pack on "random" and half of Classic's SNES songs draw one.
           Windows SmartScreen may warn because the executables are not code-signed; "More info" then "Run anyway".
           "@ | Set-Content -Path pkg/README-WINDOWS.txt
           Copy-Item pkg/README-WINDOWS.txt dist/bitComposer/
+          Copy-Item licenses/LICENSE-libopenmpt.txt dist/bitComposer/
+          Copy-Item -Recurse licenses/LICENSES-libopenmpt dist/bitComposer/
+          # The folder carries Qt and Qt for Python (LGPL) and the Python runtime, so their terms travel with it:
+          # the notice that says what is whose and where its source is, the LGPL with the GPL it is written on
+          # (as gnu.org gives them, kept in tools/windows/licenses), and Python's own license from the Python
+          # this build was frozen with.
+          Copy-Item tools/windows/licenses/THIRD-PARTY.txt dist/bitComposer/
+          New-Item -ItemType Directory -Force -Path dist/bitComposer/LICENSES-Qt | Out-Null
+          Copy-Item tools/windows/licenses/lgpl-3.0.txt, tools/windows/licenses/gpl-3.0.txt dist/bitComposer/LICENSES-Qt/
+          $pylic = Join-Path (python -c "import sys; print(sys.base_prefix)") 'LICENSE.txt'
+          if (-not (Test-Path $pylic)) { throw "no LICENSE.txt in this Python ($pylic)" }
+          if ((Get-Content -Raw $pylic) -notmatch 'PYTHON SOFTWARE FOUNDATION LICENSE') { throw "$pylic is not Python's license" }
+          Copy-Item $pylic dist/bitComposer/LICENSE-Python.txt
+          foreach ($d in 'PySide6', 'shiboken6') { if (-not (Test-Path "dist/bitComposer/_internal/$d")) { throw "no _internal/$d in the build: THIRD-PARTY.txt says it is there" } }
           Compress-Archive -Path dist/bitComposer -DestinationPath bitComposer-windows.zip -Force
       - name: Installer
         shell: pwsh
@@ -284,10 +341,23 @@ jobs:
           $e = Get-ItemProperty $key.PSPath
           Write-Host "Installed apps: $($e.DisplayName) | $($e.Publisher) | $($e.DisplayVersion) | $($e.InstallLocation) | $($e.UninstallString)"
           if ($e.Publisher -ne "Enlightened Solutions LLC") { throw "publisher is '$($e.Publisher)'" }
+          if ($e.DisplayName -ne "bitComposer") { throw "Installed apps lists '$($e.DisplayName)', not bitComposer (its version has a column of its own)" }
           $exe = Join-Path $e.InstallLocation "bitComposer.exe"
           if (-not (Test-Path $exe)) { throw "bitComposer.exe was not installed" }
+          if (-not (Test-Path (Join-Path $e.InstallLocation "LICENSE-libopenmpt.txt"))) { throw "libopenmpt's license was not installed" }
+          if (-not (Get-ChildItem (Join-Path $e.InstallLocation "LICENSES-libopenmpt") -File -ErrorAction SilentlyContinue)) { throw "the licenses of libopenmpt's companion libraries were not installed" }
+          foreach ($f in 'THIRD-PARTY.txt', 'LICENSE-Python.txt', 'LICENSES-Qt\lgpl-3.0.txt', 'LICENSES-Qt\gpl-3.0.txt') {
+            if (-not (Test-Path (Join-Path $e.InstallLocation $f))) { throw "$f was not installed" }
+          }
           $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "bitComposer\bitComposer.lnk"
           if (-not (Test-Path $menu)) { throw "no Start menu entry at $menu" }
+          # The command line's entry opens in each user's Music folder: cmd reads %USERPROFILE% when it starts.
+          $clilnk = Join-Path ([Environment]::GetFolderPath("Programs")) "bitComposer\bitComposer command line.lnk"
+          if (-not (Test-Path $clilnk)) { throw "no command line entry at $clilnk" }
+          $cli = (New-Object -ComObject WScript.Shell).CreateShortcut($clilnk)
+          Write-Host "command line entry: $($cli.TargetPath) $($cli.Arguments)"
+          if ($cli.Arguments -notlike '*cd /d "%USERPROFILE%\Music"*--help*') { throw "the command line's entry does not open in the Music folder" }
+          if ($cli.Arguments -notlike '*set "PATH=*bitComposer;%PATH%"*') { throw "the command line's entry does not put the program's folder on its PATH" }
           $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installed bitComposer.exe --check exited $($p.ExitCode)" }
           $un = $e.UninstallString.Trim('"')
@@ -307,14 +377,14 @@ jobs:
             Write-Host "$f : $($s.Status) / $($s.SignerCertificate.Subject)"
             if ($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "Enlightened Solutions LLC") { throw "$f is not signed by Enlightened Solutions LLC" }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: bitComposer-windows
           retention-days: 7   # the release keeps the installer; this copy is for checking a pull request's build
           path: |
             bitComposer-windows.zip
             bitComposer-setup.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: player-screenshots-windows
           retention-days: 7
@@ -332,8 +402,10 @@ jobs:
           # and the README's release badge keep pointing at the last real one.
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            # A dispatched build checks out main, not the tag, so fetch the
-            # tag first: --notes-from-tag reads the tag message locally.
+            # The run is of the tag (a pushed tag, or a run started by hand on
+            # it: the first step refuses any other), but the checkout fetched
+            # its commit and may not hold the tag's message, so fetch the tag
+            # itself first: --notes-from-tag reads the tag message locally.
             git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}"
             $notes = if ($LASTEXITCODE -eq 0) { "--notes-from-tag" } else { "--generate-notes" }
             if ($tag -match '(a|b|rc)\d+$') { gh release create $tag --title $tag $notes --prerelease }

@@ -70,7 +70,8 @@ below).
     Installed apps with its uninstaller), or the zip. On both the player
     checks GitHub releases, and its UPDATE button installs a newer one:
     `pipx install --force` of the new version on Linux, the new installer
-    run silently on Windows, which reopens the player. PyPI stays the one
+    run silently on Windows, which reopens the player (the zip, which
+    nothing installed, opens the release page instead). PyPI stays the one
     source every Linux install is made from. Later, only if wanted: a
     winget manifest (Windows gets `winget upgrade`) and a Flatpak (see
     Player, below), both packaging over the same package.
@@ -97,10 +98,12 @@ below).
   - **Media keys and start at login (done 2026-10-18).** MPRIS on Linux
     (`player/mpris.py`, jeepney rather than QtDBus: clients check the
     types, which PySide's variant conversion does not write exactly),
-    RegisterHotKey on Windows (`player/mediakeys_win.py`, not yet tried on
-    a real Windows desktop), start at login in the tray
+    RegisterHotKey on Windows (`player/mediakeys_win.py`; tried on a
+    fresh Windows 11 for 2.2.1, it holds the keys only while a song is
+    playing or paused, so another player has them the rest of the time),
+    start at login in the tray
     (`player/autostart.py`: XDG autostart, the per-user Run key) from
-    SET → PLAYER or the tray menu. Windows has no SMTC entry yet (the
+    SET → LOGIN or the tray menu. Windows has no SMTC entry yet (the
     volume flyout's media card); that is a WinRT job for later.
   - **The widget retired (1.0.0rc3).** The player does what the daemon
     did for the widget, so `companion/` (the Plasma widget, the D-Bus
@@ -179,8 +182,8 @@ These change how every note sounds, not what notes are played.
   1.2.0 release candidates: the player's PACKS panel (the 1.x window's;
   LIBRARY and SOUNDS since 2.0), step 6 of the SPC import plan, with a pack
   shared as one zip, EXPORT and ADD).** A pack added
-  without touching the code: a pack file the player lists in its PACKS
-  panel, apart from the built-in sounds. A pack is mostly data already
+  without touching the code: a pack file the player lists in LIBRARY,
+  apart from the built-in sounds. A pack is mostly data already
   (voices per role, weighted habits, channel trims), so the work is a
   file format for the PACK table (JSON or TOML, read by the standard
   library) checked on load with messages that say what is wrong and
@@ -335,16 +338,17 @@ These change how every note sounds, not what notes are played.
   Windows build carrying it, its executable running IMPORT's worker
   itself; the 1.2.0 release candidates make packs: the translator's
   readings, a thin first pack from a soundtrack, step 5, and the PACKS
-  panel, step 6, importing a folder, a zip, or an .rsn, .rar or .7z
-  through the machine's 7-Zip or unar (`docs/TRANSLATOR.md`, stages 1, 2
-  and 5); since 2.0 the generator writes the way the readings show,
+  panel (LIBRARY and SOUNDS since 2.0), step 6, importing a folder, a
+  zip, or an .rsn, .rar or .7z through the machine's 7-Zip or unar
+  (`docs/TRANSLATOR.md`, stages 1, 2 and 5); since 2.0 the generator writes the way the readings show,
   Generation below).** The import reads a soundtrack's `.spc`
   snapshots (samples, envelopes, echo); an SPC700 emulator runs the game's
   own music driver and logs what it tells the DSP; a translator turns the
   log into notes, roles and measured habits. Two outputs: an SPC-to-IT
   conversion, one to one (the translator's proof), and a pack the generator
-  composes with, chosen in a PACKS panel of its own (beside MIX; imported
-  packs stay out of SOUND's random draw). Getting the files is the user's business; the repo
+  composes with, chosen in a place of its own (the 1.x window's PACKS
+  panel beside MIX, LIBRARY since 2.0; imported packs stay out of SOUND's
+  random draw). Getting the files is the user's business; the repo
   ships the code, never the samples, and imported packs stay on the
   user's machine. Built on the pack file format (Your own packs, above).
   Supersedes the per-game role map once planned here: the emulated notes
@@ -353,7 +357,7 @@ These change how every note sounds, not what notes are played.
   palette tables for every channel, set by ear, the way the arp levels were.
 
 - **Surround and a leaning echo, as counted words (parked 2026-11-06).**
-  The chip can invert one side of a voice or of the echo (the IT's
+  The SNES chip can invert one side of a voice or of the echo (the IT's
   surround), and set the echo's two volumes apart; the converter plays
   both for a game's own songs. Final Fantasy VI never does either: no note
   of its 82 songs has inverted sides, and its echo sits at the same level
@@ -439,8 +443,8 @@ and the hit-or-miss part. Two steps, in order.
   2026-10-24: every written song nearest FFVI among 37 games' tables, no
   four-bar phrase a game's). Phase 5 puts the pack's second format in the
   product: import writes the tables beside the voices and the PACKS panel
-  writes with them (the generation scopes decided 2026-10-23 in
-  `docs/idiom/phase-5-packs.md`). After phase 5, Mega Man X as the
+  (LIBRARY since 2.0) writes with them (the generation scopes decided
+  2026-10-23 in `docs/idiom/phase-5-packs.md`). After phase 5, Mega Man X as the
   writing's generalization test, its own pack and twenty songs judged by
   ear and against its songs (decided 2026-10-24): riffs without
   pause, where the ride cymbal and the drums changing every other bar

@@ -94,9 +94,10 @@ def build_parser():
         "--sound",
         choices=["chip", "snes", "genesis", "bit", "ffvi", "mana", "evermore", "megamanx", "random"],
         default="random",
-        help="The sound in one word: a palette (chip, snes, genesis) or a style pack "
-             "(bit, ffvi, mana, evermore, megamanx). Overrides --style and --pack. "
-             "random: drawn with the four games' packs together weighing as much as plain snes, bit as one of them (default)",
+        help="Classic's sound in one word: a palette (chip, snes, genesis) or a style pack "
+             "(bit, ffvi, mana, evermore, megamanx); with --classic it overrides --style and --pack. "
+             "random: drawn with the four games' packs together weighing as much as plain snes, bit as one of them (default). "
+             "A written song does not read it: it plays on --pack or --pack-file",
     )
     parser.add_argument(
         "--style",
@@ -213,7 +214,9 @@ def build_parser():
     parser.add_argument(
         "--classic",
         action="store_true",
-        help="compose with Classic, the 1.x generator, instead of writing from a vocabulary; the options above are its",
+        help="compose with Classic, the 1.x generator, instead of writing from a vocabulary. Classic reads the options "
+             "above and refuses --pack-file; of them a written song reads only -o, -d, --name, --prefix, --suffix, -s, -n, "
+             "-v, --pack, --pack-file and --echo off",
     )
     parser.add_argument(
         "--vocabulary",
@@ -238,8 +241,9 @@ def build_parser():
     parser.add_argument(
         "--bare",
         action="store_true",
-        help="the writer bare, with none of the player's performance (no theme asked for, the echo as the sound set's "
-             "habit, no vibrato, the loop once): what the Song Checks and tools/whole.py write",
+        help="the writer bare, with none of the player's performance (no theme asked for, no vibrato, the loop once, a "
+             "form of 12 bars or more where the player's is 16 or more, and the echo as the writer draws it: the "
+             "vocabulary's echo word, else the sound set's habit)",
     )
     parser.add_argument(
         "--version",
@@ -250,12 +254,46 @@ def build_parser():
     return parser
 
 
+_SAID: set = set()                    # what this process has said on stderr already: the player builds a parser for every song
+
+
 def _vocabulary_names() -> list:
+    """The vocabularies --vocabulary offers. A pack in the library whose pack file is broken is left out of them and
+    said on stderr, once a process; it had stopped every run, --version and --help included."""
+    faults = []
     try:
         from .vocabularies import names as vocabulary_names
-        return vocabulary_names()
+        out = vocabulary_names(faults)
     except OSError:
-        return []
+        out = []
+    for fault in faults:
+        if fault not in _SAID:
+            _SAID.add(fault)
+            print(f"bitcomposer: a pack left out: {fault}", file=sys.stderr)
+    return out
+
+
+# The options only Classic reads (compose_from_args): a written song takes only what compose_written_from_args
+# passes on, and of --echo only off.
+CLASSIC_ONLY = ("tempo", "energy", "scale", "sound", "style", "drum_density", "no_fills", "swing", "melody", "harmony_voicing",
+                "harmony_mode", "bass_weight", "form", "echo", "echo_wet", "echo_delay", "echo_stereo", "lead_shift", "keys", "score")
+_UNSET = object()
+
+
+def unread_note(parser, argv=None) -> str | None:
+    """For a written song, the line that names the options given that only Classic reads, else None. The arguments are
+    parsed again into a namespace where those options start unset, so an option given at its default value is named
+    too and one left out never is."""
+    given = parser.parse_args(argv, namespace=argparse.Namespace(**dict.fromkeys(CLASSIC_ONLY, _UNSET)))
+    unread = []
+    for dest in CLASSIC_ONLY:
+        value = getattr(given, dest)
+        if value is _UNSET or (dest == "echo" and value == "off"):
+            continue
+        unread.append(f"--echo {value}" if dest == "echo" else "--" + dest.replace("_", "-"))
+    if not unread:
+        return None
+    return f"bitcomposer: a written song does not read {', '.join(unread)}; --classic reads {'it' if len(unread) == 1 else 'them'}"
 
 
 def compose_from_args(args, index: int = 0):
@@ -329,8 +367,25 @@ def compose_written_from_args(args, seed, index: int = 0):
     return filepath, out["info"]
 
 
+NEVER_RAISE = {"replace", "backslashreplace", "namereplace", "xmlcharrefreplace", "ignore"}   # error handlers that write on
+
+
 def main():
-    args = build_parser().parse_args()
+    # A character the output cannot show is shown as a ? in its place. Written to a file or a pipe on Windows the output
+    # is in the console's code page, and a song's path with a Greek or Japanese folder name in it raised
+    # UnicodeEncodeError after the song was written, so -n stopped at the first song. Any handler that can raise is
+    # replaced, not only "strict": the Windows build's redirected stdout has another (surrogateescape passes on only what
+    # a decoder escaped, and raises on a letter the code page lacks). One that cannot raise is left as it is: Python
+    # gives stderr backslash escapes, which say more than a ?.
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, "errors", None) not in NEVER_RAISE and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    parser = build_parser()
+    args = parser.parse_args()
+    if not args.classic:                                  # said, not refused: the song is the one written without them
+        note = unread_note(parser)
+        if note:
+            print(note, file=sys.stderr)
 
     for i in range(args.count):
         try:

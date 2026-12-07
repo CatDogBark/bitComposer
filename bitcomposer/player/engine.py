@@ -10,6 +10,7 @@ in a thread) rather than through the bitcomposer command, since the player
 ships with the generator; events reach the face through a scheduler it
 provides (a queued Qt signal in the window) instead of GLib directly.
 """
+import collections
 import ctypes
 import json
 import math
@@ -19,18 +20,20 @@ import re
 import shlex
 import struct
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
-from . import level as leveling
+from . import level as leveling, said
 from .openmpt import Module, SAMPLE_RATE, LibraryMissing
-from .audio import make_output, OutputUnavailable, CHANNELS, LATENCY_MS
+from .audio import make_output, OutputUnavailable, Pacer, CHANNELS
 
 EXTENSIONS = {".mod", ".xm", ".it", ".s3m", ".mptm"}
 FRAMES_PER_BUFFER = 2048
 VOLUME_MAX = 3.0
 MEASURE_JOIN = 2.0                 # seconds a shutdown waits for the song being measured in the background
+DECODE_JOIN = 0.5                  # seconds a stop waits for the decode thread, before closing its output and again after
 _LIMIT_KNEE = 20000.0
 _LIMIT_SPAN = 32767.0 - _LIMIT_KNEE
 
@@ -51,8 +54,29 @@ def default_music_dir() -> Path:
     env = os.environ.get("BITCOMPOSER_MUSIC_DIR")
     if env:
         return Path(env).expanduser()
-    music = _xdg_music_dir() or Path.home() / "Music"
+    music = _xdg_music_dir() or _windows_music_dir() or Path.home() / "Music"
     return (music if music.is_dir() else Path.home()) / "bitComposer"
+
+
+FOLDERID_MUSIC = "4BD8D571-6D19-48D3-BE97-422220080E43"
+
+
+def _windows_music_dir() -> Path | None:
+    """Windows' own Music folder (the Music known folder), wherever the user put it: moved to another drive, or into
+    OneDrive, which the home folder's Music missed. None anywhere else, or where Windows does not say."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import uuid
+        guid = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(FOLDERID_MUSIC).bytes_le)   # a GUID as Windows lays it out
+        found = ctypes.c_void_p()
+        rc = ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(found))
+        try:
+            return Path(ctypes.wstring_at(found.value)) if rc == 0 and found.value else None
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(found)      # the caller frees the string, whether the call succeeded or not
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 def _xdg_music_dir() -> Path | None:
@@ -73,10 +97,12 @@ def _xdg_music_dir() -> Path | None:
 
 
 def state_file() -> Path:
+    # An empty variable is an unset one (the XDG spec says so of XDG_CONFIG_HOME): read as a path, it put the settings,
+    # the levels, the window's settings and the single-instance socket's name under whatever folder the player started in.
     if sys.platform.startswith("win"):
-        base = Path(os.environ.get("APPDATA", Path.home()))
+        base = Path(os.environ.get("APPDATA") or Path.home())
         return base / "bitComposer" / "player.json"
-    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return base / "bitcomposer" / "player.json"
 
 
@@ -91,6 +117,16 @@ def _soft_limit(y: float) -> int:
         return int(y)
     lim = _LIMIT_KNEE + _LIMIT_SPAN * math.tanh((a - _LIMIT_KNEE) / _LIMIT_SPAN)
     return int(lim) if y > 0 else -int(lim)
+
+
+def _heard_now(kept: collections.deque, now: float, lag: float, levels: list) -> list:
+    """The levels that are sounding now: the ones rendered `lag` seconds ago. `levels`, just rendered, are kept with
+    their time (`now`); the newest kept that are `lag` old or more are returned, the older dropped; until any is that
+    old (a song's first quarter second) every channel is at 0."""
+    kept.append((now, levels))
+    while len(kept) > 1 and kept[1][0] <= now - lag:
+        kept.popleft()
+    return kept[0][1] if kept[0][0] <= now - lag else [0.0] * len(levels)
 
 
 def _apply_gain(raw: bytes, n: int, gain: float) -> bytes:
@@ -259,6 +295,8 @@ class Player:
         self._decode_thread = None
         self._stop_event = threading.Event()
         self._pause_position = 0.0
+        self._pacer = None                 # the playing decoder's (audio.Pacer): how far its position is ahead of the sound
+        self._heard = collections.deque()  # the meters' levels as rendered, each with its time, until the sound reaches it
         self._buf = (ctypes.c_int16 * (FRAMES_PER_BUFFER * CHANNELS))()
         self.on_change = None          # face callback: anything the face shows changed
         self._preview_stop = threading.Event()
@@ -287,6 +325,8 @@ class Player:
         self.prereleases = bool(saved.get("prereleases", False))
         if saved.get("music_dir") and music_dir is None and not os.environ.get("BITCOMPOSER_MUSIC_DIR"):
             self.music_dir = Path(saved["music_dir"])
+        self.chosen_dir = self.music_dir   # the folder asked for, and saved; music_dir is the one in use (_find_music_dir)
+        self._spare_dir = None             # a temporary folder made to stand in for it, once one was needed
 
     # ── state ──
     def _load_state(self) -> dict:
@@ -308,7 +348,7 @@ class Player:
                            "auto_generate_settings": self.auto_generate_settings,
                            "check_updates": self.check_updates,
                            "prereleases": self.prereleases,
-                           "music_dir": str(self.music_dir)}, fh)
+                           "music_dir": str(self.chosen_dir)}, fh)
             os.replace(tmp, p)
         except OSError as e:
             self.on_log(f"[STATE] could not save: {e}")
@@ -318,8 +358,36 @@ class Player:
             self.schedule(self.on_change)
 
     # ── playlist ──
+    def _find_music_dir(self) -> None:
+        """The folder in use: the one chosen, made where it is not there yet. One that could not be made (a drive not
+        plugged in, a share that is gone, a drive letter that is not there) stopped the player from starting, with
+        nothing on screen. Another folder stands in for it now, the default one or failing that a temporary one, and the
+        window says so; the chosen folder stays the saved one, and the first scan that can make it goes back to it."""
+        try:
+            self.chosen_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            if self.music_dir == self.chosen_dir or not self.music_dir.is_dir():
+                self.music_dir = self._stand_in()
+                self.on_log(f"[FOLDER] cannot reach {self.chosen_dir} ({e.strerror or e}): using {self.music_dir} until it is back")
+            return
+        if self.music_dir != self.chosen_dir:
+            self.music_dir = self.chosen_dir
+            self.on_log(f"[FOLDER] {self.chosen_dir} is back")
+
+    def _stand_in(self) -> Path:
+        default = default_music_dir()
+        if default != self.chosen_dir:
+            try:
+                default.mkdir(parents=True, exist_ok=True)
+                return default
+            except OSError:
+                pass
+        if self._spare_dir is None or not self._spare_dir.is_dir():
+            self._spare_dir = Path(tempfile.mkdtemp(prefix="bitcomposer-songs-"))
+        return self._spare_dir
+
     def scan(self) -> None:
-        self.music_dir.mkdir(parents=True, exist_ok=True)
+        self._find_music_dir()
         # Newest first, so a song just composed is at the top (by name, a new
         # song landed wherever its title fell, mid-list once the prune ran).
         found = [f for f in self.music_dir.rglob("*") if f.suffix.lower() in EXTENSIONS and f.is_file()]
@@ -327,8 +395,10 @@ class Player:
         files = [str(f) for f in found]
         self.playlist = files
         self._rebuild_shuffle()
-        if self.module is not None and self.module.filepath in files:
-            self.current_index = files.index(self.module.filepath)
+        # The playing song's mark stays on its file, or on none where the file is not listed any more (deleted, its
+        # folder gone): kept as a number, it fell on whichever song now stood at that place in the list.
+        if self.module is not None:
+            self.current_index = files.index(self.module.filepath) if self.module.filepath in files else -1
         elif self.current_index >= len(files):
             self.current_index = -1
         self._prune_autogen()
@@ -343,7 +413,7 @@ class Player:
                 self.module.destroy()
                 self.module = None
         self.current_index = -1
-        self.music_dir = Path(path)
+        self.music_dir = self.chosen_dir = Path(path)
         self.persist()
         self.scan()
 
@@ -377,7 +447,7 @@ class Player:
             mod = Module(path)
             title = mod.title
             mod.destroy()
-        except (RuntimeError, LibraryMissing):
+        except (RuntimeError, LibraryMissing, OSError):      # OSError: the file went between the stat and the read
             title = Path(path).stem
         self._title_cache[path] = (mtime, title)
         return title
@@ -408,7 +478,11 @@ class Player:
         try:
             os.rename(path, new_path)
         except OSError as e:
-            self.on_log(f"[KEEP] {e}")
+            # Said in words, and kept as the last error for the window: it went on to say "nothing to keep" over it.
+            # The song can be gone from the folder and still playing (the module is in memory).
+            why = "it is not in the folder any more" if isinstance(e, FileNotFoundError) else e.strerror or str(e)
+            self.last_error = f"cannot keep {os.path.basename(path)}: {why}"
+            self.on_log(f"[KEEP] {self.last_error}")
             return ""
         self.playlist[index] = new_path
         if path in self._title_cache:
@@ -449,8 +523,8 @@ class Player:
         path = self.playlist[index]
         try:
             new = Module(path)
-        except (RuntimeError, LibraryMissing) as e:
-            self.last_error = str(e)
+        except (RuntimeError, LibraryMissing, OSError) as e:
+            self.last_error = said(e)
             self.on_log(f"[ERROR] {e}")
             return False
         new.set_stereo_separation(round(self.width * 100))   # the width the user set, on every module loaded
@@ -467,6 +541,20 @@ class Player:
             self._level_gain = leveling.gain_for(level) if self.level_on else 1.0
         self._changed()
         return True
+
+    def _load_on(self, index: int, direction: int = 1) -> bool:
+        """_load, stepping over songs whose file has gone since the folder was read (deleted or renamed outside the
+        player, its drive unplugged), each with a message, so playback goes on. Module() raised FileNotFoundError and
+        nothing caught it: playback stopped without a word, and a song ending before a gone one ended the playing."""
+        start = self.current_index
+        for _ in range(len(self.playlist)):
+            if not (0 <= index < len(self.playlist)) or os.path.isfile(self.playlist[index]):
+                return self._load(index)
+            self.on_log(f"[PLAYLIST] {os.path.basename(self.playlist[index])} is not in the folder any more: skipped")
+            self.current_index = index                 # the next step is taken from the song skipped
+            index = self._step_index(direction)
+        self.current_index = start
+        return False
 
     def _open_output(self) -> bool:
         try:
@@ -489,22 +577,39 @@ class Player:
             self.status = "Stopped"
             self._changed()
             return
-        self._stop_event.clear()
+        # The thread is given its output and a stop of its own, and reads neither from self: one that outlives
+        # _halt_decoder's joins (its output stuck) never writes to a later output, and never sees a later stop cleared.
+        self._stop_event = threading.Event()
         self.status = "Playing"
-        self._decode_thread = threading.Thread(target=self._decode_loop, daemon=True)
+        self._pacer = Pacer(SAMPLE_RATE, getattr(self._out, "latency", 0.0))
+        self._heard.clear()
+        self._decode_thread = threading.Thread(target=self._decode_loop, args=(self._out, self._stop_event, self._pacer), daemon=True)
         self._decode_thread.start()
         self._changed()
 
     def _halt_decoder(self) -> None:
+        """Stop the decode thread, then close its output. The other way round, the output was closed under the running
+        thread: on Linux its next write met None (an AttributeError in the thread), and waveOut's close could free
+        buffers the driver still held while a write went in between its reset and its close. The thread looks at its
+        stop between buffers, and a write returns once the output takes the buffer, about a buffer's time (43 ms) while
+        it plays, so the first join is short. A write still blocked after it is one the output is not taking (paplay
+        stalled, a device that stopped): closing the output is what ends it (paplay killed breaks the pipe), and the
+        thread is joined once more. Nothing here can hang: no lock is held across a join, both joins have a timeout,
+        and the thread waits on nothing of the face's (schedule only posts)."""
         self._stop_event.set()
+        thread, self._decode_thread = self._decode_thread, None
+        if thread:
+            thread.join(timeout=DECODE_JOIN)
         self._close_output()
-        if self._decode_thread:
-            self._decode_thread.join(timeout=0.5)
-            self._decode_thread = None
+        if thread and thread.is_alive():
+            thread.join(timeout=DECODE_JOIN)
 
-    def _decode_loop(self) -> None:
+    def _decode_loop(self, out, stop: threading.Event, pacer: Pacer) -> None:
+        """Render and write, held to real time by the pacer (audio.Pacer): a buffer is rendered when it is nearly due, so
+        the position, the meters and a change to the mix are a quarter second from the sound and not the half second
+        and more the output would take ahead."""
         reapply_left = 3
-        while not self._stop_event.is_set():
+        while pacer.wait(stop):
             with self._lock:
                 if self.module is None:
                     break
@@ -513,39 +618,57 @@ class Player:
                     self._reapply_mix()
                     reapply_left -= 1
             if frames == 0:
-                self.schedule(self._on_track_ended)
+                if pacer.drain(stop):                        # the song's last notes sound before the next song closes the output
+                    self.schedule(lambda: self._on_track_ended(stop))
                 break
             raw = bytes(self._buf)[:frames * CHANNELS * 2]
             gain = self.volume * self._level_gain            # the user's GAIN over the song's trim to the common level
             if gain != 1.0:
                 raw = _apply_gain(raw, frames * CHANNELS, gain)
-            if not self._out.write(raw):
-                if not self._stop_event.is_set():
-                    self.schedule(self._on_track_ended)
+            if not out.write(raw):
+                if not stop.is_set():
+                    name = getattr(out, "command", "")
+                    self.schedule(lambda: self._on_output_failed(stop, name))
                 break
+            pacer.wrote(frames)
 
-    def _on_track_ended(self) -> None:
-        if self._stop_event.is_set():
+    def _on_track_ended(self, stop: threading.Event) -> None:
+        if stop.is_set():                    # stopped, paused, sought or another song started since: theirs to say
             return
         if self.auto_generate and not self._generating:
             self._auto_generate_next()
         else:
             self.next()
 
+    def _on_output_failed(self, stop: threading.Event, name: str) -> None:
+        """The output stopped taking audio (no sound server, the server restarted, the device unplugged): playback
+        stops and the window says so. It was taken for the song's end, and the player stepped on through the songs,
+        opening an output for each, hundreds a second (AUTO composing a song each time), without a word."""
+        if stop.is_set():
+            return
+        self.last_error = f"the sound output stopped working{f' ({name})' if name else ''}; playback stopped"
+        self.on_log(f"[AUDIO] {self.last_error}")
+        self.stop()
+
     def play(self, index: int | None = None) -> None:
         self.stop()
         if index is not None:
-            if not self._load(index):
+            if not self._load_on(index):
                 return
         elif self.module is None:
-            if not self._load(0):
+            if not self._load_on(0):
                 return
         self._start_decoder()
 
+    def _lag(self) -> float:
+        """Seconds the playing module's position is ahead of the sound (the decoder's pacer says); 0 when not playing."""
+        pacer = self._pacer
+        return pacer.lag() if pacer is not None and self.status == "Playing" else 0.0
+
     def pause(self) -> None:
         if self.status == "Playing":
-            with self._lock:
-                self._pause_position = self.module.position if self.module else 0.0
+            with self._lock:                                 # where the sound is, not where the decoder got to: what it
+                self._pause_position = max(0.0, self.module.position - self._lag()) if self.module else 0.0   # wrote ahead is dropped with the output
             self._halt_decoder()
             self.status = "Paused"
             self._changed()
@@ -566,6 +689,15 @@ class Player:
     def stop(self) -> None:
         self._halt_decoder()
         if self.status != "Stopped":
+            # The song stays loaded and PLAY goes on from where the sound stopped, as after a pause: the module is put
+            # back to the place heard. Left where the decoder had got to, a quarter second ahead (audio.LAG), STOP then
+            # PLAY skipped that much of the song, and a stop after a pause skipped what the pause had taken off. Read
+            # once the decoder has stopped, with the status not yet changed: where the output was closed.
+            heard = self.position()
+            with self._lock:
+                if self.module:
+                    self.module.seek(heard)
+                    self._reapply_mix()
             self.status = "Stopped"
             self._changed()
 
@@ -575,7 +707,7 @@ class Player:
         idx = self._step_index(+1)
         was_playing = self.status == "Playing"
         self.stop()
-        if self._load(idx) and was_playing:
+        if self._load_on(idx, +1) and was_playing:
             self.play()
 
     def previous(self) -> None:
@@ -587,7 +719,7 @@ class Player:
         idx = self._step_index(-1)
         was_playing = self.status == "Playing"
         self.stop()
-        if self._load(idx) and was_playing:
+        if self._load_on(idx, -1) and was_playing:
             self.play()
 
     def seek(self, seconds: float) -> None:
@@ -721,7 +853,8 @@ class Player:
         with self._lock:
             if not self.module or self.status != "Playing":
                 return []
-            return [self.module.channel_vu(ch) for ch in range(self.module.num_channels)]
+            now = [self.module.channel_vu(ch) for ch in range(self.module.num_channels)]
+        return _heard_now(self._heard, time.monotonic(), self._lag(), now)
 
     def set_band(self, muted, soloed) -> None:
         """THE BAND's M and S: the named channels muted and the ones soloed (`silenced` says what that silences). For
@@ -791,7 +924,7 @@ class Player:
             facts, details = song_card(info["lines"], self.module.title, info["drew"])
             return {"facts": facts, "details": details,
                     "title": self.module.title, "artist": self.module.artist, "type": self.module.type_name,
-                    "duration": self.module.duration, "position": self.module.position,
+                    "duration": self.module.duration, "position": max(0.0, self.module.position - self._lag()),
                     "channels": n, "patterns": self.module.num_patterns,
                     "file": os.path.basename(self.module.filepath), "layout": layout,
                     "voices": info["voices"], "drew": info["drew"], "echo": info["echo"],
@@ -801,7 +934,7 @@ class Player:
         with self._lock:
             if not self.module:
                 return 0.0
-            return self._pause_position if self.status == "Paused" else self.module.position
+            return self._pause_position if self.status == "Paused" else max(0.0, self.module.position - self._lag())
 
     # ── generation ──
     def generate(self, flags: str = "", play: bool = True, on_done=None) -> None:
@@ -809,6 +942,7 @@ class Player:
         if self._generating:
             return
         self._generating = True
+        self.last_error = ""                 # what on_done reads is this song's own error, from writing it or playing it
         threading.Thread(target=self._do_generate, args=(flags, play, on_done), daemon=True).start()
 
     def _auto_generate_next(self) -> None:
@@ -871,17 +1005,18 @@ class Player:
             out = make_output(SAMPLE_RATE, self.output_kind)
             out.open()
             buf = (ctypes.c_int16 * (FRAMES_PER_BUFFER * CHANNELS))()
-            while not stop.is_set():
+            pacer = Pacer(SAMPLE_RATE, getattr(out, "latency", 0.0))
+            while pacer.wait(stop):
                 frames = module.read_stereo(FRAMES_PER_BUFFER, buf)
                 if not frames:
+                    pacer.drain(stop)                       # the voice's tail sounds before the output is closed
                     break
                 raw = bytes(buf)[:frames * CHANNELS * 2]
                 if self.volume != 1.0:
                     raw = _apply_gain(raw, frames * CHANNELS, self.volume)
                 if not out.write(raw):
                     break
-            if not stop.is_set():
-                time.sleep(LATENCY_MS / 1000 + 0.05)      # what the device still holds
+                pacer.wrote(frames)
         except OutputUnavailable as e:
             self.on_log(f"[AUDIO] {e}")
         finally:

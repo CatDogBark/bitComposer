@@ -8,6 +8,10 @@ import sys
 import tempfile
 import unittest
 
+try:
+    from . import support  # noqa: F401  the repo on sys.path, and a cache folder of the tests' own
+except ImportError:          # discover -s tests imports the modules top-level
+    import support  # noqa: F401
 from bitcomposer import performance, vocabularies, written
 from bitcomposer.cli import build_parser, compose_from_args
 from bitcomposer.packs import bit_voices
@@ -58,12 +62,11 @@ class PerformanceTests(unittest.TestCase):
                 echoes.append(info["echo"])
                 self.assertRegex(info["echo"], r"^\d+ ms$")
             vib += info["vibrato"]
-            voices = set()
-            for role in performance.VIBRATO_PARTS:
-                if role in out["first"] if "first" in out else False:
-                    voices.update(range(out["first"][role], out["first"][role] + plan.voices.get(role, 1)))
+            first = whole.voice_map(plan, out["written"])           # each part's first voice in the score
+            voices = {v for role in performance.VIBRATO_PARTS if role in first for v in range(first[role], first[role] + plan.voices.get(role, 1))}
             for n in score.notes:
                 if n.bends:
+                    self.assertIn(n.voice, voices, seed)                # the tune's and the counter-line's voices, no other part's
                     self.assertGreaterEqual(n.end - n.start, performance.VIBRATO_HOLD)
                     for _, p in n.bends:
                         self.assertLessEqual(abs(1200 * math.log2(p / n.pitch)), 100.0)   # within a semitone (the word's depth, round 72)
@@ -79,9 +82,8 @@ class PerformanceTests(unittest.TestCase):
         message says so. Without the word, the sound set's habits stand, and the message says that instead."""
         import random
         models = vocabularies.load(vocabularies.DEFAULT)
-        for seed in (68554, 87326, 5):
-            out = written.compose_written(seed=seed)
-            self.assertIsNotNone(out["info"]["echo"], seed)
+        for start in (68554, 87326, 5):
+            seed, out = support.written_where(lambda o: o["info"]["echo"] is not None, start=start)   # three songs with an echo
             plan = out["plan"]
             plan.log = []
             word = whole.render.echo_word(models, plan, random.Random(f"written:{seed}:performance:echo"))
@@ -97,6 +99,18 @@ class PerformanceTests(unittest.TestCase):
             out = written.compose_written(seed=7)
         self.assertIn("(the sound set's habit)" if out["info"]["echo"] else "no echo", out["score"].message[4])
         self.assertTrue(any("the vocabulary having no echo word" in l for l in out["plan"].log))
+
+    def test_the_vibratos_words_and_its_notes_are_drawn_on_one_stream(self):
+        """Round 184: the words a part, then each held note's draw, on the one stream. Each had been given the stream
+        made anew from its name, so the notes' draws were the numbers the words had just taken."""
+        from unittest import mock
+        from bitcomposer import performance
+        streams = []
+        with mock.patch.object(performance, "vibrato_words", lambda models, plan, rng: streams.append(rng) or {}), \
+                mock.patch.object(performance, "vibrato", lambda score, plan, first, words, rng: streams.append(rng) or 0):
+            performance.perform({"plan": None, "score": None, "first": {}}, performance.Performance.player(), {}, 5)
+        self.assertEqual(len(streams), 2)
+        self.assertIs(streams[0], streams[1])
 
     def test_the_players_vibrato_is_the_vocabularys_word_on_its_own_stream(self):
         """Round 72: the vibrato a held note of the tune or the counter takes is the `vibrato` word's (its share by the
@@ -136,7 +150,7 @@ class PerformanceTests(unittest.TestCase):
         bare = {k: v for k, v in models.items() if k != "vibrato"}
         import unittest.mock as mock
         with mock.patch.object(vocabularies, "load", lambda name: bare):
-            out = written.compose_written(seed=68554)
+            _, out = support.written_where(lambda o: any(n.bends for n in o["score"].notes), start=68554)   # a song with a held note to bend
         bent = [n for n in out["score"].notes if n.bends]                           # the old rule: every held note of the tune and the counter,
         self.assertGreater(len(bent), 0)                                             # as before this round (the count moves with the vocabulary:
         self.assertEqual(out["info"]["vibrato"], len(bent))                          # 18 on the 67-song fit, 46 on the 68-song one)

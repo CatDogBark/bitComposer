@@ -10,13 +10,23 @@ measurement rather than by ear alone.
 pull requests, one topic each; `dev` merges into `main` for a release.
 
 Pull requests into `dev` run the tests on GitHub on every supported Python
-(`ci.yml`), but not the Windows build, which alone takes ten minutes. Run
+(`ci.yml`), and once more with every optional part the tests use, but not
+the Windows build, which alone takes ten minutes. Run
 the tests below locally first, with the player's dependencies. Pull
 requests into `main` run everything: the tests and the Windows build. A
 pull request stacked on another feature branch runs neither. Either
 workflow can also be started by hand on any branch (`gh workflow run ci.yml
 --ref <branch>`, or `windows.yml`): for a stacked pull request, or when a
 change could break Windows.
+
+The workflows name each action they use by its commit, with the version
+that commit is in a comment beside it (`actions/checkout@11d5960...   #
+v4.4.0`): a version tag can be moved to other code, and three of the
+workflows publish or build what users install. To move one to a newer
+version, take the commit the new version's tag points at (`gh api
+repos/OWNER/REPO/git/ref/tags/vX.Y.Z`, and through `git/tags/SHA` where the
+tag is an annotated one), write it and the version in every workflow that
+uses the action, and start the workflows it touches by hand on the branch.
 
 ## Issues and pull requests
 
@@ -42,17 +52,31 @@ the signing environment, and only those release tags the PyPI one.
    On a machine with many cores, `python3 tools/run_tests.py` runs the same
    suite in parallel, each test in a process of its own (`--workers N` for
    fewer; a module prefix such as `test_spc` for part of it): as long as its
-   longest test rather than all of them added up.
+   longest test rather than all of them added up. It names every test that
+   skipped and why, reports a test whose process crashed, and stops a test
+   still running after ten minutes (`--timeout SECONDS`) and counts it
+   failed; a prefix that matches no test is an error, not a pass. Its
+   docstring gives the exit codes.
 
-   The generator's tests need nothing. The player's (`tests/test_player.py`)
-   skip without what CI installs: the package itself (`pip install .`, or
+   The generator's tests need nothing. The others skip without what they
+   test, and a skip is not a pass. The player's (`tests/test_player.py`)
+   need what CI installs: the package itself (`pip install .`, or
    `pip install -e .`), which brings PySide6-Essentials and jeepney with
    `pyproject.toml`'s pins (no PySide6 6.12 on Python 3.10 and 3.11) and
    puts `bitcomposer-player` on the PATH for the one test that launches it
    (`SecondLaunch`); libopenmpt (`libopenmpt0` on Debian and Ubuntu); and
-   `dbus-daemon`. A skip is not a pass: have them
-   before touching `bitcomposer/player/`. The window's tests run Qt
-   offscreen, so no display is needed.
+   `dbus-daemon`. The SPC tests need the emulator, the package's `import`
+   extra (`pip install ".[import]"`, or a wheel built from `emu/`: Building
+   the emulator), and libopenmpt where they play the module back;
+   the measures' tests in `tests/test_spc_check.py` need numpy too (`pip
+   install numpy`; the rest of that file runs without it). The
+   archive tests in `tests/test_translate.py` need 7-Zip and unar (`7zip`
+   and `unar` on Debian and Ubuntu). With all of these no test skips, but
+   from Python 3.12 on the one that checks a PySide6 fault of the older
+   Pythons (`QtReferences`); CI's `everything` job installs them all and
+   fails on any other skip. Have them
+   before touching `bitcomposer/player/` or `bitcomposer/spc/`. The
+   window's tests run Qt offscreen, so no display is needed.
 
 2. Leave Classic alone. Classic, the 1.x generator behind `--classic`,
    lives in `bitcomposer/classic/` and is frozen: no file in that folder
@@ -85,7 +109,7 @@ the signing environment, and only those release tags the PyPI one.
 | path | what |
 |---|---|
 | `bitcomposer/classic/` | Classic, the 1.x generator behind `--classic`, whole and frozen behind its wall. `composer.py` is `compose_song` (the draws, the section loop, the song message) and `compose_and_save`; `builder.py` writes one pattern at a time (chord timeline, key plan, every layer); the parts are `melody.py`, `harmony.py`, `bass.py`, `arp.py`, `drums.py`; `registers.py` is the register plan, placed once per song; `theory.py`, `structure.py`, `names.py` are scales and chords, song forms, titles. It has its own copies of the sounds (`samples/`, `packs/`) and of `it_format.py`, `pattern.py`, `instruments.py`, `echo.py`, `mix.py`, as they stood when it was walled off. Nothing in it imports from outside it but the package's version, nothing in it changes, and it reads no pack file. Outside code takes the names of `bitcomposer/classic/__init__.py` (`compose_song`, `compose_and_save`, `save_song`, `resolve_sound`, `SOUNDS`, `STYLES`, `theory`) and reaches no deeper |
-| `bitcomposer/instruments.py`, `echo.py`, `mix.py`, `drums.py`, `pattern.py`, `it_format.py`, `names.py` | the writer's side of what the two once shared: palettes and the sample set, the echo tables and bus, channel volumes and trims, the kit's notes, the pattern grid and channel roles, the IT module writer, titles |
+| `bitcomposer/instruments.py`, `echo.py`, `mix.py`, `drums.py`, `pattern.py`, `it_format.py`, `names.py` | the writer's side of what the two once shared, less what only Classic used (that is in `classic/` alone): palettes and a voice made into a sample, the echo's settings tables, channel volumes and trims, the kit's note, the channel roles and the echo planning that Classic's `--score` and the tests read, the IT module writer, titles |
 | `bitcomposer/samples/` | the writer's sounds: `dsp.py` builders and filters; `chip.py`, `snes.py`, `genesis.py` palettes; `recipe.py` a voice synthesised from a recipe; `__init__.py` the registry, loudness rules, `generate_instrument` |
 | `bitcomposer/packs/bit_voices.py`, `bit_voices_data.py` | bitComposer's own voices (`docs/VOICES.md`): sounds made from recipes, each standing for a game's samples, registered in the bit set under their ids; what a written song plays on unless a set or a game is named (`written.OWN_VOICES`) |
 | `emu/` | the SNES sound CPU and SNES chip emulator, in Rust (a second package, `bitcomposer-emu`); see Building the emulator |
@@ -97,7 +121,7 @@ the signing environment, and only those release tags the PyPI one.
 | `bitcomposer/pattern.py`, `it_format.py` | channel layout, note writing, echo planning; the `.it` writer |
 | `bitcomposer/cli.py` | the command line; its parser is also the player's list of compose settings |
 | `bitcomposer/player/` | the player: `engine.py` (playlist, playback, auto-generate, the prune and KEEP, voice previews), the Qt window (`qml/Main.qml`, `backend.py`, `app.py`; the LIBRARY and SOUNDS screens are in them), `openmpt.py` and `audio.py` (libopenmpt and the sound output), `level.py` (the one level every song plays at, measured from its audio), `mpris.py` and `mediakeys_win.py` (media keys), `autostart.py`, `desktop.py` (the Linux menu entry), `update.py` (the release check, CANDIDATES, UPDATE and GET THE EMULATOR) |
-| `tools/analyze.py` | measures written files (the regression harness behind the tests) |
+| `tools/analyze.py` | measures Classic's songs from the files on disk, on Classic's channel layout (the harness behind Classic's tests, `tests/classic_support.py`); it does not measure a written song |
 | `tools/spc_check.py` | measures SPC-to-IT conversions against the emulator, voice by voice; sweeps a folder of SPC files and reports by music driver |
 | `tools/make_logo.py` | writes the README logo from the icon and the bundled font |
 | `tools/windows/` | the Windows build: PyInstaller launchers (`launch_player.py` is also IMPORT's worker, started with `library.WORKER`), the icon and version-details makers, the Inno Setup installer and its privacy page |
@@ -108,15 +132,39 @@ A pack can also be a pack file, with no code at all (`docs/PACKS.md`). A habit o
 composer starts reading must be added to `packs/packfile.py` too, or pack files cannot carry it;
 the round-trip test in `tests/test_packfile.py` fails until it is.
 
-Adding a built-in pack: its module in `bitcomposer/packs/`, registered in
-`packs/__init__.py` (the import, `_MODULES` and `PACKS`); its name in the
-CLI's `--sound` and `--pack` choices (`cli.py`); and in the player's
-`builtinSounds` list in `bitcomposer/player/qml/Main.qml` (Classic's SOUND
-row; the packs on this machine have a row of their own, YOUR GAMES, shown
-for written songs only: Classic plays its own sounds), where
-the mixer's voice labels also drop each pack's voice-name prefix (`ffvi_`,
-`mmx_`, ...) by one pattern near the top of the file. The random sound
-draw picks a new pack up by itself.
+Adding a built-in pack, a sound set a written song can play on (Classic
+never sees it: it plays its own copies of its sounds, in
+`bitcomposer/classic/`):
+
+- its module in `bitcomposer/packs/`, as the four styled sets have theirs:
+  the voices (`PRESETS`, `RELEASE`, and `ENVELOPES` where a voice is played
+  with an SNES chip envelope of its own), `RANGES` for every pitched voice
+  the pools name (a voice without one has no profile, `packs.profile`, and
+  the writer cannot fit it to a part's register and speed), and `PACK`, its
+  table in the shape `docs/PACKS.md` gives a pack file (palette, label,
+  voices by role, habits, trims). A written song takes its voices from the
+  pools by role and the kit, and reads the habits only for the echo, where
+  the vocabulary has no echo word;
+- registered in `packs/__init__.py` (the import, `_MODULES` and `PACKS`);
+- its name in `written.SOUND_SETS`, the sets a written song may play on:
+  `written.sound_set` turns any other name into bitComposer's own (`bit`),
+  so without it `--pack NAME` plays on `bit` and says nothing;
+- its name in the CLI's `--pack` choices (`cli.py`), and in the list of
+  sets `--vocabulary`'s help gives;
+- its name in `tests/test_written.py`'s test that every built-in voice has
+  a profile, which names the sets it checks. `tests/test_packfile.py`
+  reads every built-in pack back through the pack file format without
+  being told.
+
+Not in `--sound` or the player's `builtinSounds`
+(`bitcomposer/player/qml/Main.qml`): those are Classic's lists, and Classic
+refuses a sound it does not have. The player offers a written song
+bitComposer's own voices or a game read on this machine, never a styled
+set, so a new set is played from the command line (`--pack NAME`), as
+`ffvi`, `mana`, `evermore` and `megamanx` are. Nothing draws it at random:
+`--pack random`, the default, is not a draw, and a written song given no
+set plays on `bit` (or, written from one of your games, on that game's
+samples).
 
 The byte-identical check, on one version, before and after the change:
 written songs, as the player performs them and bare (without `--classic`
@@ -260,7 +308,8 @@ it from there and the publish workflow refuses a tag that does not match it.
    If the shipped vocabulary changed since the last release, run the copy
    check on a machine that holds the games' reference phrases
    (`tools/copycheck.py`; the reference set is kept outside the
-   repository): `python3 tools/copycheck.py --seeds 1-200 --carry-theme --band-returns`
+   repository, and the environment variable `BITCOMPOSER_REFERENCE` names
+   its file): `python3 tools/copycheck.py --seeds 1-200 --carry-theme --band-returns`
    must find no copy.
 4. The listening page (`docs/index.html`, which GitHub Pages serves from
    main's `docs`) plays the songs in `docs/tracks/`, listed in
@@ -270,7 +319,7 @@ it from there and the publish workflow refuses a tag that does not match it.
    write its section again after step 2 (a Classic song's message names
    the version that wrote it; a written song's does not): each entry's
    `command` writes it, with `-o` and `-v` added, e.g.
-   `python3 -m bitcomposer.cli -s 1 -o "docs/tracks/The Starlit Arcade.it" -v`
+   `python3 -m bitcomposer.cli -s 1 -o "docs/tracks/The Buried Arcade.it" -v`
    or `python3 -m bitcomposer.cli --classic --sound megamanx -s 24 -o "docs/tracks/Grotto Charge.it" -v`
    (without `--classic` a command writes a written song). Bring the entry
    up to date from the `-v` output (key, tempo, form, length) and set its
@@ -316,10 +365,12 @@ player offer a local file as the update. On a pipx install, build a wheel
 (`python3 -m pip wheel --no-deps -w dist .`) and run
 `bitcomposer-player --try-update dist/bitcomposer-X.Y.Z-py3-none-any.whl`;
 on Windows, `bitComposer.exe --try-update bitComposer-setup.exe` with an
-installer from a Windows build.
+installer from a Windows build. A player already open is handed the file.
+In the Windows zip, UPDATE opens the release page instead, here the
+file's folder.
 
 A pre-release tag (`v1.0.0rc1`) goes through the same path. PyPI lists it
 as a pre-release that `pip` and `pipx` only install by exact version, so it
 proves the pipeline without becoming anyone's default. UPDATE offers it to
-a player on a candidate, and to a release player whose SET → PLAYER →
-CANDIDATES is on.
+a player on a candidate, and to a release player whose SET → CANDIDATES
+is on.
