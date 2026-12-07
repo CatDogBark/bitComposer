@@ -46,12 +46,17 @@ class Pacer:
         self.ahead = max(0.0, LAG - self.latency)           # the lead the decoder is held to: the output holds the rest of LAG
         self.start = None                                   # when the first buffer was written
         self.written = 0.0                                  # seconds of audio written since
+        self.untaken = 0.0                                  # seconds rendered that the output has not taken: the buffer in a
+                                                            # write, or the one a write gave up on
+        self.stall = None                                   # the lag where the output stopped taking audio (stalled()), or None
 
     def lead(self) -> float:
         return 0.0 if self.start is None else self.written - (self.clock() - self.start)
 
     def lag(self) -> float:
         """Seconds the rendered position is ahead of the sound now."""
+        if self.stall is not None:
+            return self.stall
         return 0.0 if self.start is None else max(0.0, self.lead()) + self.latency
 
     def wait(self, stop) -> bool:
@@ -60,6 +65,10 @@ class Pacer:
         over = self.lead() - self.ahead
         return not stop.wait(over) if over > 0 else not stop.is_set()
 
+    def rendered(self, frames: int) -> None:
+        """A buffer rendered, about to be written."""
+        self.untaken = frames / self.rate
+
     def wrote(self, frames: int) -> None:
         now = self.clock()
         if self.start is None:
@@ -67,6 +76,16 @@ class Pacer:
         elif self.written - (now - self.start) < -BEHIND:
             self.start = now - self.written
         self.written += frames / self.rate
+        self.untaken = 0.0
+
+    def stalled(self, unplayed) -> None:
+        """The output stopped taking audio, and `unplayed` is how much of what it was given it says it has not played
+        (seconds), or None where it cannot say. The sound stopped there: the lag is that and the buffer it did not take.
+        lag() takes the time since the last write as played, which a stalled device did not do: PLAY after a stall went
+        on about 0.3 s past where the sound had stopped on Windows (the quarter second queued in the device and the
+        buffer the write gave up on). Where the output cannot say, lag() stays as it is."""
+        if unplayed is not None:
+            self.stall = unplayed + self.untaken
 
     def drain(self, stop) -> bool:
         """After the last buffer: wait until what was written has sounded. False if `stop` was set meanwhile."""
@@ -134,6 +153,7 @@ class WaveOutOutput:
     POLL = 0.002
     stalled = False              # the write gave up on a buffer: close() then does not wait for the device at all
     closed = False               # close() has begun: a write still waiting for a buffer gives up
+    given = 0                    # frames the device has taken since the open (unplayed())
     # Seconds close() waits for the device to be given back. It takes a few milliseconds; a device that takes longer is
     # one that has stopped taking audio, and is left to its thread.
     CLOSE_WAIT = 0.5
@@ -146,7 +166,16 @@ class WaveOutOutput:
     WHDR_DONE = 0x1
     CALLBACK_NULL = 0
     BUFFERS = 6
+    TIME_MS, TIME_SAMPLES, TIME_BYTES = 1, 2, 4                         # MMTIME's kinds, for waveOutGetPosition
+    # Seconds unplayed() waits for the device to say its position, and the most it may say is still to play: its buffers
+    # hold a quarter second and the audio engine's own a few tens of milliseconds, so more is a count that wrapped or
+    # never ran, and is not taken.
+    ASK_WAIT = 0.1
+    MOST_UNPLAYED = 1.0
     latency = 0.0                # a buffer given to the device plays next: the queue of them is the decoder's lead
+
+    class MMTIME(ctypes.Structure):
+        _fields_ = [("wType", ctypes.c_uint), ("u", ctypes.c_uint), ("pad", ctypes.c_uint)]   # the union is 8 bytes wide
 
     class WAVEFORMATEX(ctypes.Structure):
         _fields_ = [("wFormatTag", ctypes.c_ushort), ("nChannels", ctypes.c_ushort), ("nSamplesPerSec", ctypes.c_uint),
@@ -178,7 +207,7 @@ class WaveOutOutput:
         if rc != 0:
             words = self.OPEN_ERRORS.get(rc)
             raise OutputUnavailable(f"{words} ({rc})" if words else f"waveOutOpen failed ({rc})")
-        self.headers, self.buffers, self.next, self.closed = [], [], 0, False
+        self.headers, self.buffers, self.next, self.given, self.closed = [], [], 0, 0, False
         if not self.timer:
             self.timer = self.winmm.timeBeginPeriod(self.TIMER_MS) == 0    # TIMERR_NOERROR
 
@@ -217,7 +246,37 @@ class WaveOutOutput:
             hdr.dwFlags = 0
         if self.winmm.waveOutPrepareHeader(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr)) != 0:
             return False
-        return self.winmm.waveOutWrite(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr)) == 0
+        if self.winmm.waveOutWrite(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr)) != 0:
+            return False
+        self.given += len(data) // (CHANNELS * 2)
+        return True
+
+    def unplayed(self):
+        """Seconds of what the device was given that it has not played: the frames written less its position
+        (waveOutGetPosition). None where it cannot say: not open, the call refused, no answer within ASK_WAIT, or an
+        answer that cannot be right (more played than given, or more than MOST_UNPLAYED still to play). Asked on a thread
+        of its own, as the close is: the engine asks from the window's thread once the output has stopped taking audio,
+        and the device's calls can block for as long as the audio engine is stalled."""
+        hwo, given = self.hwo, self.given
+        if not hwo:
+            return None
+        answer = []
+
+        def ask():
+            t = self.MMTIME(self.TIME_SAMPLES, 0, 0)
+            if self.winmm.waveOutGetPosition(hwo, ctypes.byref(t), ctypes.sizeof(t)) == 0:
+                answer.append((t.wType, t.u))
+        asking = threading.Thread(target=ask, daemon=True, name="waveOut position")
+        asking.start()
+        asking.join(self.ASK_WAIT)
+        if not answer:
+            return None
+        kind, value = answer[0]
+        played = {self.TIME_SAMPLES: value, self.TIME_BYTES: value // (CHANNELS * 2),   # a driver may answer in another kind
+                  self.TIME_MS: value * self.rate // 1000}.get(kind)
+        if played is None or not 0 <= given - played <= self.MOST_UNPLAYED * self.rate:
+            return None
+        return (given - played) / self.rate
 
     def close(self):
         """Give the device back on a thread of its own, waited for up to CLOSE_WAIT, and not at all after a stall. The

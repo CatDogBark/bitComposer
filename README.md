@@ -247,15 +247,16 @@ program, an application of four screens under one header:
 
 MIX (a live mixer per channel, with the kit and the echo as buses, and
 APPLY to write the mix into the file) and SET (one level for every song,
-start at login, update checks, release candidates) open as panels over
-the screen. The look is
+start at login, the tray note, update checks, release candidates) open
+as panels over the screen. The look is
 the SNES era's own pixels, as styling only: the controls are ordinary
 controls, the text is text, nothing sits on a fixed grid. The window
 opens no taller than the screen it lands on (scrolling on a small or
 scaled screen) and keeps the size you give it; Ctrl + and Ctrl − zoom
 it, Ctrl 0 resets, Ctrl 1 to 4 pick a screen. Closing the window leaves
-the music playing in the tray (quit from the tray menu), and starting it
-again brings that window back rather than a second player. The media keys
+the music playing in the tray (quit from the tray menu), and a
+notification says so unless SET → TRAY NOTE is off; starting it again
+brings that window back rather than a second player. The media keys
 drive it: on Linux through the desktop's media controls (MPRIS, so the
 Plasma media applet and lock screen, GNOME and `playerctl` see it too),
 on Windows as global keys. SET → LOGIN, or the tray menu, starts it when

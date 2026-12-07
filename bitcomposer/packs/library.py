@@ -590,7 +590,8 @@ class Import:
     stage begins, on_progress(done, total) after each song of the stage (a
     stage counts its own songs: `done` and `total` start again with it, and
     `songs` keeps how many the first one read) and on_done(name, error) are
-    called from the following thread."""
+    called from the following thread. `notes` keeps what the worker says did
+    not run (the lead pass, the vocabulary's count) without stopping."""
 
     def __init__(self, source, name: str | None = None, on_progress=None, on_done=None, on_stage=None):
         from ..translate.archives import is_archive
@@ -612,6 +613,7 @@ class Import:
         self.done = self.total = 0                          # the songs of the stage the worker is at
         self.songs = 0                                      # the songs read: the first stage's that counted any
         self.doing = ""                                     # the stage the worker says it is at
+        self.notes = []                                     # the steps it says did not run, in its words
         self._reading = None                                # that first stage
         self.proc = None
         self._cancelled = False
@@ -642,8 +644,8 @@ class Import:
 
     def _read_progress(self, seen: int) -> tuple[int, str]:
         """Lines added to the progress file since `seen` characters: the
-        stages and their songs are passed on; the last error line, if any,
-        is returned."""
+        stages and their songs are passed on, the notes kept; the last error
+        line, if any, is returned."""
         try:
             text = self.progress.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -661,6 +663,8 @@ class Import:
                 self.doing = line[6:]
                 self.done = self.total = 0
                 self.on_stage(self.doing)
+            elif line.startswith("note "):
+                self.notes.append(line[5:])
             elif line.startswith("error "):
                 error = line[6:]
         return max(seen, end), error
