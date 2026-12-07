@@ -256,9 +256,10 @@ class InstallerScript(unittest.TestCase):
         self.assertIn("runasoriginaluser", relaunch)
         self.assertIn("Check: Relaunch", relaunch)
         cli = self.line('Name: "{group}\\bitComposer command line"')
-        # cmd's own %USERPROFILE%, read when the entry is opened; the whole command quoted once more for cmd /k.
-        self.assertIn('Parameters: "/k ""cd /d ""%USERPROFILE%\\Music"" 2>nul || cd /d ""%USERPROFILE%"" & '
-                      '""{app}\\bitcomposer-cli.exe"" --help"""', cli)
+        # The program's folder on the prompt's PATH, so bitcomposer-cli runs by its name in Music; cmd's own
+        # %USERPROFILE%, read when the entry is opened; the whole command quoted once more for cmd /k.
+        self.assertIn('Parameters: "/k ""set ""PATH={app};%PATH%"" & cd /d ""%USERPROFILE%\\Music"" 2>nul || '
+                      'cd /d ""%USERPROFILE%"" & bitcomposer-cli --help"""', cli)
         self.assertNotIn("{%USERPROFILE", cli)
         self.assertEqual(self.line("UninstallDisplayName="), "UninstallDisplayName=bitComposer")
 

@@ -357,6 +357,7 @@ jobs:
           $cli = (New-Object -ComObject WScript.Shell).CreateShortcut($clilnk)
           Write-Host "command line entry: $($cli.TargetPath) $($cli.Arguments)"
           if ($cli.Arguments -notlike '*cd /d "%USERPROFILE%\Music"*--help*') { throw "the command line's entry does not open in the Music folder" }
+          if ($cli.Arguments -notlike '*set "PATH=*bitComposer;%PATH%"*') { throw "the command line's entry does not put the program's folder on its PATH" }
           $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installed bitComposer.exe --check exited $($p.ExitCode)" }
           $un = $e.UninstallString.Trim('"')
