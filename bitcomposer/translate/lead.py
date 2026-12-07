@@ -288,11 +288,13 @@ def find_spc(spc_folder: str, file: str | None, folder: str | None = None) -> st
 
 
 def run(db, game: str, spc_folder: str, window: float = LEAD_WINDOW, dry_run: bool = False, out_dir: str | None = None, say=print,
-        progress=None, workers: int | None = None) -> dict:
+        progress=None, workers: int | None = None, misses: list | None = None) -> dict:
     """The pass over a game's songs: render, decide, store. Returns {sid: (title, why, plan)}. The songs are rendered
     `workers` at a time (default: all the machine's cores but one), each in a process of its own, and decided and
     stored here in the readings' order, so the pass gives the same readings on any number of them.
-    progress(done, total) after each song."""
+    progress(done, total) after each song. `misses`, where given, gets (title, why) for each song not heard (no SPC
+    file, or a render that failed): said only on `say`, an import's worker sends them nowhere the window reads, and a
+    pass that heard no song at all had returned like one that moved no tune."""
     songs, _ = rhythm.load(db, game)
     files = {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, file, folder FROM songs WHERE game = ?", (game,)).fetchall()}
     result = {}
@@ -309,9 +311,13 @@ def run(db, game: str, spc_folder: str, window: float = LEAD_WINDOW, dry_run: bo
     def settle(s, outcome):
         if outcome is None:
             say(f"  {s.title}: no SPC file under {spc_folder}")
+            if misses is not None:
+                misses.append((s.title, "no SPC file"))
             return
         if outcome[0] == "error":                           # a song the converter cannot score is left as read
             say(f"  {s.title}: not rendered ({outcome[1]})")
+            if misses is not None:
+                misses.append((s.title, outcome[1]))
             return
         rendered = outcome[1]
         nbeats = int(s.bars[-1][1] - s.bars[0][0]) if s.bars else 1

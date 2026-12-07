@@ -78,7 +78,7 @@ class LeadPassTests(unittest.TestCase):
         time.sleep(self.WAIT[sid])
         return ("ok", dict(self.LUFS[sid])) if sid in self.LUFS else ("error", "no driver known")
 
-    def run_pass(self, workers):
+    def run_pass(self, workers, misses=None):
         db = store.connect(os.path.join(self.tmp.name, f"readings-{workers}.db"))
         self.addCleanup(db.close)
         for s in self.songs:
@@ -95,7 +95,7 @@ class LeadPassTests(unittest.TestCase):
         with unittest.mock.patch.object(lead.rhythm, "load", lambda db, game: (self.songs, {})), \
                 unittest.mock.patch.object(lead, "_render", self.render), unittest.mock.patch.object(lead, "Pool", Threads):
             result = lead.run(db, "Test Quest", self.spc, say=said.append, progress=lambda done, total: counted.append((done, total)),
-                              workers=workers)
+                              workers=workers, misses=misses)
         rows = [db.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3").fetchall() for table in ("features", "voices")]
         return result, said, counted, rows, pools
 
@@ -115,6 +115,14 @@ class LeadPassTests(unittest.TestCase):
         self.assertIn(("a", 0, R.MELODY, None, None, None), voices)
         self.assertIn(("b", "lead", "now_melody", 1.0), features); self.assertIn(("a", "render", "voice_lufs_3", -3.0), features)
         self.assertEqual(len(features), 3 + 3 + 2)                   # each heard voice's loudness, and b's two lead rows
+
+    def test_the_songs_it_did_not_hear_are_handed_back(self):
+        """A song with no SPC file and a song its render failed on are said on `say` alone, which an import's worker sends
+        nowhere the window reads; `misses` hands them back, so the import can say that the pass heard only some."""
+        misses = []
+        result = self.run_pass(1, misses)[0]
+        self.assertEqual(list(result), ["a", "b"])
+        self.assertEqual(misses, [("Song C", "no SPC file"), ("Song D", "no driver known")])
 
     def reading_of(self, s, game="Test Quest", file=None, folder="spc"):
         """The song's reading as the translator keeps it (store.keep): its voices' notes, on the parts the reader gave them."""
