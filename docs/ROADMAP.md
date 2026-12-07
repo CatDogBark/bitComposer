@@ -70,7 +70,8 @@ below).
     Installed apps with its uninstaller), or the zip. On both the player
     checks GitHub releases, and its UPDATE button installs a newer one:
     `pipx install --force` of the new version on Linux, the new installer
-    run silently on Windows, which reopens the player. PyPI stays the one
+    run silently on Windows, which reopens the player (the zip, which
+    nothing installed, opens the release page instead). PyPI stays the one
     source every Linux install is made from. Later, only if wanted: a
     winget manifest (Windows gets `winget upgrade`) and a Flatpak (see
     Player, below), both packaging over the same package.
@@ -97,8 +98,10 @@ below).
   - **Media keys and start at login (done 2026-10-18).** MPRIS on Linux
     (`player/mpris.py`, jeepney rather than QtDBus: clients check the
     types, which PySide's variant conversion does not write exactly),
-    RegisterHotKey on Windows (`player/mediakeys_win.py`, not yet tried on
-    a real Windows desktop), start at login in the tray
+    RegisterHotKey on Windows (`player/mediakeys_win.py`; tried on a
+    fresh Windows 11 for 2.2.1, it holds the keys only while a song is
+    playing or paused, so another player has them the rest of the time),
+    start at login in the tray
     (`player/autostart.py`: XDG autostart, the per-user Run key) from
     SET → LOGIN or the tray menu. Windows has no SMTC entry yet (the
     volume flyout's media card); that is a WinRT job for later.

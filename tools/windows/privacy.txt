@@ -9,6 +9,11 @@ so it can offer the UPDATE button. That request carries only what any web
 request does (your IP address and the program's name). Turn it off in the
 player under SET > UPDATES.
 
+The check and an update's download are verified by Windows itself, as a
+browser's are: a Windows that does not yet hold the root certificate GitHub's
+chains to fetches it once from Microsoft's Windows Update, as it would for a
+browser.
+
 Updating downloads only when you press UPDATE (the installer, from GitHub).
 
 Uninstall from Settings > Apps > Installed apps, or the Start menu's
