@@ -341,6 +341,7 @@ jobs:
           $e = Get-ItemProperty $key.PSPath
           Write-Host "Installed apps: $($e.DisplayName) | $($e.Publisher) | $($e.DisplayVersion) | $($e.InstallLocation) | $($e.UninstallString)"
           if ($e.Publisher -ne "Enlightened Solutions LLC") { throw "publisher is '$($e.Publisher)'" }
+          if ($e.DisplayName -ne "bitComposer") { throw "Installed apps lists '$($e.DisplayName)', not bitComposer (its version has a column of its own)" }
           $exe = Join-Path $e.InstallLocation "bitComposer.exe"
           if (-not (Test-Path $exe)) { throw "bitComposer.exe was not installed" }
           if (-not (Test-Path (Join-Path $e.InstallLocation "LICENSE-libopenmpt.txt"))) { throw "libopenmpt's license was not installed" }
@@ -350,6 +351,13 @@ jobs:
           }
           $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "bitComposer\bitComposer.lnk"
           if (-not (Test-Path $menu)) { throw "no Start menu entry at $menu" }
+          # The command line's entry opens in each user's Music folder: cmd reads %USERPROFILE% when it starts.
+          $clilnk = Join-Path ([Environment]::GetFolderPath("Programs")) "bitComposer\bitComposer command line.lnk"
+          if (-not (Test-Path $clilnk)) { throw "no command line entry at $clilnk" }
+          $cli = (New-Object -ComObject WScript.Shell).CreateShortcut($clilnk)
+          Write-Host "command line entry: $($cli.TargetPath) $($cli.Arguments)"
+          if ($cli.Arguments -notlike '*cd /d "%USERPROFILE%\Music"*--help*') { throw "the command line's entry does not open in the Music folder" }
+          if ($cli.Arguments -notlike '*set "PATH=*bitComposer;%PATH%"*') { throw "the command line's entry does not put the program's folder on its PATH" }
           $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installed bitComposer.exe --check exited $($p.ExitCode)" }
           $un = $e.UninstallString.Trim('"')

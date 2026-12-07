@@ -181,6 +181,89 @@ class WaveOutTimer(unittest.TestCase):
         self.assertEqual(w.calls, ["open"])
 
 
+class RunningMutex(unittest.TestCase):
+    """On Windows the player holds a named mutex while it runs, and the uninstaller asks for it to be quit while the
+    mutex is there (installer.iss). kernel32 is a stand-in, so this runs anywhere."""
+
+    class Kernel32:
+        def __init__(self, gives=42, fails=False):
+            self.calls, self.gives, self.fails = [], gives, fails
+
+        def CreateMutexW(self, attributes, owned, name):
+            self.calls.append((attributes, owned, name))
+            if self.fails:
+                raise OSError("refused")
+            return self.gives
+
+    def setUp(self):
+        from bitcomposer.player import app
+        self.app = app
+        held = unittest.mock.patch.object(app, "_running_mutex", None)
+        held.start()
+        self.addCleanup(held.stop)
+
+    def on(self, platform):
+        p = unittest.mock.patch.object(sys, "platform", platform)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_created_once_on_windows_by_the_name_the_uninstaller_checks(self):
+        self.on("win32")
+        k = self.Kernel32()
+        self.assertEqual(self.app.hold_running_mutex(k), 42)
+        self.assertEqual(self.app.hold_running_mutex(k), 42)         # asked again: the handle it holds
+        self.assertEqual(k.calls, [(None, False, self.app.RUNNING_MUTEX)])
+        self.assertNotIn("\\", self.app.RUNNING_MUTEX)               # the session's namespace, not Global\
+
+    def test_nothing_elsewhere(self):
+        for platform in ("linux", "darwin"):
+            self.on(platform)
+            k = self.Kernel32()
+            self.assertIsNone(self.app.hold_running_mutex(k))
+            self.assertEqual(k.calls, [])
+
+    def test_a_failure_is_ignored(self):
+        self.on("win32")
+        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(fails=True)))
+        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(gives=0)))     # NULL: CreateMutexW failed
+        self.assertEqual(self.app.hold_running_mutex(self.Kernel32()), 42)         # nothing held yet: asked again
+
+
+class InstallerScript(unittest.TestCase):
+    """What tools/windows/installer.iss must say for the player beside it. Inno Setup runs only on Windows, so this
+    reads the script; the Windows build installs and uninstalls with it."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pathlib import Path
+        cls.iss = (Path(__file__).resolve().parent.parent / "tools" / "windows" / "installer.iss").read_text(encoding="utf-8")
+
+    def line(self, start):
+        found = [ln for ln in self.iss.splitlines() if ln.startswith(start)]
+        self.assertEqual(len(found), 1, start)
+        return found[0]
+
+    def test_the_uninstaller_waits_for_the_player_by_its_mutex(self):
+        from bitcomposer.player import app
+        self.assertIn(f"PlayerMutex = '{app.RUNNING_MUTEX}';", self.iss)
+        self.assertIn("function InitializeUninstall: Boolean;", self.iss)
+        self.assertIn("CheckForMutexes(PlayerMutex)", self.iss)
+        self.assertIn("MB_RETRYCANCEL, IDCANCEL) = IDRETRY", self.iss)    # suppressed message boxes answer Cancel
+        self.assertNotIn("AppMutex=", self.iss)                            # setup never checks: UPDATE would race it
+
+    def test_the_relaunch_the_entries_and_the_name(self):
+        relaunch = self.line('Filename: "{app}\\bitComposer.exe"; Flags: nowait')
+        self.assertIn("runasoriginaluser", relaunch)
+        self.assertIn("Check: Relaunch", relaunch)
+        cli = self.line('Name: "{group}\\bitComposer command line"')
+        # The program's folder on the prompt's PATH, so bitcomposer-cli runs by its name in Music; cmd's own
+        # %USERPROFILE%, read when the entry is opened; the whole command quoted once more for cmd /k.
+        self.assertIn('Parameters: "/k ""set ""PATH={app};%PATH%"" & cd /d ""%USERPROFILE%\\Music"" 2>nul || '
+                      'cd /d ""%USERPROFILE%"" & bitcomposer-cli --help"""', cli)
+        self.assertNotIn("{%USERPROFILE", cli)
+        self.assertEqual(self.line("UninstallDisplayName="), "UninstallDisplayName=bitComposer")
+
+
 class EngineHeadless(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
