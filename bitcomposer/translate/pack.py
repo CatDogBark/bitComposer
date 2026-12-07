@@ -425,15 +425,18 @@ def why(g: Gathered, data: dict) -> dict:
     return out
 
 
-def _note_lead(why_path: Path, heard: dict) -> None:
-    """The lead pass's count into the pack's WHY file: the songs it heard, and
-    how many had their melody label moved to the voice that carries the tune."""
+def _note_lead(why_path: Path, passed: dict) -> None:
+    """The lead pass's count into the pack's WHY file, as the readings hold it
+    (lead.passed): the songs heard, and how many have their melody label on the
+    voice that carries the tune. The readings, not this run alone: a game
+    imported again keeps the songs it read before, labels already moved, and
+    this run's own count had said none was moved."""
     try:
         why = json.loads(why_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    why["lead_heard"] = len(heard)
-    why["lead_moved"] = sum(1 for _title, _why, plan in heard.values() if plan)
+    why["lead_heard"] = passed["heard"]
+    why["lead_moved"] = passed["relabelled"]
     why_path.write_text(json.dumps(why, indent=1) + "\n", encoding="utf-8")
 
 
@@ -562,8 +565,12 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
         from . import lead                                  # where another voice carries the tune; before the tables, which count on the lead
         stage(HEARING)
         folder = os.path.commonpath([os.path.dirname(os.path.abspath(str(f))) for f in files])
-        heard = lead.run(db, game, folder, say=say, progress=progress, workers=workers)
-        _note_lead(path.parent / WHY, heard)
+        misses = []
+        heard = lead.run(db, game, folder, say=say, progress=progress, workers=workers, misses=misses)
+        _note_lead(path.parent / WHY, lead.passed(db, game))
+        if misses:                                          # songs not heard keep the reader's label: said, as a pass that did not run is
+            title, reason = misses[0]
+            missed(f"the lead pass heard {len(heard)} of {len(heard) + len(misses)} songs ({title}: {reason})")
     except Exception as e:                                  # the readings stand as read; the error is said, not raised
         missed(f"the lead pass did not run: {type(e).__name__}: {e}")
     try:                                                    # the game's vocabulary beside its samples (format 2), then the library's over everything

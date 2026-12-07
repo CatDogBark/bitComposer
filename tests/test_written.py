@@ -449,6 +449,14 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
         self.assertEqual(first_import(), ["the lead pass did not run: RuntimeError: no emulator here"])
         self.assertEqual(vocabularies.library_path().read_bytes(), counted)
 
+        def deaf(db, game, folder, misses=None, **kwargs):      # a pass that ran and heard no song: its SPC files gone
+            misses.append(("Seed 5", "no SPC file"))
+            return {}
+        no_lead = deaf
+        self.assertEqual(first_import(), ["the lead pass heard 0 of 1 songs (Seed 5: no SPC file)"])
+        why = json.loads((stage / pack.WHY).read_text(encoding="utf-8"))
+        self.assertEqual((why["lead_heard"], why["lead_moved"]), (0, 0))   # as the readings hold it (lead.passed)
+
 
 class SustainedVoicesTests(unittest.TestCase):
     def test_the_bit_voices_carry_an_envelope_and_the_lead_pool_lists_each_voice_once(self):
