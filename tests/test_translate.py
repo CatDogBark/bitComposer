@@ -468,11 +468,16 @@ class Pack(unittest.TestCase):
         from bitcomposer.translate import lead, pack, packtables, store
         song = lambda sid: types.SimpleNamespace(id=sid, game="Test Quest")
         read = {"a.spc": song("id_a"), "b.spc": RuntimeError("b.spc: not an SPC file"), "c.spc": song("id_c"), "d.spc": song("id_a")}
+
+        def gather_song(g, r, snap):                        # the import counts each song as it is read (import-memory)
+            if not g.songs:
+                vars(g).update(vars(self.gathered()), songs=0)
+            g.songs += 1
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"BITCOMPOSER_DATA_DIR": d}), \
                 mock.patch("multiprocessing.Pool", ThreadPool), \
                 mock.patch.object(pack, "_read", lambda path: (read[Path(path).name], None)), \
                 mock.patch.object(store, "known", lambda db, sid: True), \
-                mock.patch.object(pack, "gather", lambda readings, snaps: self.gathered()), \
+                mock.patch.object(pack, "gather_song", gather_song), \
                 mock.patch.object(pack, "build", lambda g, decode, name: ({"name": name, "voices": {}, "samples": {}}, {})), \
                 mock.patch.object(lead, "run", lambda *a, **k: {}), mock.patch.object(packtables, "into", lambda *a, **k: None), \
                 mock.patch.object(vocabularies, "refit_library", lambda *a, **k: None):
