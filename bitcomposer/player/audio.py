@@ -15,6 +15,7 @@ import ctypes
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 CHANNELS = 2
@@ -131,6 +132,7 @@ class WaveOutOutput:
     # refused the 1 ms timer each poll is a tick, about 15.6 ms, and the limit is longer, which errs the safe way.
     STALL_WAITS = 1000
     POLL = 0.002
+    stalled = False              # the write gave up on a buffer: close() then gives the device back on a thread of its own
     # waveOutOpen's commonest refusals in words, the code kept after them; another is said by its code alone.
     OPEN_ERRORS = {2: "no sound device",                               # MMSYSERR_BADDEVICEID
                    4: "the sound device is in use",                    # MMSYSERR_ALLOCATED
@@ -193,6 +195,7 @@ class WaveOutOutput:
             waits = 0
             while not (hdr.dwFlags & self.WHDR_DONE):
                 if waits == self.STALL_WAITS:
+                    self.stalled = True
                     return False
                 time.sleep(self.POLL)
                 waits += 1
@@ -207,19 +210,33 @@ class WaveOutOutput:
         return self.winmm.waveOutWrite(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr)) == 0
 
     def close(self):
-        if self.hwo:
+        """Give the device back: at once and waited for, or, after a stall, on a thread of its own. The engine closes on
+        the window's thread, and after a stall the device's calls (waveOutReset first) block for as long as the audio
+        engine takes no audio: with Windows' audio engine suspended the window hung, "Not Responding", until it came
+        back. The output is cleared here either way, so nothing after the close reaches the device through it."""
+        hwo, headers, buffers, timer = self.hwo, self.headers, self.buffers, self.timer
+        self.hwo, self.headers, self.buffers, self.timer = ctypes.c_void_p(), [], [], False
+        if self.stalled:
+            self.stalled = False
+            threading.Thread(target=self._give_back, args=(hwo, headers, buffers, timer), daemon=True,
+                             name="waveOut close").start()
+        else:
+            self._give_back(hwo, headers, buffers, timer)
+
+    def _give_back(self, hwo, headers, buffers, timer) -> None:
+        """Reset, unprepare and close the device, then end the timer. The headers and the buffers are held here until
+        the reset and the unprepares have returned: until then winmm may still read them."""
+        if hwo:
             try:
-                self.winmm.waveOutReset(self.hwo)
-                for hdr in self.headers:
-                    self.winmm.waveOutUnprepareHeader(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
-                self.winmm.waveOutClose(self.hwo)
+                self.winmm.waveOutReset(hwo)
+                for hdr in headers:
+                    self.winmm.waveOutUnprepareHeader(hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
+                self.winmm.waveOutClose(hwo)
             except Exception:
                 pass
-            self.hwo = ctypes.c_void_p()
-        if self.timer:
-            self.timer = False
+        if timer:
             self.winmm.timeEndPeriod(self.TIMER_MS)
-        self.headers, self.buffers = [], []
+        del headers, buffers                                # let go only now
 
 
 class NullOutput:
