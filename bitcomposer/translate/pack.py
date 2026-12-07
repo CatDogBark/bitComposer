@@ -481,22 +481,26 @@ UNPACKING, READING, HEARING, COUNTING_GAME, COUNTING_LIBRARY = STAGES = (
     "counting the game's vocabulary", "counting the library's vocabulary")
 
 
-def make(paths, out, name: str | None = None, workers: int | None = None, say=print, progress=None, stage=None) -> Path:
+def make(paths, out, name: str | None = None, workers: int | None = None, say=print, progress=None, stage=None,
+         note=None) -> Path:
     """Read a game's SPC files (folders read whole, archives unpacked:
     archives.py) and write a thin pack of them into `out`: pack.json, its
     samples' WAVs and why each is where it is (WHY). Returns the pack file.
     stage(words) as each stage of the import begins (STAGES), and
     progress(done, total) after each song of a stage that counts them, the
     count starting again with the stage (the player's LIBRARY screen shows
-    both). `workers` processes read the songs and render them for the lead
-    pass (default: all the machine's cores but one)."""
+    both). note(words) for a step that did not run and was not raised (the
+    lead pass, the vocabulary's count), said too: the player shows it when
+    the import ends. `workers` processes read the songs and render them for
+    the lead pass (default: all the machine's cores but one)."""
     stage = stage or (lambda words: None)
     stage(UNPACKING)
     with tempfile.TemporaryDirectory(prefix="bitcomposer-spc-") as unpack:
-        return _make(archives.spc_files(paths, Path(unpack)), paths, out, name, workers, say, progress, stage)
+        return _make(archives.spc_files(paths, Path(unpack)), paths, out, name, workers, say, progress, stage,
+                     note or (lambda words: None))
 
 
-def _make(files, paths, out, name, workers, say, progress, stage=lambda words: None) -> Path:
+def _make(files, paths, out, name, workers, say, progress, stage=lambda words: None, note=lambda words: None) -> Path:
     import os
     from multiprocessing import Pool
     from .. import spc
@@ -550,6 +554,10 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
         say("  drums named: " + ", ".join(f"{k[:10]} {g.names[k]} ({uses[k]} hits)" for k in sorted(g.names, key=lambda k: -uses[k])))
     if progress:
         progress(len(files), len(files))
+
+    def missed(words):                                      # a step that did not run: said, and noted for the player, which reads no
+        say(f"  {words}")                                   # standard output (the window had said nothing of it)
+        note(words)
     try:                                                    # the lead by what is heard (round 64): each voice rendered alone, the melody label moved
         from . import lead                                  # where another voice carries the tune; before the tables, which count on the lead
         stage(HEARING)
@@ -557,14 +565,16 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
         heard = lead.run(db, game, folder, say=say, progress=progress, workers=workers)
         _note_lead(path.parent / WHY, heard)
     except Exception as e:                                  # the readings stand as read; the error is said, not raised
-        say(f"  the lead pass did not run: {type(e).__name__}: {e}")
+        missed(f"the lead pass did not run: {type(e).__name__}: {e}")
     try:                                                    # the game's vocabulary beside its samples (format 2), then the library's over everything
         from . import packtables
         from .. import vocabularies
         stage(COUNTING_GAME)
         packtables.into(db, game, path, say=say)
         stage(COUNTING_LIBRARY)
-        vocabularies.refit_library(db, say=say)
+        # The new pack's samples' loudness too: the pack is still in its stage folder, which the list of packs skips,
+        # and a game's first import had counted its songs with none of their loudness (the count stopped on a NaN).
+        vocabularies.refit_library(db, say=say, also=[path.parent])
     except Exception as e:                                  # the pack stands without its tables; the error is said, not raised
-        say(f"  the vocabulary was not counted: {type(e).__name__}: {e}")
+        missed(f"the vocabulary was not counted: {type(e).__name__}: {e}")
     return path

@@ -377,6 +377,78 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
                 else:
                     os.environ["BITCOMPOSER_DATA_DIR"] = old
 
+    def test_a_game_s_first_import_counts_the_library_with_its_samples_loudness(self):
+        """A game's first import into an empty data folder counts "your library" with the new pack's samples' loudness
+        known to the count, and a second import counts the same library. The count ran while the pack was still in its
+        stage folder (.import-<name>), which the list of packs skips: the songs were counted with no loudness at all,
+        and on Final Fantasy VI the count met a NaN and stopped, said only on the worker's standard output. Here
+        pack._make runs on a generated song's reading, with stand-ins for what needs the emulator: the reading, the
+        samples' decoding and the lead pass, whose failure becomes the import's note."""
+        import json
+        import math
+        from array import array
+        from pathlib import Path
+        from types import SimpleNamespace
+        from bitcomposer.classic import compose_song
+        from bitcomposer.packs import library, packfile
+        from bitcomposer.translate import harness, lead, pack, rhythm, store
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old = os.environ.get("BITCOMPOSER_DATA_DIR")
+        os.environ["BITCOMPOSER_DATA_DIR"] = os.path.join(tmp.name, "data")
+        self.addCleanup(lambda: os.environ.__setitem__("BITCOMPOSER_DATA_DIR", old) if old is not None
+                        else os.environ.pop("BITCOMPOSER_DATA_DIR", None))
+        self.addCleanup(rhythm.set_loudness, dict(rhythm.SAMPLE_LOUDNESS), dict(rhythm.SAMPLE_STRIKE))
+        self.addCleanup(packfile.unload, "test_game")
+        kept, keep = [], store.keep
+        with mock.patch.object(store, "keep", lambda db, r: (kept.append(r), keep(db, r))):
+            harness.load_generated(compose_song(seed=5, pack="ffvi"), "seed 5", "test", seconds=40.0)   # the reading, as the harness makes it
+        [reading] = kept
+        snap = SimpleNamespace(source="seed 5.spc", main_volume=(127, 127),
+                               echo=SimpleNamespace(voices=0, writes=False, delay_ms=0, volume=(0, 0), feedback=0))
+
+        class Pool:                                             # the reading in this process: it is a stand-in
+            def __init__(self, workers):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def imap(self, fn, items):
+                return map(fn, items)
+
+        def decode(key):                                        # each sample a tone of its own, looped
+            pcm = array("h", (int(8000 * math.sin(2 * math.pi * (200 + 7 * len(key)) * i / pack.RATE)) for i in range(3200)))
+            return pcm, (1600, 3200)
+        build = pack.build
+
+        def no_lead(*args, **kwargs):
+            raise RuntimeError("no emulator here")
+        stage = library.packs_dir() / (library.STAGE + "test_game")
+        songs = [Path(tmp.name) / "Test Game" / "seed 5.spc"]
+
+        def first_import():
+            notes = []
+            with mock.patch("multiprocessing.Pool", Pool), mock.patch.object(pack, "_read", lambda path: (reading, snap)), \
+                    mock.patch.object(pack, "build", lambda g, _decode, name, label=None: build(g, decode, name, label)), \
+                    mock.patch.object(lead, "run", no_lead):
+                pack._make(songs, songs, stage, "test_game", 1, lambda *a: None, None, note=notes.append)
+            return notes
+        self.assertEqual(first_import(), ["the lead pass did not run: RuntimeError: no emulator here"])
+        self.assertEqual(library.listing(), [])                 # the pack still in its stage folder
+        self.assertTrue(vocabularies.library_path().is_file())
+        self.assertEqual((vocabularies.songs("library"), vocabularies.source("library")["games"]), (1, ["test"]))
+        samples = json.loads((stage / "pack.json").read_text(encoding="utf-8"))["samples"]
+        self.assertGreater(len(samples), 5)
+        self.assertEqual(set(rhythm.SAMPLE_LOUDNESS), set(samples))   # what the library's count knew
+        counted = vocabularies.library_path().read_bytes()
+        os.replace(stage, library.packs_dir() / "test_game")    # where the player's import puts it
+        self.assertEqual(first_import(), ["the lead pass did not run: RuntimeError: no emulator here"])
+        self.assertEqual(vocabularies.library_path().read_bytes(), counted)
+
 
 class SustainedVoicesTests(unittest.TestCase):
     def test_the_bit_voices_carry_an_envelope_and_the_lead_pool_lists_each_voice_once(self):

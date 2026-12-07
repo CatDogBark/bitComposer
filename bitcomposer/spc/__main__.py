@@ -111,8 +111,8 @@ def main(argv=None) -> int:
     ap.add_argument("--name", help="with --pack: the pack's name (default: from the folder's)")
     ap.add_argument("--progress", metavar="FILE",
                     help="with --pack: add a line 'stage WORDS' to FILE as each stage begins, 'progress DONE TOTAL' "
-                         "after each song of a stage that counts them (from nothing again in each), and 'error WHY' "
-                         "if it stops (the player's LIBRARY screen reads it)")
+                         "after each song of a stage that counts them (from nothing again in each), 'note WHY' for a "
+                         "step that did not run, and 'error WHY' if it stops (the player's LIBRARY screen reads it)")
     args = ap.parse_args(argv)
     if args.pack:
         from ..translate import pack
@@ -124,7 +124,8 @@ def main(argv=None) -> int:
                     fh.write(line + "\n")
         try:
             pack.make(args.files, args.pack, args.name, progress=lambda done, total: note(f"progress {done} {total}"),
-                      stage=lambda words: note(f"stage {words}"))
+                      stage=lambda words: note(f"stage {words}"),
+                      note=lambda words: note("note " + " ".join(words.split())))   # one line, whatever the error's words held
         except (EmulatorMissing, ValueError, SPCError) as e:
             note(f"error {e}")
             print(f"bitcomposer.spc: {e}", file=sys.stderr)
