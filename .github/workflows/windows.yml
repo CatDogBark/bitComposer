@@ -153,13 +153,15 @@ jobs:
           # QML, font and icon. The command line leaves Qt out, and takes the
           # one data file it reads: the shipped vocabulary a song is written
           # from (without it the command line could write only with --classic).
+          # truststore, which the update check imports only on Windows and
+          # only when it is there, is named so the player carries it.
           # The version resources name the product, publisher and copyright
           # holder in Explorer's Properties > Details.
           python tools/windows/make_icon.py build/bitcomposer.ico
           python tools/windows/make_version_file.py build/version-cli.txt bitcomposer-cli.exe "bitComposer command line"
           python tools/windows/make_version_file.py build/version-player.txt bitComposer.exe "bitComposer"
           pyinstaller --noconfirm --onefile --name bitcomposer-cli --console --icon build/bitcomposer.ico --version-file build/version-cli.txt --collect-submodules bitcomposer --collect-data bitcomposer.vocabularies --exclude-module PySide6 --exclude-module shiboken6 tools/windows/launch_cli.py
-          pyinstaller --noconfirm --onedir --name bitComposer --windowed --icon build/bitcomposer.ico --version-file build/version-player.txt --collect-submodules bitcomposer --collect-data bitcomposer --hidden-import bitcomposer_emu --add-binary "dll/*.dll;." tools/windows/launch_player.py
+          pyinstaller --noconfirm --onedir --name bitComposer --windowed --icon build/bitcomposer.ico --version-file build/version-player.txt --collect-submodules bitcomposer --collect-data bitcomposer --hidden-import bitcomposer_emu --hidden-import truststore --add-binary "dll/*.dll;." tools/windows/launch_player.py
           Copy-Item dist/bitcomposer-cli.exe dist/bitComposer/
           dist\bitComposer\bitcomposer-cli.exe --version
       - name: Smoke test a written song from the built command line

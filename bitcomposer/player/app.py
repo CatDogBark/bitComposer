@@ -80,7 +80,8 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         if entry_state:
             announce_icons()
 
-    # One player at a time: a second launch shows the first one's window.
+    # One player at a time: a second launch shows the first one's window,
+    # and hands it a --try-update it was given (it had been dropped).
     # "One" per settings folder, so a run with its own XDG_CONFIG_HOME (a
     # test, a second profile) never hands off to the everyday player.
     server = None
@@ -96,7 +97,7 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
             # XDG_ACTIVATION_TOKEN), goes along: GNOME brings a window forward
             # only with one, and says "is ready" in a notification otherwise.
             token = os.environ.get("XDG_ACTIVATION_TOKEN", "")
-            probe.write(f"show {token}\n".encode())
+            probe.write(_hand_off(token, try_update))
             probe.flush()
             probe.waitForBytesWritten(300)
             probe.disconnectFromServer()
@@ -197,9 +198,15 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         def on_connection():
             sock = server.nextPendingConnection()
             if sock is not None:
+                pending = bytearray()
+
                 def got():
-                    words = bytes(sock.readAll()).decode(errors="replace").split()
-                    show_window(words[1] if len(words) > 1 and words[0] == "show" else "")
+                    pending.extend(bytes(sock.readAll()))
+                    for word, rest in _requests(pending):
+                        if word == "show":
+                            show_window(rest)
+                        elif word == "try-update":
+                            _try_update(backend, rest)
                 sock.readyRead.connect(got)
                 sock.disconnected.connect(sock.deleteLater)
         server.newConnection.connect(on_connection)
@@ -277,10 +284,7 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
     backend.quitRequested.connect(app.quit)
 
     if try_update:
-        if upd.install_kind() in ("frozen", "pipx"):
-            backend.offer(upd.local_release(try_update, __version__))
-        else:
-            backend.notify("--try-update is for an installed copy (the Windows build, or pipx)")
+        _try_update(backend, try_update)
     app.aboutToQuit.connect(backend.shutdown)
     # Ctrl+C in a terminal and a SIGTERM quit cleanly (state saved, audio
     # closed). Python only sees a signal when it runs, so a slow timer
@@ -292,12 +296,52 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
     wake = QTimer()
     wake.timeout.connect(lambda: None)
     wake.start(500)
+    # The installer an UPDATE downloaded goes once the player it reopened is
+    # up. That installer may still be finishing, holding its own file, so a
+    # refusal is tried once more a little later (not while this player is
+    # downloading an installer of its own).
+    upd.remove_leftover_installer()
+    QTimer.singleShot(30000, lambda: backend.updating or upd.remove_leftover_installer())
     backend.start()
     code = app.exec()
     del window, engine             # the window goes before the backend it binds to
     if backend.restart_after_quit:
         upd.restart_self()
     return code
+
+
+def _hand_off(token: str, try_update=None) -> bytes:
+    """What a second launch sends the player already open, a line each:
+    "show" with the desktop's activation token, then "try-update" with the
+    file's whole path (the open player's folder is not this one's)."""
+    lines = [f"show {token}"]
+    if try_update:
+        lines.append(f"try-update {Path(try_update).expanduser().resolve()}")
+    return "".join(line + "\n" for line in lines).encode(errors="replace")
+
+
+def _requests(pending: bytearray) -> list:
+    """The whole lines a second launch has sent so far, taken out of
+    pending, as (word, the rest): a line can come in pieces. The rest of a
+    try-update line is a path, spaces and all."""
+    *lines, rest = bytes(pending).split(b"\n")
+    pending[:] = rest
+    out = []
+    for line in lines:
+        word, _, arg = line.decode(errors="replace").rstrip("\r").partition(" ")
+        if word:
+            out.append((word, arg.strip() if word == "show" else arg))
+    return out
+
+
+def _try_update(backend, path: str) -> None:
+    """--try-update, given at start or handed on by a second launch: UPDATE
+    offered for a file on this machine. In the zip copy UPDATE opens the
+    release page, here the file's folder."""
+    if upd.install_kind() in ("frozen", "portable", "pipx"):
+        backend.offer(upd.local_release(path, __version__))
+    else:
+        backend.notify("--try-update is for an installed copy (the Windows build, or pipx)")
 
 
 def _wait_for_tray(app, seconds: float = 20.0) -> bool:

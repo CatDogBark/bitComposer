@@ -84,6 +84,7 @@ class Backend(QObject):
         self._screen = [0, 0]
         self._notice = ""
         self._release = None
+        self._upd_error = ""                # why the last check could not say (SET > UPDATES), or ""
         self._updating = False
         # The update screen: "" (closed), "confirm", "running", "failed", "done".
         self._upd_state = ""
@@ -248,6 +249,9 @@ class Backend(QObject):
     def _get_upd_progress(self): return self._upd_progress
     updateProgress = Property(float, _get_upd_progress, notify=updateChanged)
 
+    def _get_upd_error(self): return self._upd_error
+    updateError = Property(str, _get_upd_error, notify=updateChanged)
+
     def _get_upd_kind(self): return upd.install_kind()
     updateKind = Property(str, _get_upd_kind, constant=True)
 
@@ -340,9 +344,20 @@ class Backend(QObject):
 
         def check():
             rel = upd.newer_release(__version__, prereleases=prereleases)
-            if rel:
-                self._dispatch.call.emit(lambda: self._offer(rel))
+            err = upd.last_error
+            if err is not None and not self.quiet:
+                print(f"[UPDATE] could not check for updates: {err!r}", file=sys.stderr)   # the whole of it, for a terminal
+            reason = upd.failure_reason(err) if err is not None else ""
+            self._dispatch.call.emit(lambda: self._checked(rel, reason))
         threading.Thread(target=check, daemon=True).start()
+
+    def _checked(self, rel, reason: str):
+        """A check's answer: a release to offer, and why it failed (SET >
+        UPDATES says so; a failed check had said nothing at all), or ""."""
+        self._upd_error = reason
+        self.updateChanged.emit()
+        if rel:
+            self._offer(rel)
 
     def offer(self, rel):
         """Show UPDATE for this release (the check's, or --try-update's)."""
@@ -599,6 +614,8 @@ class Backend(QObject):
         self.player.persist()
         if not on and self._release and not self._updating:
             self._release = None              # no UPDATE offer from a check the user turned off
+        if not on:
+            self._upd_error = ""
         self._set_notice("checks GitHub for a newer version at start" if on else "never checks for updates")
         self.updateChanged.emit()
 

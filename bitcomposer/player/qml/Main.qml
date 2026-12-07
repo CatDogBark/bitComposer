@@ -1081,6 +1081,12 @@ ApplicationWindow {
                             onPicked: function(c) { if ((c === "on") !== backend.checkUpdates) backend.setCheckUpdates(c === "on") }
                         }
                         Body { text: "At start the player asks GitHub's releases list whether a newer version exists, for the UPDATE button; nothing else is sent." }
+                        Body {
+                            objectName: "updateError"
+                            visible: backend.checkUpdates && backend.updateError !== ""
+                            color: root.warn
+                            text: "Could not check for updates (" + backend.updateError + ")."
+                        }
                         OptionRow {
                             visible: backend.checkUpdates
                             label: "CANDIDATES"; options: ["on", "off"]; value: backend.prereleases ? "on" : "off"
@@ -1736,6 +1742,8 @@ ApplicationWindow {
                                         ? "IMPORT needs the SNES emulator, which this player can add from PyPI. ADD works without it."
                                         : backend.updateKind === "frozen"
                                         ? "IMPORT needs the SNES emulator, which this Windows build is missing: reinstall bitComposer from the latest installer."
+                                        : backend.updateKind === "portable"
+                                        ? "IMPORT needs the SNES emulator, which this Windows build is missing: get the latest zip from the release page."
                                         : "IMPORT needs the SNES emulator: pip install 'bitcomposer[import]' (on pipx: pipx install --force 'bitcomposer[import]')."
                                 }
                                 PButton { objectName: "getEmulator"; visible: backend.updateKind === "pipx"; text: "GET THE EMULATOR"; hot: !backend.updating; enabledLook: !backend.updating; onClicked: backend.getEmulator() }
@@ -2023,6 +2031,7 @@ ApplicationWindow {
                     if (st === "confirm") {
                         if (kind === "pipx") return "pipx reinstalls bitComposer at the new version (with Qt, a minute or so), then the player restarts. Your songs, packs and settings stay."
                         if (kind === "frozen") return "The new installer downloads here, then runs with its own window; this player closes when it starts. Your songs, packs and settings stay."
+                        if (kind === "portable") return "This is the copy that runs without installing (the zip), so it is not updated here: the release page has the new zip, to put in this folder's place. Your songs, packs and settings stay."
                         return "This copy was not installed by pipx or the installer (a checkout, or a plain pip install), so it updates the way it was installed: see the release page."
                     }
                     if (st === "running") return (kind === "frozen" ? "Downloading the installer…" : "Updating…  " + root._updElapsed + " s")
@@ -2075,8 +2084,9 @@ ApplicationWindow {
                 // The way out of a download (the Windows build's installer): STOP, then CLOSE. pipx runs to its end.
                 PButton { objectName: "updateStop"; visible: backend.updateState === "running" && backend.updateKind === "frozen"; text: "STOP"; onClicked: backend.stopUpdate() }
                 PButton { visible: backend.updateState === "confirm" || backend.updateState === "failed"; text: backend.updateState === "failed" ? "CLOSE" : "LATER"; onClicked: backend.closeUpdate() }
-                PButton { visible: backend.updateState === "failed" || (backend.updateState === "confirm" && backend.updateKind === "other"); text: root.gettingEmulator ? "BUILDING IT" : "RELEASE PAGE"; onClicked: backend.openReleasePage() }
-                PButton { objectName: "updateNow"; visible: backend.updateState === "confirm" && backend.updateKind !== "other"; text: root.gettingEmulator ? "GET IT" : "UPDATE NOW"; hot: true; onClicked: backend.confirmUpdate() }
+                // A copy that UPDATE cannot update (a checkout, the zip) is sent to the release page instead.
+                PButton { objectName: "updatePage"; visible: backend.updateState === "failed" || (backend.updateState === "confirm" && (backend.updateKind === "other" || backend.updateKind === "portable")); text: root.gettingEmulator ? "BUILDING IT" : "RELEASE PAGE"; hot: backend.updateState === "confirm" && backend.updateKind === "portable"; onClicked: backend.openReleasePage() }
+                PButton { objectName: "updateNow"; visible: backend.updateState === "confirm" && backend.updateKind !== "other" && backend.updateKind !== "portable"; text: root.gettingEmulator ? "GET IT" : "UPDATE NOW"; hot: true; onClicked: backend.confirmUpdate() }
             }
         }
     }
