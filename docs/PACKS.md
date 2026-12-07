@@ -38,6 +38,20 @@ folder's `readings.db`, so the pack is a vocabulary the writer draws from
 as well as a set of sounds (`bitcomposer --vocabulary pack:NAME`; the
 README's "Packs from your games").
 
+The readings outlive the pack. DELETE in LIBRARY asks "DELETE IT?" with
+three answers: YES removes the pack's folder and keeps its songs'
+readings, which the library's vocabulary goes on counting; YES, AND ITS
+SONGS takes out of `readings.db` as well the songs that are the pack's
+own, and counts the library again (its `vocabularies/library.json` goes
+where no song is left); NO. Since 2.3.0 an import records the songs it
+made the pack from, by their reading ids, in the pack's `translator.json`
+(`song_ids`), since the game's name in the songs' tags is one two packs
+can share; a song another pack records stays. A pack imported before
+2.3.0 has no record and falls back to its game's name, only where no
+other pack has that game: otherwise its songs are kept and the window
+says why. Songs a DELETE kept, of games no pack has any more, are listed
+under SONGS KEPT FROM DELETED GAMES, each game's with FORGET.
+
 ## An example
 
 ```json

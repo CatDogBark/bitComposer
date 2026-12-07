@@ -170,6 +170,12 @@ written the new way only once it is imported again: the newer reader
 reads its songs again, and its vocabulary is counted with the words an
 older import lacks.
 
+Deleting a game asks what goes with it. YES takes its sounds away and
+keeps its songs' readings, so your library goes on counting them; YES,
+AND ITS SONGS forgets the songs it was made from too (all but those
+another of your games was made from) and counts your library again.
+Songs a DELETE kept stay listed in LIBRARY, by game, with FORGET.
+
 An import also counts the game's own tables into its pack. With 40 songs
 or more behind it the game has a vocabulary of its own: WRITE FROM IT in
 LIBRARY, or its card under WRITE's WRITTEN FROM, writes the next songs the
@@ -235,7 +241,7 @@ program, an application of four screens under one header:
 - **LIBRARY**: the games you have read. IMPORT reads a game's SPC set
   into its sounds and, at 40 songs, its own vocabulary; ADD A PACK brings
   in an exported pack; each game can lend its sounds, be written from,
-  be exported, renamed or deleted.
+  be exported, renamed or deleted, with its songs or without them.
 - **SOUNDS**: a game's samples by part, each heard with a click and moved
   when the reading got it wrong.
 
