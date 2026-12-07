@@ -121,7 +121,8 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         backend.notify("bitComposer is in your app menu now")
 
     # The media keys: MPRIS on Linux (the desktop routes the keys, the media
-    # applet and the lock screen to it), global hot keys on Windows.
+    # applet and the lock screen to it), global hot keys on Windows, held
+    # only while a song is playing or paused (Backend._refresh).
     media_keys = None
     if not screenshot:
         if sys.platform.startswith("linux"):
@@ -136,7 +137,8 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
                 media_keys = MediaKeys(backend, log=backend.notify)
                 app.installNativeEventFilter(media_keys)
                 app.aboutToQuit.connect(media_keys.release)
-                backend.set_media_keys(f"{len(media_keys.ids)} of 4 keys" if media_keys.ids else "taken by another program")
+                backend.media_keys = media_keys
+                backend.set_media_keys(media_keys.describe())
             except Exception as e:
                 print(f"bitcomposer-player: media keys unavailable: {e}", file=sys.stderr)
     if screenshot:
@@ -167,9 +169,14 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
                                  "startMaster": "mix" in open_panels, "still": bool(screenshot),
                                  "startTab": start_tab,
                                  "startHidden": bool(minimized and not screenshot)})
+    # The QML errors go to stderr as they come, which the Windows build's exe does not have: the first is kept to say.
+    qml_errors = []
+    engine.warnings.connect(lambda found: qml_errors.extend(e.toString() for e in found))
     engine.load(QUrl.fromLocalFile(str(HERE / "qml" / "Main.qml")))
     if not engine.rootObjects():
-        print("bitcomposer-player: the window failed to load (see the QML errors above)", file=sys.stderr)
+        from .window import PUT_BACK, say_failure
+        said = f" ({qml_errors[0]})" if qml_errors else ""
+        say_failure(f"the window failed to load{said}: {PUT_BACK} puts its files back")
         return 1
     window = engine.rootObjects()[0]
 

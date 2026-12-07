@@ -264,6 +264,188 @@ class InstallerScript(unittest.TestCase):
         self.assertEqual(self.line("UninstallDisplayName="), "UninstallDisplayName=bitComposer")
 
 
+class WaveOutStall(unittest.TestCase):
+    """A buffer Windows' output is never given back (an audio engine that stopped taking audio) ends the write after
+    STALL_WAITS polls, about 2 s, so the engine can say the output stopped: it was waited for for ever, with "Playing"
+    on and the time frozen. And waveOutOpen's commonest refusals are said in words. winmm is WaveOutTimer's stand-in."""
+
+    def filled(self):
+        """An open output whose ring of buffers is full: the next write waits for its first buffer to come back."""
+        from bitcomposer.player import audio
+        out = WaveOutTimer.output(self, WaveOutTimer.Winmm())
+        for _ in range(audio.WaveOutOutput.BUFFERS):
+            self.assertTrue(out.write(bytes(64)))
+        return out
+
+    def test_a_buffer_never_given_back_ends_the_write_after_the_limit(self):
+        import types
+        from bitcomposer.player import audio
+        out, polls = self.filled(), []
+        with unittest.mock.patch.object(audio, "time", types.SimpleNamespace(sleep=polls.append)):
+            self.assertFalse(out.write(bytes(64)))
+        self.assertEqual(len(polls), audio.WaveOutOutput.STALL_WAITS)           # counted in waits, not by the clock
+        self.assertEqual(set(polls), {audio.WaveOutOutput.POLL})
+        self.assertEqual((audio.WaveOutOutput.STALL_WAITS, audio.WaveOutOutput.POLL), (1000, 0.002))   # about 2 s
+
+    def test_a_buffer_given_back_on_the_last_poll_is_written_again(self):
+        import types
+        from bitcomposer.player import audio
+        out, polls = self.filled(), []
+
+        def poll(seconds):
+            polls.append(seconds)
+            if len(polls) == audio.WaveOutOutput.STALL_WAITS:                    # the device gives the buffer back
+                out.headers[0].dwFlags |= audio.WaveOutOutput.WHDR_DONE
+        data = bytes(range(64))
+        with unittest.mock.patch.object(audio, "time", types.SimpleNamespace(sleep=poll)):
+            self.assertTrue(out.write(data))
+        self.assertEqual(len(polls), audio.WaveOutOutput.STALL_WAITS)
+        self.assertEqual(out.buffers[0].raw, data)                               # written into the buffer it waited for
+        self.assertEqual(out.headers[0].dwFlags, 0)
+
+    def test_waveoutopen_s_refusals_are_said_in_words(self):
+        from bitcomposer.player import audio
+        for rc, said in ((2, "no sound device (2)"), (4, "the sound device is in use (4)"),
+                         (6, "the Windows audio service is not running (6)"), (11, "waveOutOpen failed (11)")):
+            out = WaveOutTimer.output(self, WaveOutTimer.Winmm(opens=rc))
+            with self.assertRaises(audio.OutputUnavailable) as cm:
+                out.open()
+            self.assertEqual(str(cm.exception), said)
+
+    class Stuck:
+        """winmm with an audio engine that takes no audio: no buffer comes back, and waveOutReset blocks until `go` is
+        set, as Windows' calls did with its audio engine suspended. Each call is kept by name, with the thread that made
+        it (and nothing of its arguments, which would keep them alive)."""
+
+        def __init__(self):
+            import threading
+            self.go, self.calls = threading.Event(), []
+
+        def waveOutOpen(self, handle, *a):
+            import threading
+            self.calls.append(("waveOutOpen", threading.get_ident()))
+            handle._obj.value = 1                                        # the device's handle
+            return 0
+
+        def waveOutReset(self, hwo):
+            import threading
+            self.calls.append(("waveOutReset", threading.get_ident()))
+            self.go.wait(10)
+            return 0
+
+        def __getattr__(self, name):
+            import threading
+
+            def call(*a):
+                self.calls.append((name, threading.get_ident()))
+                return 0
+            return call
+
+        def made(self, name):
+            return [c for c in self.calls if c[0] == name]
+
+    def test_after_a_stall_the_close_does_not_wait_for_the_device(self):
+        """The engine closes the output on the window's thread, and after a stall the device's calls block until the
+        audio engine takes audio again: the window hung, "Not Responding", for as long as it was suspended. A stalled
+        output is given back on a thread of its own, which holds the headers and buffers until the reset and the
+        unprepares have returned (winmm may still read them) and ends the timer once."""
+        import gc
+        import threading
+        import types
+        import weakref
+        from bitcomposer.player import audio
+        w = self.Stuck()
+        out = WaveOutTimer.output(self, w)
+        out.open()
+        for _ in range(audio.WaveOutOutput.BUFFERS):
+            self.assertTrue(out.write(bytes(64)))
+        with unittest.mock.patch.object(audio, "time", types.SimpleNamespace(sleep=lambda s: None)):
+            self.assertFalse(out.write(bytes(64)))
+        self.assertTrue(out.stalled)
+        held = [weakref.ref(x) for x in out.headers + out.buffers]
+        self.assertEqual(len(held), 2 * audio.WaveOutOutput.BUFFERS)
+        start = time.monotonic()
+        out.close()
+        self.assertLess(time.monotonic() - start, 0.5)                    # back at once, the reset still blocked
+        end = time.monotonic() + 5
+        while not w.made("waveOutReset") and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertNotEqual(w.made("waveOutReset")[0][1], threading.get_ident())
+        gc.collect()
+        self.assertTrue(all(r() is not None for r in held))              # held while winmm may read them
+        self.assertEqual((w.made("waveOutUnprepareHeader"), w.made("timeEndPeriod")), ([], []))
+        self.assertEqual((out.headers, out.buffers, bool(out.hwo), out.stalled), ([], [], False, False))
+        out.close()                                                      # closed again (the engine may): nothing more
+        w.go.set()
+        end = time.monotonic() + 5
+        while any(r() is not None for r in held) and time.monotonic() < end:
+            time.sleep(0.01)
+            gc.collect()
+        self.assertTrue(all(r() is None for r in held))                  # let go once the device is given back
+        self.assertEqual(len(w.made("waveOutUnprepareHeader")), audio.WaveOutOutput.BUFFERS)
+        self.assertEqual(len(w.made("waveOutClose")), 1)
+        self.assertEqual(len(w.made("timeEndPeriod")), 1)
+        self.assertEqual(len(w.made("waveOutReset")), 1)
+
+
+class StartFailures(unittest.TestCase):
+    """A start that fails says why: on the console it was started from, or in a message box where there is none. The
+    Windows build's exe is a windowed program, whose stderr is None: a missing DLL, a Qt that did not load or a window
+    that did not load went to a console that was not there, and a double-click did nothing at all. user32 is a
+    stand-in, so this runs anywhere."""
+
+    class User32:
+        def __init__(self):
+            self.boxes = []
+
+        def MessageBoxW(self, owner, text, title, flags):
+            self.boxes.append((owner, text, title, flags))
+            return 1                                                     # IDOK
+
+    def windll(self, **dlls):
+        import types
+        return unittest.mock.patch("ctypes.windll", types.SimpleNamespace(**dlls), create=True)
+
+    def test_with_no_console_the_reason_is_a_message_box(self):
+        import io
+        from bitcomposer.player import window
+        user32 = self.User32()
+        with self.windll(user32=user32), unittest.mock.patch.object(sys, "stderr", None):
+            window.say_failure("libopenmpt.dll is missing")
+        self.assertEqual(user32.boxes, [(None, "bitComposer could not start.\n\nlibopenmpt.dll is missing", "bitComposer",
+                                         window.MB_ICONERROR)])
+        self.assertEqual(window.MB_ICONERROR, 0x10)
+        # A stand-in put in stderr's place is no console either: the stderr the program started with says so.
+        with self.windll(user32=user32), unittest.mock.patch.object(sys, "stderr", io.StringIO()) as err, \
+                unittest.mock.patch.object(sys, "__stderr__", None):
+            window.say_failure("libopenmpt.dll is missing")
+        self.assertEqual((len(user32.boxes), err.getvalue()), (2, ""))
+        # With a console it is printed there, as it was, and no box opens.
+        with self.windll(user32=user32), unittest.mock.patch.object(sys, "stderr", io.StringIO()) as err:
+            window.say_failure("libopenmpt.dll is missing")
+        self.assertEqual((len(user32.boxes), err.getvalue()), (2, "libopenmpt.dll is missing\n"))
+        # No console and no user32 (not Windows): nowhere to say it, and nothing raised.
+        with self.windll(), unittest.mock.patch.object(sys, "stderr", None):
+            window.say_failure("libopenmpt.dll is missing")
+
+    def test_a_missing_library_and_a_qt_that_does_not_load_go_through_it(self):
+        from bitcomposer.player import window
+        said = []
+        with unittest.mock.patch.object(window, "say_failure", said.append):
+            def missing():
+                raise LibraryMissing("libopenmpt.dll is missing: it ships with the release zip and installer")
+            with unittest.mock.patch.object(window, "openmpt_lib", missing):
+                self.assertEqual(window.main([]), 1)
+            # Qt is asked for before run() starts: app.py loads it only inside run(), where its ImportError went past.
+            with unittest.mock.patch.object(window, "openmpt_lib", lambda: None), \
+                    unittest.mock.patch.dict(sys.modules, {"PySide6": None}):
+                self.assertEqual(window.main([]), 1)
+        self.assertEqual(said[0], "libopenmpt.dll is missing: it ships with the release zip and installer")
+        self.assertTrue(said[1].startswith(window.QT_HINT + " ("), said[1])
+        self.assertEqual(len(said), 2)
+        self.assertIn("pipx install --force bitcomposer puts it back", window.QT_HINT)    # not the Windows build: pipx's
+
+
 class EngineHeadless(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -763,6 +945,33 @@ class EngineHeadless(unittest.TestCase):
         self.assertIn("the sound output stopped working (paplay)", p.last_error)
         self.assertEqual(said, [f"[AUDIO] {p.last_error}"])
 
+    def test_a_windows_output_that_stops_taking_audio_stops_playback_and_says_so(self):
+        """waveOut's write gives up on a buffer the device never gives back (audio.WaveOutOutput.STALL_WAITS) and returns
+        False, which is the engine's "the sound output stopped working": "Playing" stayed on with the time frozen. And the
+        window's thread makes no call to the device after the stall: its close went to the device, which blocks until
+        the audio engine takes audio again, and the window hung. winmm is WaveOutStall's stand-in, whose reset blocks,
+        and the limit is cut to a few polls to keep the test short."""
+        import threading
+        from bitcomposer.player import audio
+        p, said, w = self.p, [], WaveOutStall.Stuck()
+        p.on_log = said.append
+        out = WaveOutTimer.output(self, w)
+        p.scan()
+        try:
+            with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out), \
+                    unittest.mock.patch.object(audio.WaveOutOutput, "STALL_WAITS", 5):
+                p.play(1)
+                self.assertTrue(self.pump(3.0, until=lambda: p.status == "Stopped"))
+            self.assertEqual(p.current_index, 1)
+            self.assertEqual(p.last_error, "the sound output stopped working; playback stopped")
+            self.assertEqual(said, [f"[AUDIO] {p.last_error}"])
+            self.assertEqual(out.headers, [])                            # closed
+            here = threading.get_ident()                                 # the window's thread, in this test
+            self.assertEqual(sorted({name for name, thread in w.calls if thread == here}), ["timeBeginPeriod", "waveOutOpen"])
+            self.assertFalse(w.go.is_set())
+        finally:
+            w.go.set()
+
     def test_a_stop_joins_the_decode_thread_before_closing_its_output(self):
         """Stop, pause, seek and next stop the decode thread first and then close its output: closed under the
         running thread, the output met a write after it was closed (an AttributeError on Linux; on Windows waveOut
@@ -870,6 +1079,52 @@ class SettingsFolder(unittest.TestCase):
             self.assertEqual(engine.state_file(), Path.home() / "bitComposer" / "player.json")
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": os.path.join(os.sep, "cfg")}), mock.patch.object(sys, "platform", "linux"):
             self.assertEqual(engine.state_file(), Path(os.sep, "cfg", "bitcomposer", "player.json"))
+
+    def test_the_default_music_folder_on_windows_is_the_one_windows_knows(self):
+        """On Windows the default music folder is in the Music folder Windows knows (SHGetKnownFolderPath), wherever the
+        user put it, on another drive or in OneDrive, which the home folder's Music missed. Where Windows does not say,
+        it is the home folder's, as before. shell32 and ole32 are stand-ins, so this runs anywhere."""
+        import ctypes
+        import types
+        from pathlib import Path
+        from unittest import mock
+
+        class Shell32:
+            def __init__(self, path):
+                self.rc, self.asked, self.text = 0, [], ctypes.create_unicode_buffer(path)
+
+            def SHGetKnownFolderPath(self, guid, flags, token, found):
+                self.asked.append((bytes(guid._obj), flags, token))
+                found._obj.value = ctypes.addressof(self.text)           # the string Windows gives, for the caller to free
+                return self.rc
+
+        class Ole32:
+            def __init__(self):
+                self.freed = []
+
+            def CoTaskMemFree(self, pointer):
+                self.freed.append(pointer.value)
+
+        # FOLDERID_Music, {4BD8D571-6D19-48D3-BE97-422220080E43}, as a GUID lies in memory: the first three fields little-endian.
+        music_id = bytes.fromhex("71D5D84B" "196D" "D348" "BE97422220080E43")
+        with tempfile.TemporaryDirectory() as t:
+            moved, home = Path(t, "OneDrive", "Music"), Path(t, "home")
+            moved.mkdir(parents=True)
+            (home / "Music").mkdir(parents=True)
+            env = {k: v for k, v in os.environ.items() if k != "BITCOMPOSER_MUSIC_DIR"}
+            env["HOME"] = str(home)
+            shell32, ole32 = Shell32(str(moved)), Ole32()
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "platform", "win32"), \
+                    mock.patch.object(ctypes, "windll", types.SimpleNamespace(shell32=shell32, ole32=ole32), create=True):
+                self.assertEqual(engine.default_music_dir(), moved / "bitComposer")
+                self.assertEqual(shell32.asked, [(music_id, 0, None)])
+                self.assertEqual(ole32.freed, [ctypes.addressof(shell32.text)])
+                shell32.rc = -2147467259                                  # E_FAIL: the home folder's, and the string still freed
+                self.assertEqual(engine.default_music_dir(), home / "Music" / "bitComposer")
+                self.assertEqual(len(ole32.freed), 2)
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "platform", "win32"), \
+                    mock.patch.object(ctypes, "windll", types.SimpleNamespace(), create=True):     # no shell32 to ask
+                self.assertEqual(engine.default_music_dir(), home / "Music" / "bitComposer")
 
 
 class UpdateCheck(unittest.TestCase):
@@ -1344,6 +1599,88 @@ def _click(test, win, item):
     QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, spot)
 
 
+@unittest.skipUnless(_have_qt(), "needs PySide6")
+class MediaKeysOnWindows(unittest.TestCase):
+    """Windows' media keys (mediakeys_win) are held only while a song is playing or paused, and given back on STOP:
+    held for as long as the player ran, stopped or in the tray, they were taken from every other program. A key another
+    program holds is said once a session. user32 is a stand-in, so this runs anywhere."""
+
+    class User32:
+        def __init__(self, taken=()):
+            self.held, self.taken, self.calls = set(), set(taken), []
+
+        def RegisterHotKey(self, window, hid, modifiers, vk):
+            self.calls.append(("register", hid))
+            if vk in self.taken or hid in self.held:
+                return 0
+            self.held.add(hid)
+            return 1
+
+        def UnregisterHotKey(self, window, hid):
+            self.calls.append(("unregister", hid))
+            self.held.discard(hid)
+            return 1
+
+    def keys(self, user32, said, backend=None):
+        import types
+        from bitcomposer.player import mediakeys_win
+        with unittest.mock.patch.object(mediakeys_win.ctypes, "windll", types.SimpleNamespace(user32=user32), create=True):
+            return mediakeys_win.MediaKeys(backend, log=said.append)
+
+    def test_held_while_a_song_is_playing_or_paused_and_given_back_on_stop(self):
+        from bitcomposer.player.mediakeys_win import KEYS
+        user32, said = self.User32(), []
+        keys = self.keys(user32, said)
+        self.assertEqual(user32.held, set())                            # a player that starts holds nothing
+        self.assertEqual(keys.describe(), "held while a song is playing or paused")
+        keys.follow("Playing")
+        self.assertEqual(user32.held, set(KEYS))
+        self.assertEqual(keys.describe(), "4 of 4 keys, held while a song is playing or paused")
+        keys.follow("Paused")
+        keys.follow("Playing")
+        self.assertEqual(sum(c[0] == "register" for c in user32.calls), 4)   # held once, not asked for again
+        keys.follow("Stopped")
+        self.assertEqual((user32.held, keys.ids), (set(), []))
+        keys.follow("Stopped")
+        self.assertEqual(sum(c[0] == "unregister" for c in user32.calls), 4)  # given back once
+        keys.follow("Paused")
+        self.assertEqual(user32.held, set(KEYS))
+        keys.release()                                                  # at quit
+        self.assertEqual(user32.held, set())
+        self.assertEqual(said, [])
+
+    def test_a_key_is_heard_only_while_held(self):
+        import ctypes
+        from ctypes import wintypes
+        from bitcomposer.player import mediakeys_win
+        pressed = []
+        backend = unittest.mock.Mock(playPause=lambda: pressed.append("playPause"))
+        keys = self.keys(self.User32(), [], backend=backend)
+        msg = wintypes.MSG(message=mediakeys_win.WM_HOTKEY, wParam=0xB17)      # play/pause
+        keys.follow("Playing")
+        self.assertEqual(keys.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg)), (True, 0))
+        keys.follow("Stopped")
+        self.assertEqual(keys.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg)), (False, 0))
+        self.assertEqual(pressed, ["playPause"])
+
+    def test_a_key_another_program_holds_is_said_once_a_session(self):
+        user32, said = self.User32(taken={0xB3}), []                     # play/pause, as another player holds it
+        keys = self.keys(user32, said)
+        for _ in range(3):
+            keys.follow("Playing")
+            keys.follow("Stopped")
+        self.assertEqual(said, ["[KEYS] playPause: taken by another program"])
+        keys.follow("Playing")
+        self.assertEqual(keys.describe(), "3 of 4 keys, held while a song is playing or paused")
+        user32, said = self.User32(taken={0xB3, 0xB0, 0xB1, 0xB2}), []
+        keys = self.keys(user32, said)
+        keys.follow("Playing")
+        self.assertEqual(keys.describe(), "taken by another program")
+        keys.follow("Stopped")
+        keys.follow("Playing")
+        self.assertEqual(len(said), 4)
+
+
 @unittest.skipUnless(_have_openmpt() and _have_qt(), "needs libopenmpt and PySide6")
 class WindowHeadless(unittest.TestCase):
     """The Qt face offscreen: the bridge the QML binds to, driven the way
@@ -1436,6 +1773,31 @@ class WindowHeadless(unittest.TestCase):
             self.assertFalse(json.load(fh)["level"])
         b.setLevel(True)
         self.assertTrue(b.state["level"])
+
+    def test_the_windows_media_keys_follow_what_is_playing(self):
+        """On Windows the media keys are held while a song is playing or paused and given back on STOP, as the window
+        follows the player (Backend._refresh), and SET says which; a next song does not let them go between. user32 is
+        a stand-in."""
+        b, user32 = self.b, MediaKeysOnWindows.User32()
+        keys = MediaKeysOnWindows.keys(self, user32, said=[], backend=b)
+        from bitcomposer.player.mediakeys_win import KEYS
+        b.media_keys = keys
+        b.set_media_keys(keys.describe())                               # as app.py does
+        self.assertEqual(b.mediaKeys, "held while a song is playing or paused")
+        b.playIndex(1)
+        self.assertTrue(self.pump(2, lambda: user32.held == set(KEYS)))
+        self.assertEqual(b.mediaKeys, "4 of 4 keys, held while a song is playing or paused")
+        b.next()                                                        # stopped and started again in one turn
+        self.assertTrue(self.pump(2, lambda: b.state["status"] == "Playing" and b.state["currentIndex"] == 0))
+        self.pump(0.2)
+        self.assertNotIn("unregister", [c[0] for c in user32.calls])
+        b.playPause()
+        self.assertTrue(self.pump(2, lambda: b.state["status"] == "Paused"))
+        self.assertEqual(user32.held, set(KEYS))                        # paused: still held
+        b.stop()
+        self.assertTrue(self.pump(2, lambda: not user32.held))
+        self.assertEqual(b.mediaKeys, "held while a song is playing or paused")
+        self.assertEqual(sum(c[0] == "register" for c in user32.calls), 4)
 
     def test_window_loads_and_fits(self):
         from pathlib import Path

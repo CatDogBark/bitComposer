@@ -367,7 +367,19 @@ def compose_written_from_args(args, seed, index: int = 0):
     return filepath, out["info"]
 
 
+NEVER_RAISE = {"replace", "backslashreplace", "namereplace", "xmlcharrefreplace", "ignore"}   # error handlers that write on
+
+
 def main():
+    # A character the output cannot show is shown as a ? in its place. Written to a file or a pipe on Windows the output
+    # is in the console's code page, and a song's path with a Greek or Japanese folder name in it raised
+    # UnicodeEncodeError after the song was written, so -n stopped at the first song. Any handler that can raise is
+    # replaced, not only "strict": the Windows build's redirected stdout has another (surrogateescape passes on only what
+    # a decoder escaped, and raises on a letter the code page lacks). One that cannot raise is left as it is: Python
+    # gives stderr backslash escapes, which say more than a ?.
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, "errors", None) not in NEVER_RAISE and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = build_parser()
     args = parser.parse_args()
     if not args.classic:                                  # said, not refused: the song is the one written without them
