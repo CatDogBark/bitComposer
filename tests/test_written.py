@@ -377,14 +377,11 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
                 else:
                     os.environ["BITCOMPOSER_DATA_DIR"] = old
 
-    def test_a_game_s_first_import_counts_the_library_with_its_samples_loudness(self):
-        """A game's first import into an empty data folder counts "your library" with the new pack's samples' loudness
-        known to the count, and a second import counts the same library. The count ran while the pack was still in its
-        stage folder (.import-<name>), which the list of packs skips: the songs were counted with no loudness at all,
-        and on Final Fantasy VI the count met a NaN and stopped, said only on the worker's standard output. Here
-        pack._make runs on a generated song's reading, with stand-ins for what needs the emulator: the reading, the
-        samples' decoding and the lead pass, whose failure becomes the import's note."""
-        import json
+    def _importer(self):
+        """pack._make on generated songs, in a data folder of the test's own, with stand-ins for what needs the emulator:
+        the reading (in this process, each file given the next of the readings handed in, a generated song's reading
+        by default), the samples' decoding (a tone each) and the lead pass (it fails: the import's note). Returns
+        (the generated song's reading, its snapshot's stand-in, the pack's stage folder, run(songs=None) -> the notes)."""
         import math
         from array import array
         from pathlib import Path
@@ -407,7 +404,7 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
         snap = SimpleNamespace(source="seed 5.spc", main_volume=(127, 127),
                                echo=SimpleNamespace(voices=0, writes=False, delay_ms=0, volume=(0, 0), feedback=0))
 
-        class Pool:                                             # the reading in this process: it is a stand-in
+        class Pool:
             def __init__(self, workers):
                 pass
 
@@ -428,15 +425,28 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
         def no_lead(*args, **kwargs):
             raise RuntimeError("no emulator here")
         stage = library.packs_dir() / (library.STAGE + "test_game")
-        songs = [Path(tmp.name) / "Test Game" / "seed 5.spc"]
 
-        def first_import():
-            notes = []
-            with mock.patch("multiprocessing.Pool", Pool), mock.patch.object(pack, "_read", lambda path: (reading, snap)), \
+        def run(songs=None):
+            songs = songs or [lambda: (reading, snap)]
+            given, notes = iter(songs), []
+            files = [Path(tmp.name) / "Test Game" / f"{i + 1:02d}.spc" for i in range(len(songs))]
+            with mock.patch("multiprocessing.Pool", Pool), mock.patch.object(pack, "_read", lambda path: next(given)()), \
                     mock.patch.object(pack, "build", lambda g, _decode, name, label=None: build(g, decode, name, label)), \
                     mock.patch.object(lead, "run", no_lead):
-                pack._make(songs, songs, stage, "test_game", 1, lambda *a: None, None, note=notes.append)
+                pack._make(files, files, stage, "test_game", 1, lambda *a: None, None, note=notes.append)
             return notes
+        return reading, snap, stage, run
+
+    def test_a_game_s_first_import_counts_the_library_with_its_samples_loudness(self):
+        """A game's first import into an empty data folder counts "your library" with the new pack's samples' loudness
+        known to the count, and a second import counts the same library. The count ran while the pack was still in its
+        stage folder (.import-<name>), which the list of packs skips: the songs were counted with no loudness at all,
+        and on Final Fantasy VI the count met a NaN and stopped, said only on the worker's standard output. Here
+        pack._make runs on a generated song's reading (_importer)."""
+        import json
+        from bitcomposer.packs import library
+        from bitcomposer.translate import rhythm
+        _, _, stage, first_import = self._importer()
         self.assertEqual(first_import(), ["the lead pass did not run: RuntimeError: no emulator here"])
         self.assertEqual(library.listing(), [])                 # the pack still in its stage folder
         self.assertTrue(vocabularies.library_path().is_file())
@@ -448,6 +458,36 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
         os.replace(stage, library.packs_dir() / "test_game")    # where the player's import puts it
         self.assertEqual(first_import(), ["the lead pass did not run: RuntimeError: no emulator here"])
         self.assertEqual(vocabularies.library_path().read_bytes(), counted)
+
+    def test_an_import_holds_one_song_at_a_time(self):
+        """An import counts each song as it is read and lets it go: no reading is held once the next is read. Every
+        reading had been kept to the end, only to be counted one at a time (7.6 GB for Final Fantasy VI's 82 songs).
+        The counts are those of gather over the whole set, and the game is the one most of the songs name."""
+        import copy
+        import gc
+        import json
+        from bitcomposer.translate import pack, reading as readings
+        reading, snap, stage, run = self._importer()
+        alive = []
+
+        def held():                                             # the readings of this test's songs alive in the process
+            gc.collect()
+            return sum(1 for o in gc.get_objects() if isinstance(o, readings.Reading) and o.id.startswith(reading.id + "-"))
+
+        def song(i, game):
+            def read():
+                alive.append(held())                            # before this song is read: the songs read before it
+                r = copy.copy(reading)
+                r.id, r.game = f"{reading.id}-{i}", game
+                return r, snap
+            return read
+        games = ["Test Quest", "Another Quest", "Test Quest"]
+        run([song(i, game) for i, game in enumerate(games)])
+        self.assertEqual(alive, [0, 0, 0])                      # it had been [0, 1, 2]
+        why = json.loads((stage / pack.WHY).read_text(encoding="utf-8"))
+        self.assertEqual((why["songs"], why["game"]), (3, "Test Quest"))
+        whole = pack.gather([copy.copy(reading) for _ in games], [snap] * 3)
+        self.assertEqual(why["why"], pack.why(whole, json.loads((stage / "pack.json").read_text(encoding="utf-8"))))
 
 
 class SustainedVoicesTests(unittest.TestCase):

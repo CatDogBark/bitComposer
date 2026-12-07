@@ -30,6 +30,7 @@ Nothing more: no habit the readings do not give straight, no classifier
 for categories stage 4's vocabulary is to replace."""
 import json
 import math
+import pickle
 import re
 import statistics
 import tempfile
@@ -87,41 +88,48 @@ def gather(readings, snaps) -> Gathered:
     """Count a game's readings (from reading.read) and their snapshots."""
     g = Gathered()
     for r, snap in zip(readings, snaps):
-        g.songs += 1
-        g.game = g.game or r.game
-        part = {x.voice: x.role for x in r.roles}
-        heard = set()
-        for p in r.song.notes:
-            role = part.get(p.voice)
-            if role is None or p.sample is None or role == R.DOUBLE:
-                continue
-            k = p.sample.key
-            g.uses[role][k] += 1
-            heard.add((role, k))
-            if p.note is not None:
-                g.envelopes[k][("adsr", p.note.adsr[0], p.note.adsr[1]) if p.note.adsr[0] & 0x80 else ("gain", p.note.gain)] += 1
-            if role == R.DRUMS and p.sample.piece == "other":
-                g.other[k] += 1
-            if role == R.DRUMS and p.length is not None:
-                g.held[k].append(p.length)
-            g.where.setdefault(k, (snap.source, p.sample.addr))
-            if p.sample.f0:
-                g.f0.setdefault(k, p.sample.f0)
-            if p.note is not None and p.note.pitch:
-                g.pitches[k][p.note.pitch] += 1
-        if r.grid:
-            g.tempos[next(name for top, name in TEMPOS if r.grid.bpm < top)] += 1
-        if r.key:
-            g.modes[r.key[1]] += 1
-        g.drumless += not any(x.role == R.DRUMS for x in r.roles)
-        for role, k in heard:
-            g.songs_in[role][k] += 1
-        e = snap.echo
-        main = max(abs(x) for x in snap.main_volume) or 1.0
-        on = bool(e.voices) and e.writes and e.delay_ms > 0 and max(abs(x) for x in e.volume) > 0
-        rows = e.delay_ms / 1000 / (60 / r.grid.bpm) * ROWS_PER_BEAT if (on and r.grid) else None
-        g.echo.append((on, rows, abs(e.feedback), max(abs(x) for x in e.volume) / main))
+        gather_song(g, r, snap)
     return g
+
+
+def gather_song(g: Gathered, r, snap) -> None:
+    """Count one song's reading and its snapshot into `g`, after the songs counted before it (gather's step). An import
+    counts each song as it is read and lets it go: it had kept every reading until the last was read, 7.6 GB for Final
+    Fantasy VI's 82 songs, only to count them here one at a time."""
+    g.songs += 1
+    g.game = g.game or r.game
+    part = {x.voice: x.role for x in r.roles}
+    heard = set()
+    for p in r.song.notes:
+        role = part.get(p.voice)
+        if role is None or p.sample is None or role == R.DOUBLE:
+            continue
+        k = p.sample.key
+        g.uses[role][k] += 1
+        heard.add((role, k))
+        if p.note is not None:
+            g.envelopes[k][("adsr", p.note.adsr[0], p.note.adsr[1]) if p.note.adsr[0] & 0x80 else ("gain", p.note.gain)] += 1
+        if role == R.DRUMS and p.sample.piece == "other":
+            g.other[k] += 1
+        if role == R.DRUMS and p.length is not None:
+            g.held[k].append(p.length)
+        g.where.setdefault(k, (snap.source, p.sample.addr))
+        if p.sample.f0:
+            g.f0.setdefault(k, p.sample.f0)
+        if p.note is not None and p.note.pitch:
+            g.pitches[k][p.note.pitch] += 1
+    if r.grid:
+        g.tempos[next(name for top, name in TEMPOS if r.grid.bpm < top)] += 1
+    if r.key:
+        g.modes[r.key[1]] += 1
+    g.drumless += not any(x.role == R.DRUMS for x in r.roles)
+    for role, k in heard:
+        g.songs_in[role][k] += 1
+    e = snap.echo
+    main = max(abs(x) for x in snap.main_volume) or 1.0
+    on = bool(e.voices) and e.writes and e.delay_ms > 0 and max(abs(x) for x in e.volume) > 0
+    rows = e.delay_ms / 1000 / (60 / r.grid.bpm) * ROWS_PER_BEAT if (on and r.grid) else None
+    g.echo.append((on, rows, abs(e.feedback), max(abs(x) for x in e.volume) / main))
 
 
 def pools(g: Gathered) -> dict:
@@ -473,6 +481,13 @@ def _read(path):
         return RuntimeError(f"{path}: {type(e).__name__}: {e}"), None
 
 
+def _read_packed(path) -> bytes:
+    """_read's answer pickled, as an import's pool of readers hands it back: the songs read wait for the import to
+    store and count them in turn, and the readers finish their first songs together. As objects one Final Fantasy VI
+    song takes about 90 MB, pickled 9.3 MB; the songs waiting as objects had held 1.2 GB with fifteen readers."""
+    return pickle.dumps(_read(path))
+
+
 # The stages of an import, in the order make() goes through them. A stage
 # that counts songs (the reading, the lead pass) says progress(done, total)
 # from nothing again; the others say only that they began.
@@ -507,28 +522,32 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
     from ..spc import brr, snes_chip
     if not files:
         raise ValueError("no SPC files to read")
-    readings, snaps = [], []
+    from . import store
+    g, games, db = Gathered(), Counter(), None
     stage(READING)
     if progress:
         progress(0, len(files))
+    # Each song is kept, counted and let go as it is read, in the order the files are given (imap's), so every count is
+    # the one the whole set read first gave. Every reading had been held until the end (one is about 90 MB as Python
+    # objects): the worker took 7.6 GB for Final Fantasy VI's 82 songs, nearly all of a 7 GB machine's memory. The
+    # songs read and not yet counted wait pickled (_read_packed).
     with Pool(workers or max(1, (os.cpu_count() or 2) - 1)) as pool:
-        for i, (r, snap) in enumerate(pool.imap(_read, [str(f) for f in files])):
+        for i, packed in enumerate(pool.imap(_read_packed, [str(f) for f in files])):
             if progress:
                 progress(i + 1, len(files))
+            r, snap = pickle.loads(packed)
             if isinstance(r, RuntimeError):
                 say(f"  skipped: {r}")
                 continue
-            readings.append(r)
-            snaps.append(snap)
-    if not readings:
+            db = db or store.connect()                      # the readings kept (phase 6): a vocabulary is fitted over them
+            if not store.known(db, r.id):
+                store.keep(db, r)
+            games[r.game] += 1
+            gather_song(g, r, snap)
+            del r, snap                                     # the last song too, not held through the stages after
+    if not g.songs:
         raise ValueError("no SPC file could be read")
-    from . import store
-    db = store.connect()                                    # the readings kept (phase 6): a vocabulary is fitted over them
-    for r in readings:
-        if not store.known(db, r.id):
-            store.keep(db, r)
-    game = Counter(r.game for r in readings).most_common(1)[0][0]
-    g = gather(readings, snaps)
+    game = games.most_common(1)[0][0]
     cache = {}
 
     def decode(key):
@@ -544,9 +563,9 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
     first = Path(paths[0])
     folder = first.name if first.is_dir() else first.stem if archives.is_archive(first) else first.parent.name
     data, wavs = build(g, decode, name or name_for(folder))
-    path = write(data, wavs, Path(out), why(g, data), len(readings), game=game)
+    path = write(data, wavs, Path(out), why(g, data), g.songs, game=game)
     v = data["voices"]
-    say(f"{path}: {len(readings)} songs read, {len(wavs)} samples; " +
+    say(f"{path}: {g.songs} songs read, {len(wavs)} samples; " +
         ", ".join(f"{pool} {len(set(ks))}" for pool, ks in v.items() if pool != "drums") +
         (f", kit: {', '.join(v['drums'])}" if "drums" in v else ""))
     if g.names:
