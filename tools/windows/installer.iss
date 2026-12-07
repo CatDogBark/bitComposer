@@ -86,10 +86,12 @@ Name: "{group}\bitComposer"; Filename: "{app}\bitComposer.exe"
 ; on an all-users install). cmd reads %USERPROFILE% when the shortcut is
 ; opened, so it is each user's own; Inno's {%USERPROFILE} would be the
 ; installing user's. Without a Music folder the profile folder does, and
-; the help shows either way. The command is quoted once more as a whole,
+; the help shows either way. The program's folder goes on the prompt's PATH,
+; so bitcomposer-cli runs by its name there, as it did when the prompt opened
+; in the program's folder. The command is quoted once more as a whole,
 ; because cmd /k takes off the first and the last quote of a line with more
 ; than two.
-Name: "{group}\bitComposer command line"; Filename: "{cmd}"; Parameters: "/k ""cd /d ""%USERPROFILE%\Music"" 2>nul || cd /d ""%USERPROFILE%"" & ""{app}\bitcomposer-cli.exe"" --help"""
+Name: "{group}\bitComposer command line"; Filename: "{cmd}"; Parameters: "/k ""set ""PATH={app};%PATH%"" & cd /d ""%USERPROFILE%\Music"" 2>nul || cd /d ""%USERPROFILE%"" & bitcomposer-cli --help"""
 Name: "{group}\Uninstall bitComposer"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\bitComposer"; Filename: "{app}\bitComposer.exe"; Tasks: desktopicon
 
