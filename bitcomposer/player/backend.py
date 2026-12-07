@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -67,6 +68,7 @@ class Backend(QObject):
     packImportRequested = Signal()
     packAddRequested = Signal()
     packExportRequested = Signal(str)
+    countingChanged = Signal()        # "your library" being counted again after songs were forgotten, or done
 
     def __init__(self, music_dir=None, quiet=False, output_kind=None):
         super().__init__()
@@ -119,6 +121,10 @@ class Backend(QObject):
         self._levels = []
         self._pending_add = ""
         self._pending_name = ""
+        # The songs kept from games no pack has any more (library.kept), and "your library" counted again in the
+        # worker after songs are forgotten: one count at a time, another after it where songs went meanwhile.
+        self._kept = []
+        self._counting = self._count_again = False
         self._previews = None
         self._can_import = None
         # What an import stopped by a quit or a crash left beside the packs. Only the player itself (app.py hands a
@@ -329,6 +335,12 @@ class Backend(QObject):
     # parsed several times) and build LIBRARY's panels anew, which also wiped a name being typed into RENAME.
     def _get_import_state(self): return dict(self._import_state, pendingAdd=self._pending_name)
     importState = Property("QVariantMap", _get_import_state, notify=importChanged)
+
+    def _get_kept(self): return self._kept
+    keptSongs = Property("QVariantList", _get_kept, notify=packsChanged)
+
+    def _get_counting(self): return self._counting
+    libraryCounting = Property(bool, _get_counting, notify=countingChanged)
 
     def _get_can_import(self):
         if self._can_import is None:
@@ -691,6 +703,10 @@ class Backend(QObject):
         if left_out and left_out != getattr(self, "_left_out", None):
             self._set_notice(f"a pack left out: {_short(left_out[0])}" + (f" (and {len(left_out) - 1} more)" if len(left_out) > 1 else ""))
         self._left_out = left_out
+        try:
+            self._kept = library.kept()
+        except (OSError, sqlite3.Error):                     # the readings unreadable: nothing to offer to forget
+            self._kept = []
         self.packsChanged.emit()
 
     def _pack_action(self, fn, done: str = ""):
@@ -795,6 +811,84 @@ class Backend(QObject):
     @Slot(str)
     def deletePack(self, name):
         self._pack_action(lambda: library.delete(name), f"deleted {name}")
+
+    @Slot(str)
+    def deletePackAndSongs(self, name):
+        """DELETE's YES, AND ITS SONGS: the pack, and the songs that are its own taken out of the readings
+        (library.delete); "your library" is then counted again in the worker, the window answering meanwhile."""
+        def delete():
+            gone, why = library.delete(name, songs=True, recount=False)
+            if why:
+                return f"deleted {name}, and kept its songs: {why}"
+            if not gone:
+                return f"deleted {name}; no song in your library was its own alone"
+            self._count_library()
+            return f"deleted {name} and its {gone} {'song' if gone == 1 else 'songs'}; counting your library again…"
+        self._forget_action(delete)
+
+    @Slot(str)
+    def forgetSongs(self, game):
+        """FORGET on a game no pack has any more: its songs kept by an earlier DELETE taken out of the readings, and
+        "your library" counted again as after a DELETE with its songs."""
+        def forget():
+            gone = library.forget_game(game, recount=False)
+            if not gone:
+                return f"no songs of {game or 'that game'} to forget"
+            self._count_library()
+            return f"forgot {gone} {'song' if gone == 1 else 'songs'} of {game or 'a game with no name'}; counting your library again…"
+        self._forget_action(forget)
+
+    def _forget_action(self, fn):
+        """Run a change that forgets songs, say what it did, and show the packs and the songs kept as they are now.
+        Not while an import runs: its worker is adding songs to the readings, and the pack it is making records them
+        only at its end, so a song it has just read could be taken for no pack's."""
+        if self._import is not None:
+            self._set_notice("an import is running: forget songs once it has ended")
+            return
+        try:
+            self._set_notice(fn())
+        except (PackError, OSError) as e:
+            self._set_notice(said(e))
+        except sqlite3.Error as e:
+            self._set_notice(f"the readings could not be changed: {e}")
+        self._load_packs()
+
+    def _count_library(self):
+        """Count "your library" again in the worker (library.count_library_apart), off the window's thread, and say in
+        the footer when it is done or why it failed; the WRITE screen's card is read again then (packsChanged). Asked
+        again while one runs, it counts once more after it, over the readings as they are by then."""
+        if self._counting:
+            self._count_again = True
+            return
+        self._counting = True
+        self.countingChanged.emit()
+
+        def done(error):
+            words = f"your library was not counted: {error}" if error else self._library_said()   # here: it reads the file
+            self._dispatch.call.emit(lambda: self._library_counted(words))
+        library.count_library_apart(done)
+
+    @staticmethod
+    def _library_said() -> str:
+        from .. import vocabularies
+        try:
+            source = vocabularies.source(vocabularies.LIBRARY)
+        except KeyError:
+            return "your library is empty: no song is left to count, and its vocabulary is gone"
+        except (OSError, ValueError) as e:
+            return f"your library was counted, but cannot be read: {said(e)}"
+        n, games = int(source.get("songs") or 0), len(source.get("games") or [])
+        return f"your library counted again: {n} {'song' if n == 1 else 'songs'} of {games} {'game' if games == 1 else 'games'}"
+
+    def _library_counted(self, words: str):
+        self._counting = False
+        if self._count_again:
+            self._count_again = False
+            self._count_library()
+        else:
+            self._set_notice(words)
+            self.countingChanged.emit()
+        self._load_packs()                    # the vocabularies read again: the WRITE screen's "your library" card
 
     @Slot(str, str)
     def renamePack(self, name, new):

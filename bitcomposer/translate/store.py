@@ -175,6 +175,25 @@ def _keep_features(db, sid: str, source: str, values: dict) -> None:
     db.commit()
 
 
+def forget(db, ids) -> int:
+    """Take songs out of the readings, by id: their row in `songs` and every row of theirs in a table that holds a song's
+    (any with a `song` column: the samples, voices, beats, chords, form and every source of features, the lead pass's
+    marks among them), so that no count over the readings finds them. The tables are found in the database rather
+    than listed, so that a table added later is not missed. Returns how many of the songs were kept."""
+    ids = list(dict.fromkeys(ids))
+    tables = [t for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+              if "song" in {c[1] for c in db.execute(f"PRAGMA table_info({t})")}]
+    gone = 0
+    for i in range(0, len(ids), 500):                      # under SQLite's limit on a statement's parameters (999 before 3.32)
+        some = ids[i:i + 500]
+        marks = ",".join("?" * len(some))
+        gone += db.execute(f"DELETE FROM songs WHERE id IN ({marks})", some).rowcount
+        for t in tables:
+            db.execute(f"DELETE FROM {t} WHERE song IN ({marks})", some)
+    db.commit()
+    return gone
+
+
 def features(db, songs, source: str = "soundtrack") -> dict:
     """The measures kept for these songs: name -> their values."""
     out = {}

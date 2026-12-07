@@ -558,5 +558,227 @@ class Library(unittest.TestCase):
         self.assertEqual(progress.read_text(), "stage unpacking the set\nerror no SPC files to read\n")
 
 
+
+def keep_song(db, sid: str, game: str) -> None:
+    """A song in the readings as a stand-in: a row of it in every table that holds a song's (no notes worth reading)."""
+    db.execute("INSERT INTO songs (id, file, game) VALUES (?,?,?)", (sid, f"{sid}.spc", game))
+    db.execute("INSERT INTO samples (song, idx, key) VALUES (?,?,?)", (sid, 0, "k"))
+    db.execute("INSERT INTO voices (song, voice, role) VALUES (?,?,?)", (sid, 0, "melody"))
+    db.execute("INSERT INTO beats VALUES (?,?,?)", (sid, b"", b""))
+    db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", (sid, 0.0, 1.0, 0, "maj", 1.0))
+    db.execute("INSERT INTO form (song, idx, label) VALUES (?,?,?)", (sid, 0, "A"))
+    for source in ("soundtrack", "lead", "render", "echo"):                  # the lead pass's marks too
+        db.execute("INSERT INTO features VALUES (?,?,?,?)", (sid, source, "x", 1.0))
+    db.commit()
+
+
+def imported(name: str, game: str | None, ids: list | None) -> Path:
+    """A pack as an import leaves it: make_pack's, its WHY file saying its game and, from 2.3.0, its songs' ids (None:
+    one imported before, with no record)."""
+    folder = library.packs_dir() / name
+    folder.mkdir(parents=True)
+    data = make_pack(folder)
+    data["name"] = name
+    (folder / library.PACK).write_text(json.dumps(data))
+    why = {"songs": len(ids or []), "game": game, "why": {}}
+    if ids is not None:
+        why[library.SONG_IDS] = ids
+    (folder / library.WHY).write_text(json.dumps(why))
+    return folder
+
+
+class Songs(unittest.TestCase):
+    """A deleted pack's songs (2.3.0): kept in the readings by default, forgotten with YES, AND ITS SONGS where they are
+    its own alone, and FORGET for those an earlier DELETE kept; "your library" counted again after."""
+
+    def setUp(self):
+        from bitcomposer.translate import store
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        old = os.environ.get("BITCOMPOSER_DATA_DIR")
+        os.environ["BITCOMPOSER_DATA_DIR"] = os.path.join(self.dir.name, "data")
+        self.addCleanup(lambda: os.environ.__setitem__("BITCOMPOSER_DATA_DIR", old) if old is not None
+                        else os.environ.pop("BITCOMPOSER_DATA_DIR", None))
+        for name in ("test_quest", "quest_two", "old_quest", "other_quest"):
+            self.addCleanup(packfile.unload, name)
+        self.db = store.connect()
+        self.addCleanup(self.db.close)
+        for sid in "abc":
+            keep_song(self.db, sid, "Test Quest")
+        keep_song(self.db, "x", "Other Quest")
+        self.counted = []
+        original = library.count_library
+        library.count_library = lambda say=None: self.counted.append(1)
+        self.addCleanup(setattr, library, "count_library", original)
+
+    def songs(self) -> list:
+        return sorted(sid for (sid,) in self.db.execute("SELECT id FROM songs"))
+
+    def rows_of(self, sid: str) -> int:
+        tables = [t for (t,) in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('meta', 'songs')")]
+        return sum(self.db.execute(f"SELECT count(*) FROM {t} WHERE song = ?", (sid,)).fetchone()[0] for t in tables)
+
+    def test_yes_keeps_the_songs_and_yes_and_its_songs_forgets_only_its_own(self):
+        """Two packs of one game's name, as round G's two imports of FFVI sets were both "Final Fantasy 6": each
+        records the songs it was made from. YES keeps every song (the default); YES, AND ITS SONGS forgets the pack's
+        own, a song the other pack records staying, and counts the library again."""
+        imported("test_quest", "Test Quest", ["a", "b"])
+        imported("quest_two", "Test Quest", ["b", "c"])
+        self.assertEqual(library.delete("quest_two"), (0, ""))
+        self.assertEqual(self.songs(), ["a", "b", "c", "x"])
+        self.assertEqual(self.counted, [])
+        self.assertEqual(library.kept(), [{"game": "Other Quest", "songs": 1}, {"game": "Test Quest", "songs": 1}])   # c: no pack's now
+        imported("quest_two", "Test Quest", ["b", "c"])
+        self.assertEqual(library.delete("test_quest", songs=True), (1, ""))     # a alone: b is quest_two's too
+        self.assertEqual(self.songs(), ["b", "c", "x"])
+        self.assertEqual((self.rows_of("a"), self.rows_of("b")), (0, 9))       # every table's rows of it, the features' every source
+        self.assertEqual(self.counted, [1])
+        self.assertFalse((library.packs_dir() / "test_quest").exists())
+        self.assertEqual(library.delete("quest_two", songs=True, recount=False), (2, ""))
+        self.assertEqual(self.songs(), ["x"])
+        self.assertEqual(self.counted, [1])                                    # the caller counts it (the player, in its worker)
+        with self.assertRaises(packfile.PackError):
+            library.delete("quest_two", songs=True)
+
+    def test_a_pack_imported_before_2_3_0_falls_back_to_its_game_where_no_other_pack_has_it(self):
+        imported("old_quest", "Test Quest", None)
+        imported("other_quest", "Other Quest", ["x"])
+        self.assertEqual(library.own_songs("old_quest"), (["a", "b", "c"], ""))
+        imported("quest_two", "Test Quest", ["c"])                             # another pack of its game: which are its own cannot be told
+        ids, why = library.own_songs("old_quest")
+        self.assertEqual(ids, [])
+        self.assertIn("cannot be told", why)
+        self.assertIn("quest_two", why)
+        self.assertEqual(library.own_songs("quest_two"), ([], ""))             # and old_quest stands for every song of its game
+        self.assertEqual(library.delete("old_quest", songs=True), (0, why))    # the pack goes, every song stays
+        self.assertFalse((library.packs_dir() / "old_quest").exists())
+        self.assertEqual(self.songs(), ["a", "b", "c", "x"])
+        self.assertEqual(self.counted, [])
+        library.add(self._made())                                            # a pack added, never imported here: no game, no record
+        gone, why = library.delete("test_quest", songs=True)
+        self.assertEqual(gone, 0)
+        self.assertIn("does not say which songs", why)
+        imported("old_quest", "Test Quest", None)
+        library.delete("quest_two")
+        self.assertEqual(library.delete("old_quest", songs=True), (3, ""))     # its game alone now: its songs, all three
+        self.assertEqual(self.songs(), ["x"])
+
+    def _made(self) -> Path:
+        src = Path(self.dir.name) / "made"
+        src.mkdir()
+        make_pack(src)
+        return src
+
+    def test_forget_takes_the_songs_a_delete_kept(self):
+        imported("test_quest", "Test Quest", ["a", "b", "c"])
+        self.assertEqual(library.kept(), [{"game": "Other Quest", "songs": 1}])
+        library.delete("test_quest")
+        self.assertEqual(library.kept(), [{"game": "Other Quest", "songs": 1}, {"game": "Test Quest", "songs": 3}])
+        self.assertEqual(library.forget_game("Test Quest"), 3)
+        self.assertEqual(self.songs(), ["x"])
+        self.assertEqual([self.rows_of(sid) for sid in "abc"], [0, 0, 0])
+        self.assertEqual(self.counted, [1])
+        self.assertEqual(library.kept(), [{"game": "Other Quest", "songs": 1}])
+        self.assertEqual(library.forget_game("Test Quest"), 0)                 # nothing left of it: nothing counted
+        self.assertEqual(self.counted, [1])
+        imported("old_quest", "Other Quest", None)                             # a pack imported before 2.3.0 stands for its game's songs
+        self.assertEqual(library.kept(), [])
+        self.assertEqual(library.forget_game("Other Quest", recount=False), 0)
+        self.assertEqual(self.songs(), ["x"])
+        keep_song(self.db, "y", "")                                             # a song whose tags name no game
+        self.assertEqual(library.kept(), [{"game": "", "songs": 1}])
+        self.assertEqual(library.forget_game("", recount=False), 1)
+        self.assertEqual(self.songs(), ["x"])
+
+    def test_no_readings_no_songs(self):
+        """A data folder with no readings has no songs to keep or forget, and asking makes none."""
+        from bitcomposer.translate import store
+        self.db.close()
+        os.remove(store.default_path())
+        imported("test_quest", "Test Quest", ["a"])
+        self.assertEqual((library.kept(), library.own_songs("test_quest"), library.forget_game("Test Quest")), ([], ([], ""), 0))
+        self.assertEqual(library.delete("test_quest", songs=True), (0, ""))
+        self.assertFalse(store.default_path().exists())
+
+    def test_forgetting_takes_a_song_from_every_table_that_holds_one(self):
+        """store.forget finds the tables that hold a song's rows in the database, so a table added later is not missed,
+        and takes ids in batches under SQLite's limit on a statement's parameters."""
+        from bitcomposer.translate import store
+        self.db.execute("CREATE TABLE later (song TEXT, what TEXT)")
+        self.db.execute("INSERT INTO later VALUES ('a', 'kept since')")
+        many = [f"s{i}" for i in range(1200)]
+        self.db.executemany("INSERT INTO songs (id, game) VALUES (?, 'Many')", [(i,) for i in many])
+        self.db.commit()
+        self.assertEqual(store.forget(self.db, ["a", "a", "gone"] + many), 1201)   # a once; "gone" was never kept
+        self.assertEqual(self.songs(), ["b", "c", "x"])
+        self.assertEqual(self.rows_of("a"), 0)
+        self.assertEqual(self.rows_of("b"), 9)
+
+    def test_the_library_is_counted_again_and_its_file_removed_when_no_song_is_left(self):
+        """After songs are forgotten the library's vocabulary is counted over what is left; where nothing is, its file
+        goes: refit_library returns None then, and the file left in place went on offering the songs."""
+        from bitcomposer import vocabularies
+        from bitcomposer.classic import compose_song
+        from bitcomposer.translate import harness, store
+        library.count_library = type(self).real_count
+        self.db.close()
+        os.remove(store.default_path())
+        db = store.connect()
+        self.addCleanup(db.close)
+        sids = []
+        for seed, game in ((5, "Test Quest"), (6, "Other Quest")):            # two songs read as a game's are
+            ctx = harness.load_generated(compose_song(seed=seed, pack="ffvi"), f"seed {seed}", game, seconds=40.0)
+            for table in ("songs", "samples", "voices", "beats", "chords", "form", "features"):
+                rows = ctx.db.execute(f"SELECT * FROM {table}").fetchall()
+                if rows:
+                    db.executemany(f"INSERT INTO {table} VALUES ({','.join('?' * len(rows[0]))})", rows)
+            db.commit()
+            sids.append(ctx.sid)
+        imported("test_quest", "Test Quest", [sids[0]])
+        self.assertEqual(library.count_library(), vocabularies.library_path())
+        self.assertEqual((vocabularies.songs("library"), vocabularies.source("library")["games"]), (2, ["Other Quest", "Test Quest"]))
+        self.assertEqual(library.delete("test_quest", songs=True), (1, ""))
+        self.assertEqual((vocabularies.songs("library"), vocabularies.source("library")["games"]), (1, ["Other Quest"]))
+        self.assertEqual(library.kept(), [{"game": "Other Quest", "songs": 1}])
+        self.assertEqual(library.forget_game("Other Quest"), 1)
+        self.assertFalse(vocabularies.library_path().exists())
+        self.assertNotIn("library", vocabularies.names())
+        self.assertIsNone(vocabularies.refit_library())                      # and nothing is written over no songs
+
+    real_count = staticmethod(library.count_library)
+
+    def test_the_count_runs_in_the_worker_and_says_why_it_failed(self):
+        """count_library_apart runs the import's worker for its last stage alone (`--count-library`), the window's
+        thread free, and says the worker's last line where it failed."""
+        from bitcomposer import vocabularies
+        from bitcomposer.spc.__main__ import main as spc_main
+        vocabularies.library_dir().mkdir(parents=True)
+        vocabularies.library_path().write_text("{}")                          # a count of songs since forgotten
+        self.db.execute("DELETE FROM songs")
+        self.db.commit()
+        said, done = [], threading.Event()
+        library.count_library_apart(lambda error: (said.append(error), done.set()))
+        self.assertTrue(done.wait(60))
+        self.assertEqual(said, [None])
+        self.assertFalse(vocabularies.library_path().exists())                 # no song left: no file
+        original = library.worker_command
+        library.worker_command = lambda args: [sys.executable, "-c", "import sys; sys.stderr.write('Traceback...\\nbitcomposer.spc: OSError: disk full\\n'); sys.exit(1)"]
+        self.addCleanup(setattr, library, "worker_command", original)
+        done.clear()
+        library.count_library_apart(lambda error: (said.append(error), done.set()))
+        self.assertTrue(done.wait(20))
+        self.assertEqual(said[-1], "OSError: disk full")
+        library.worker_command = lambda args: ["/no/such/program"]
+        done.clear()
+        library.count_library_apart(lambda error: (said.append(error), done.set()))
+        self.assertTrue(done.wait(20))
+        self.assertIn("/no/such/program", said[-1])
+        with self.assertRaises(SystemExit):                                    # files are still needed but for the count
+            import contextlib
+            import io
+            with contextlib.redirect_stderr(io.StringIO()):
+                spc_main([])
+
+
 if __name__ == "__main__":
     unittest.main()

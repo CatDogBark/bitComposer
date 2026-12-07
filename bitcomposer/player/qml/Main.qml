@@ -190,6 +190,7 @@ ApplicationWindow {
     property string packVoicePart: ""
     property string packConfirm: ""
     property string packRenaming: ""
+    property string keptConfirm: ""                 // "kept:" and the game whose kept songs FORGET is asking about (a game may have no name)
     readonly property bool importBusy: !!backend.importState.busy
     // An import's stage with nothing to count (unpacking, the vocabularies):
     // its bar steps a cell a second, as an update's does.
@@ -1831,8 +1832,17 @@ ApplicationWindow {
                                     }
                                     PButton { objectName: "delete:" + packItem.p.name; small: true; visible: root.packConfirm !== packItem.p.name; text: "DELETE"; onClicked: { root.packConfirm = packItem.p.name; root.packRenaming = "" } }
                                     PxLabel { visible: root.packConfirm === packItem.p.name; text: "DELETE IT?"; color: root.accentPink; topPadding: Math.round(6 * root.ui) }
-                                    PButton { small: true; visible: root.packConfirm === packItem.p.name; text: "YES"; hot: true; onClicked: { var n = packItem.p.name; root.packConfirm = ""; if (root.packOpen === n) root.packOpen = ""; backend.deletePack(n) } }
+                                    PButton { objectName: "deleteYes:" + packItem.p.name; small: true; visible: root.packConfirm === packItem.p.name; text: "YES"; hot: true; onClicked: { var n = packItem.p.name; root.packConfirm = ""; if (root.packOpen === n) root.packOpen = ""; backend.deletePack(n) } }
+                                    // Not lit as YES is: keeping the songs is the default. Dimmed while an import runs, whose worker is adding
+                                    // songs to the readings (the backend says so and deletes nothing).
+                                    PButton { objectName: "deleteSongs:" + packItem.p.name; small: true; visible: root.packConfirm === packItem.p.name; text: "YES, AND ITS SONGS"; enabledLook: !root.importBusy; onClicked: { var n = packItem.p.name; if (!root.importBusy) { root.packConfirm = ""; if (root.packOpen === n) root.packOpen = "" } backend.deletePackAndSongs(n) } }
                                     PButton { small: true; visible: root.packConfirm === packItem.p.name; text: "NO"; onClicked: root.packConfirm = "" }
+                                }
+                                Body {
+                                    objectName: "deleteSays:" + packItem.p.name
+                                    visible: root.packConfirm === packItem.p.name
+                                    color: root.dimText; font.pixelSize: Math.round(10 * root.ui)
+                                    text: "YES deletes its sounds and keeps its songs in your library, which goes on counting them. YES, AND ITS SONGS forgets the songs it was made from too (all but those another of your games was made from) and counts your library again."
                                 }
                                 RowLayout {
                                     visible: root.packRenaming === packItem.p.name
@@ -1877,9 +1887,40 @@ ApplicationWindow {
                             width: parent.width
                             spacing: Math.round(12 * root.ui)
                             Text { text: "your library"; color: root.textColor; font.family: root.mono; font.bold: true; font.pixelSize: Math.round(13 * root.ui) }
-                            Text { Layout.fillWidth: true; text: (root.vocabularyOf("library") ? root.vocabularyOf("library").songs : 0) + " songs of every game together"; color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(10 * root.ui) }
+                            Text { objectName: "librarySongs"; Layout.fillWidth: true; text: (root.vocabularyOf("library") ? root.vocabularyOf("library").songs : 0) + " songs of every game together" + (backend.libraryCounting ? " · counting again…" : ""); color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(10 * root.ui) }
                             PxLabel { text: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? "■ VOCABULARY READY" : "VOCABULARY NEEDS 40"; color: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? root.accentGreen : root.dimText }
                             PButton { small: true; visible: !!root.vocabularyOf("library") && root.vocabularyOf("library").ready; text: root.settVocabulary === "library" ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "library"; onClicked: { root.settGenerator = "bitcomposer"; root.writeFrom("library"); root.tab = 1 } }
+                        }
+                    }
+
+                    // The songs a DELETE kept, from games no pack has any more: still in your library until forgotten.
+                    Panel {
+                        objectName: "keptSongs"
+                        Layout.fillWidth: true
+                        shadow: false
+                        visible: backend.keptSongs.length > 0
+                        pad: Math.round(12 * root.ui)
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: Math.round(8 * root.ui)
+                            PxLabel { text: "SONGS KEPT FROM DELETED GAMES" }
+                            Body { color: root.dimText; font.pixelSize: Math.round(10 * root.ui); text: "A game deleted with YES keeps its songs, and your library goes on counting them. FORGET takes a game's out of it, and your library is counted again." }
+                            Repeater {
+                                model: backend.keptSongs
+                                RowLayout {
+                                    id: keptRow
+                                    required property var modelData
+                                    readonly property string game: modelData.game
+                                    readonly property string key: "kept:" + modelData.game
+                                    Layout.fillWidth: true
+                                    spacing: Math.round(10 * root.ui)
+                                    Text { text: (keptRow.game || "a game with no name") + ": " + keptRow.modelData.songs + (keptRow.modelData.songs === 1 ? " song" : " songs"); color: root.textColor; font.family: root.mono; font.pixelSize: Math.round(12 * root.ui); elide: Text.ElideRight; Layout.fillWidth: true }
+                                    PButton { objectName: "forget:" + keptRow.game; small: true; visible: root.keptConfirm !== keptRow.key; text: "FORGET"; onClicked: root.keptConfirm = keptRow.key }
+                                    PxLabel { visible: root.keptConfirm === keptRow.key; text: "FORGET THEM?"; color: root.accentPink }   // a row centres it: no padding, as in a Flow
+                                    PButton { objectName: "forgetYes:" + keptRow.game; small: true; visible: root.keptConfirm === keptRow.key; text: "YES"; hot: !root.importBusy; enabledLook: !root.importBusy; onClicked: { var g = keptRow.game; if (!root.importBusy) root.keptConfirm = ""; backend.forgetSongs(g) } }
+                                    PButton { small: true; visible: root.keptConfirm === keptRow.key; text: "NO"; onClicked: root.keptConfirm = "" }
+                                }
+                            }
                         }
                     }
                 }
