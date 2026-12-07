@@ -769,7 +769,10 @@ class Backend(QObject):
         job, self._import = self._import, None
         self._import_state = {"busy": False, "done": 0, "total": 0, "name": "", "error": error or "", "stage": "", "step": 0, "steps": 0, "bar": -1.0}
         if name:
-            self._set_notice(f"imported {name}: {job.songs} songs read")
+            # What the import could not do (the lead pass, the vocabulary's count) is said beside it: the worker said it
+            # only on its standard output, which nothing reads, and a game's first import left "your library" uncounted
+            # without a word.
+            self._set_notice("; ".join([f"imported {name}: {job.songs} songs read", *job.notes]))
         else:
             self._set_notice(f"import stopped: {error}")
         self.importChanged.emit()

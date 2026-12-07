@@ -206,50 +206,129 @@ class WaveOutTimer(unittest.TestCase):
 
 class RunningMutex(unittest.TestCase):
     """On Windows the player holds a named mutex while it runs, and the uninstaller asks for it to be quit while the
-    mutex is there (installer.iss). kernel32 is a stand-in, so this runs anywhere."""
+    mutex is there (installer.iss). Its name carries the program's folder, and it is made in the session's namespace
+    and as Global\\, so an uninstaller in any session sees the player of its own folder and no other. kernel32 and
+    advapi32 are stand-ins, so this runs anywhere."""
+
+    EXE = r"C:\Users\tester\AppData\Local\Programs\bitComposer\bitComposer.exe"
+    FOLDER = r"C:\Users\tester\AppData\Local\Programs\bitComposer"
 
     class Kernel32:
-        def __init__(self, gives=42, fails=False):
-            self.calls, self.gives, self.fails = [], gives, fails
+        def __init__(self, gives=(41, 42), fails=False, long=None):
+            self.calls, self.gives, self.fails, self.long = [], list(gives), fails, long
 
-        def CreateMutexW(self, attributes, owned, name):
-            self.calls.append((attributes, owned, name))
+        def CreateMutexExW(self, attributes, name, flags, access):
+            self.calls.append((attributes, name, flags, access))
             if self.fails:
                 raise OSError("refused")
+            return self.gives.pop(0)
+
+        def GetLongPathNameW(self, short, out, size):
+            if self.long is None:
+                return 0                                             # failed: the path as it is
+            out.value = self.long
+            return len(self.long)
+
+    class Advapi32:
+        def __init__(self, gives=True):
+            self.asked, self.gives = [], gives
+
+        def ConvertStringSecurityDescriptorToSecurityDescriptorW(self, sddl, revision, descriptor, size):
+            self.asked.append((sddl, revision))
+            descriptor.value = 0x5D0
             return self.gives
 
     def setUp(self):
         from bitcomposer.player import app
         self.app = app
-        held = unittest.mock.patch.object(app, "_running_mutex", None)
-        held.start()
-        self.addCleanup(held.stop)
+        for p in (unittest.mock.patch.object(app, "_running_mutex", None),
+                  unittest.mock.patch.object(sys, "executable", self.EXE)):    # the Windows build's player
+            p.start()
+            self.addCleanup(p.stop)
 
     def on(self, platform):
         p = unittest.mock.patch.object(sys, "platform", platform)
         p.start()
         self.addCleanup(p.stop)
 
-    def test_created_once_on_windows_by_the_name_the_uninstaller_checks(self):
+    def test_created_once_on_windows_in_both_namespaces_by_the_folders_name(self):
+        self.on("win32")
+        k, a = self.Kernel32(), self.Advapi32()
+        self.assertEqual(self.app.hold_running_mutex(k, a), (41, 42))
+        self.assertEqual(self.app.hold_running_mutex(k, a), (41, 42))   # asked again: the handles it holds
+        name = self.app.running_mutex_name(self.FOLDER)
+        self.assertEqual([c[1:] for c in k.calls], [(name, 0, self.app.SYNCHRONIZE),             # the session's
+                                                    ("Global\\" + name, 0, self.app.SYNCHRONIZE)])  # every session's
+        self.assertNotIn("\\", name)
+
+    def test_anyone_may_wait_on_both_and_do_nothing_more(self):
+        self.on("win32")
+        k, a = self.Kernel32(), self.Advapi32()
+        self.app.hold_running_mutex(k, a)
+        self.assertEqual(a.asked, [("D:(A;;0x100000;;;WD)", 1)])     # Everyone (WD): SYNCHRONIZE, what Inno opens with
+        self.assertEqual(self.app.SYNCHRONIZE, 0x00100000)
+        first, second = (c[0] for c in k.calls)
+        self.assertIs(first, second)
+        self.assertEqual(first.contents.lpSecurityDescriptor, 0x5D0)
+        self.assertEqual(first.contents.bInheritHandle, 0)
+
+    def test_without_the_descriptor_both_are_made_with_windows_default(self):
         self.on("win32")
         k = self.Kernel32()
-        self.assertEqual(self.app.hold_running_mutex(k), 42)
-        self.assertEqual(self.app.hold_running_mutex(k), 42)         # asked again: the handle it holds
-        self.assertEqual(k.calls, [(None, False, self.app.RUNNING_MUTEX)])
-        self.assertNotIn("\\", self.app.RUNNING_MUTEX)               # the session's namespace, not Global\
+        self.assertEqual(self.app.hold_running_mutex(k, self.Advapi32(gives=False)), (41, 42))
+        self.assertEqual([c[0] for c in k.calls], [None, None])
+
+    def test_the_folder_is_named_in_long_names(self):
+        self.on("win32")
+        with unittest.mock.patch.object(sys, "executable", r"C:\Users\tester\AppData\Local\Programs\BITCOM~1\bitComposer.exe"):
+            k = self.Kernel32(long=self.FOLDER)
+            self.app.hold_running_mutex(k, self.Advapi32())
+        self.assertEqual(k.calls[0][1], self.app.running_mutex_name(self.FOLDER))
+
+    def test_the_same_folder_however_spelt_has_one_name(self):
+        name = self.app.running_mutex_name
+        one = name(r"C:\Program Files\bitComposer")
+        for spelt in (r"c:\program files\BITCOMPOSER", "C:/Program Files/bitComposer", "C:\\Program Files\\bitComposer\\",
+                      "C:/Program Files/bitComposer//"):
+            self.assertEqual(name(spelt), one, spelt)
+        # The folder installer.iss hashes for a per-user install of user "tester": the name the VM round looks for.
+        self.assertEqual(name(self.FOLDER), "bitComposer-player-running-"
+                         "b66a39c5a6e7b1f377ac557c97e27d3cd825594fd76a17db3b9e90f6525db186")
+        # Hashed as UTF-16LE: Inno's own example, GetSHA256OfUnicodeString('Test') = 'e6fa3ca8...'.
+        import hashlib
+        self.assertEqual(hashlib.sha256("Test".encode("utf-16-le")).hexdigest(),
+                         "e6fa3ca87b1b641ab646d3b4933bba8d0970763f030b6578a60abdeae7366247")
+
+    def test_other_folders_have_other_names(self):
+        name = self.app.running_mutex_name
+        folders = [r"C:\Program Files\bitComposer", r"D:\Program Files\bitComposer", r"C:\Program Files\bitComposer2",
+                   r"C:\Users\ann\AppData\Local\Programs\bitComposer", r"C:\Users\bob\AppData\Local\Programs\bitComposer",
+                   r"C:\Users\tester\bc\zip\bitComposer"]
+        names = [name(f) for f in folders]
+        self.assertEqual(len(set(names)), len(folders))
+        for n in names:
+            self.assertTrue(n.startswith(self.app.RUNNING_MUTEX_PREFIX))
+            self.assertNotIn(",", n)                                   # Inno's CheckForMutexes splits its list at commas
+            self.assertLessEqual(len("Global\\" + n), 260)             # MAX_PATH, the longest name Windows takes
+        # Only A to Z are folded, as Inno's LowerCase folds them: a Greek user's folder keeps its own letters.
+        self.assertNotEqual(name(r"C:\Users\Ζωή\AppData\Local\Programs\bitComposer"),
+                            name(r"C:\Users\ΖΩΉ\AppData\Local\Programs\bitComposer"))
+        self.assertEqual(name(r"C:\Users\Ζωή\AppData\Local\Programs\bitComposer"),
+                         name(r"c:\users\Ζωή\appdata\local\programs\BITCOMPOSER"))
 
     def test_nothing_elsewhere(self):
         for platform in ("linux", "darwin"):
             self.on(platform)
             k = self.Kernel32()
-            self.assertIsNone(self.app.hold_running_mutex(k))
+            self.assertIsNone(self.app.hold_running_mutex(k, self.Advapi32()))
             self.assertEqual(k.calls, [])
 
     def test_a_failure_is_ignored(self):
         self.on("win32")
-        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(fails=True)))
-        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(gives=0)))     # NULL: CreateMutexW failed
-        self.assertEqual(self.app.hold_running_mutex(self.Kernel32()), 42)         # nothing held yet: asked again
+        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(fails=True), self.Advapi32()))
+        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(gives=(0, 0)), self.Advapi32()))   # NULL: both failed
+        self.assertEqual(self.app.hold_running_mutex(self.Kernel32(gives=(0, 42)), self.Advapi32()), (42,))  # Global\ alone
+        self.assertEqual(self.app.hold_running_mutex(self.Kernel32(), self.Advapi32()), (42,))     # held: not made again
 
 
 class InstallerScript(unittest.TestCase):
@@ -268,11 +347,22 @@ class InstallerScript(unittest.TestCase):
 
     def test_the_uninstaller_waits_for_the_player_by_its_mutex(self):
         from bitcomposer.player import app
-        self.assertIn(f"PlayerMutex = '{app.RUNNING_MUTEX}';", self.iss)
+        self.assertIn(f"PlayerMutexPrefix = '{app.RUNNING_MUTEX_PREFIX}';", self.iss)
         self.assertIn("function InitializeUninstall: Boolean;", self.iss)
-        self.assertIn("CheckForMutexes(PlayerMutex)", self.iss)
+        self.assertIn("CheckForMutexes(Mutex + ',Global\\' + Mutex)", self.iss)   # both namespaces
         self.assertIn("MB_RETRYCANCEL, IDCANCEL) = IDRETRY", self.iss)    # suppressed message boxes answer Cancel
         self.assertNotIn("AppMutex=", self.iss)                            # setup never checks: UPDATE would race it
+        self.assertNotIn("'bitComposer-player-running'", self.iss)        # the name before 2.3.0 blocks nothing
+
+    def test_the_uninstaller_names_its_folder_as_the_player_does(self):
+        # app.running_mutex_name's steps, in Inno's words: {app}, / to \, no trailing \, A to Z lowered, SHA-256 of
+        # the UTF-16 string. Inno runs only on Windows; the VM round checks the names meet.
+        body = self.iss.split("function PlayerMutexName: String;", 1)[1].split("end;", 1)[0]
+        steps = ["ExpandConstant('{app}')", "StringChangeEx(Folder, '/', '\\', True)",
+                 "LowerCase(RemoveBackslash(Folder))", "PlayerMutexPrefix + GetSHA256OfUnicodeString(Folder)"]
+        at = [body.find(s) for s in steps]
+        self.assertNotIn(-1, at, body)
+        self.assertEqual(at, sorted(at))
 
     def test_the_relaunch_the_entries_and_the_name(self):
         relaunch = self.line('Filename: "{app}\\bitComposer.exe"; Flags: nowait')
@@ -3024,7 +3114,7 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(Reading.reads, before)                            # 21 more on packsChanged: one a line
         self.assertEqual(_item(win, "importCount").property("text"), "20 of 20 songs")   # the progress still shows
         self.assertEqual(_item(win, "renameField:test_quest").property("text"), "half typed")
-        b._import = SimpleNamespace(songs=20)
+        b._import = SimpleNamespace(songs=20, notes=[])
         b._import_done("next_game", "")                                    # the import's end: the packs are read again
         self.pump(0.2)
         self.assertGreater(Reading.reads, before)
@@ -3032,6 +3122,28 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(warnings, [])
         win.close()
         del eng, win
+
+    def test_what_an_import_went_on_without_is_said_beside_its_end(self):
+        """A step the import went on without (here the library's count) is said in the footer beside "imported ...". A
+        game's first import left "your library" uncounted, and the window said only that the game was imported: the
+        worker said the rest on its standard output, which the player throws away."""
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer.packs import library
+        b, _ = self._a_game()
+        src = Path(self.tmp.name) / "made"
+        lines = ("stage reading the songs\nprogress 2 2\nstage counting the library's vocabulary\n"
+                 "note the vocabulary was not counted: ValueError: cannot convert float NaN to integer\n")
+
+        class Worker(library.Import):                                      # the worker's progress file, and its pack
+            def command(self):
+                return [sys.executable, "-c", f"import shutil, sys\nopen(sys.argv[2], 'a').write({lines!r})\n"
+                        f"shutil.copytree({str(src)!r}, sys.argv[1])", str(self.stage), str(self.progress)]
+        with mock.patch.object(library, "Import", Worker), mock.patch.object(library, "can_import", lambda: True):
+            b.import_from(str(src))
+            self.assertTrue(self.pump(20, lambda: not b.importState["busy"]))
+        self.assertEqual(b.notice, "imported made_spc: 2 songs read; the vocabulary was not counted: ValueError: cannot convert float NaN to integer")
+        self.assertIn("made_spc", [p["name"] for p in b.packs])
 
     def test_renaming_a_pack_keeps_what_used_it(self):
         """RENAME leaves WRITTEN FROM, PLAYED ON and SOUNDS on the pack under its new name. The packs change inside the

@@ -151,16 +151,17 @@ def listing() -> list[dict]:
     return out
 
 
-def refit_library(db=None, say=lambda *a: None) -> Path | None:
+def refit_library(db=None, say=lambda *a: None, also=()) -> Path | None:
     """The library vocabulary counted again over every song in the readings, all games together, with every imported
-    pack's samples' loudness known to the count; written to library_path(). None where the readings hold no song."""
+    pack's samples' loudness known to the count, and the pack folders' in `also` (an import's new pack, still in its
+    stage folder, which library.listing() skips); written to library_path(). None where the readings hold no song."""
     from ..packs import library
     from ..translate import packtables, rhythm, store
     db = db or store.connect()
     loud, strikes = {}, {}
-    for p in library.listing():
+    for folder in [Path(p["path"]).parent for p in library.listing()] + [Path(f) for f in also]:
         try:
-            t = rhythm.load_loudness(Path(p["path"]).parent)
+            t = rhythm.load_loudness(folder)
             loud.update(t)
             strikes.update(getattr(t, "strikes", {}) or {})
         except (OSError, ValueError):

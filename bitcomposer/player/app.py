@@ -25,10 +25,20 @@ APP_ID = "CatDogBark.bitComposer"
 # screenshot mode subtracts, since an offscreen screen has none.
 TASKBAR = 48
 # Held while the player runs on Windows: the uninstaller asks for the player
-# to be quit first while it is (tools/windows/installer.iss, PlayerMutex).
-# In the session's own namespace, not Global\, so a user's uninstaller sees
-# that user's player.
-RUNNING_MUTEX = "bitComposer-player-running"
+# to be quit first while it is (tools/windows/installer.iss, PlayerMutexName).
+# Its name carries the folder the player runs from (running_mutex_name), so a
+# player holds up the uninstall of its own folder and of no other: one user's
+# copy never blocks another user uninstalling theirs, nor the zip copy the
+# installed one. It is made in the session's namespace and again as Global\,
+# so that an uninstaller started from another session (a remote shell, a
+# deployment tool, another user removing an all-users install) sees it too;
+# the session's name stands where Global\ is refused.
+RUNNING_MUTEX_PREFIX = "bitComposer-player-running-"
+# Anyone may wait on it (SYNCHRONIZE) and do nothing more: that is all the
+# uninstaller's check asks, opening the name with SYNCHRONIZE. By default only
+# the user who made it may, and another user's uninstaller would not see it.
+ANYONE_MAY_WAIT = "D:(A;;0x100000;;;WD)"
+SYNCHRONIZE = 0x00100000
 _running_mutex = None
 
 
@@ -358,12 +368,62 @@ def _try_update(backend, path: str) -> None:
         backend.notify("--try-update is for an installed copy (the Windows build, or pipx)")
 
 
-def hold_running_mutex(kernel32=None):
-    """On Windows, create the named mutex the uninstaller looks for, once,
-    and keep its handle: Windows closes it when the player ends, however it
-    ends. Nothing elsewhere. A failure is ignored, since it only means the
-    uninstaller will not ask for the player to be quit; the player starts
-    either way. kernel32 is for the tests."""
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def running_mutex_name(folder: str) -> str:
+    """The running mutex's name for a program folder: RUNNING_MUTEX_PREFIX
+    and the SHA-256 of the folder's path. installer.iss works out the same
+    name from {app} (PlayerMutexName), so both spell the path alike first:
+    backslashes, none at the end, A to Z in lower case and no other letter
+    (Inno's LowerCase changes those alone), hashed as UTF-16LE, as Inno's
+    GetSHA256OfUnicodeString hashes a string. The same folder written in
+    another case, with / or with a trailing backslash so has one name."""
+    import hashlib
+    key = folder.replace("/", "\\").rstrip("\\").translate(_ASCII_LOWER)
+    return RUNNING_MUTEX_PREFIX + hashlib.sha256(key.encode("utf-16-le")).hexdigest()
+
+
+def _program_folder(kernel32) -> str:
+    """The folder this program runs from, bitComposer.exe's in the Windows
+    build, in long names: Windows gives a program's path in 8.3 short names
+    (C:\\PROGRA~1\\...) when it was started by them, and {app} is in long
+    ones. As it is when they cannot be had."""
+    import ctypes
+    import ntpath
+    folder = ntpath.dirname(sys.executable)
+    full = ctypes.create_unicode_buffer(32768)
+    n = kernel32.GetLongPathNameW(folder, full, len(full))
+    return full.value if 0 < n < len(full) else folder
+
+
+def _anyone_may_wait(advapi32):
+    """Security attributes giving the mutex ANYONE_MAY_WAIT's rights, or
+    None (Windows' default, this user's alone) when they cannot be made.
+    The descriptor is never freed: it is small and made once a run."""
+    import ctypes
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("nLength", ctypes.c_uint32), ("lpSecurityDescriptor", ctypes.c_void_p),
+                    ("bInheritHandle", ctypes.c_int32)]
+
+    descriptor = ctypes.c_void_p()
+    # SDDL_REVISION_1; ctypes passes the descriptor by reference, as argtypes says.
+    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(ANYONE_MAY_WAIT, 1, descriptor, None):
+        return None
+    return ctypes.pointer(SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor.value, 0))
+
+
+def hold_running_mutex(kernel32=None, advapi32=None):
+    """On Windows, create the named mutexes the uninstaller looks for, the
+    session's and the Global\\ one, once, and keep their handles: Windows
+    closes them when the player ends, however it ends. Nothing elsewhere.
+    Each asks for SYNCHRONIZE alone, so that where the name is there already
+    (another user's player of the same all-users folder) the player opens it
+    and holds it as well, and the uninstaller sees it while either runs. A
+    failure is ignored, since it only means the uninstaller will not ask for
+    the player to be quit; the player starts either way. kernel32 and
+    advapi32 are for the tests."""
     global _running_mutex
     if _running_mutex is not None or sys.platform != "win32":
         return _running_mutex
@@ -371,10 +431,19 @@ def hold_running_mutex(kernel32=None):
         if kernel32 is None:
             import ctypes
             from ctypes import wintypes
-            kernel32 = ctypes.WinDLL("kernel32")    # its own copy, so the types set here reach no other caller
-            kernel32.CreateMutexW.restype = wintypes.HANDLE
-            kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
-        _running_mutex = kernel32.CreateMutexW(None, False, RUNNING_MUTEX) or None
+            kernel32 = ctypes.WinDLL("kernel32")    # its own copies, so the types set here reach no other caller
+            kernel32.CreateMutexExW.restype = wintypes.HANDLE
+            kernel32.CreateMutexExW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD)
+            kernel32.GetLongPathNameW.restype = wintypes.DWORD
+            kernel32.GetLongPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+            advapi32 = ctypes.WinDLL("advapi32")
+            convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+            convert.restype = wintypes.BOOL
+            convert.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+        name = running_mutex_name(_program_folder(kernel32))
+        attributes = _anyone_may_wait(advapi32)
+        made = [kernel32.CreateMutexExW(attributes, n, 0, SYNCHRONIZE) for n in (name, "Global\\" + name)]
+        _running_mutex = tuple(h for h in made if h) or None
     except Exception:
         pass
     return _running_mutex

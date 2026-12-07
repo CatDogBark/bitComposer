@@ -301,6 +301,27 @@ class Library(unittest.TestCase):
         from bitcomposer.translate import pack
         self.assertEqual([line[6:] for line in lines if line.startswith("stage ")], [s for s in pack.STAGES if s != pack.COUNTING_LIBRARY])
 
+    def test_a_step_the_worker_could_not_take_reaches_the_import(self):
+        """A step the worker went on without (the lead pass, the vocabulary's count) is a note line in its progress file,
+        one line whatever the error's words held, and the import keeps the notes in order for the window to say at its
+        end. The worker had said them only on its standard output, which the player throws away. Here the worker is
+        the real one, with pack.make standing in for the emulator's work."""
+        notes = ["the lead pass did not run: OSError: no ffmpeg", "the vocabulary was not counted: ValueError:\n  cannot convert"]
+        done = self.run_import(
+            "import shutil, sys\n"
+            "from bitcomposer.spc.__main__ import main\n"
+            "from bitcomposer.translate import pack\n"
+            "def make(paths, out, name, progress=None, stage=None, note=None):\n"
+            "    stage(pack.HEARING)\n"
+            f"    note({notes[0]!r})\n"
+            "    stage(pack.COUNTING_LIBRARY)\n"
+            f"    note({notes[1]!r})\n"
+            f"    shutil.copytree({str(self.src)!r}, out)\n"
+            "pack.make = make\n"
+            "sys.exit(main(['--pack', sys.argv[1], '--progress', sys.argv[2], 'game']))")
+        self.assertEqual(done, [("stage", "hearing which voice leads"), ("stage", "counting the library's vocabulary"), ("test_quest", None)])
+        self.assertEqual(self.job.notes, ["the lead pass did not run: OSError: no ffmpeg", "the vocabulary was not counted: ValueError: cannot convert"])
+
     def test_an_import_that_stops_says_why(self):
         done = self.run_import("import sys; open(sys.argv[2], 'a').write('progress 1 9\\nerror no wheel here\\n'); "
                                "sys.exit(1)")
