@@ -368,6 +368,13 @@ def compose_written_from_args(args, seed, index: int = 0):
 
 
 def main():
+    # A character the output cannot show is shown as a ? in its place. Written to a file or a pipe on Windows the output
+    # is in the console's code page, and a song's path with a Greek or Japanese folder name in it raised
+    # UnicodeEncodeError after the song was written, so -n stopped at the first song. A stream that already does not
+    # raise is left as it is: Python gives stderr backslash escapes, which say more than a ?.
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, "errors", None) == "strict" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = build_parser()
     args = parser.parse_args()
     if not args.classic:                                  # said, not refused: the song is the one written without them

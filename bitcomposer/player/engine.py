@@ -54,8 +54,29 @@ def default_music_dir() -> Path:
     env = os.environ.get("BITCOMPOSER_MUSIC_DIR")
     if env:
         return Path(env).expanduser()
-    music = _xdg_music_dir() or Path.home() / "Music"
+    music = _xdg_music_dir() or _windows_music_dir() or Path.home() / "Music"
     return (music if music.is_dir() else Path.home()) / "bitComposer"
+
+
+FOLDERID_MUSIC = "4BD8D571-6D19-48D3-BE97-422220080E43"
+
+
+def _windows_music_dir() -> Path | None:
+    """Windows' own Music folder (the Music known folder), wherever the user put it: moved to another drive, or into
+    OneDrive, which the home folder's Music missed. None anywhere else, or where Windows does not say."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import uuid
+        guid = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(FOLDERID_MUSIC).bytes_le)   # a GUID as Windows lays it out
+        found = ctypes.c_void_p()
+        rc = ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(found))
+        try:
+            return Path(ctypes.wstring_at(found.value)) if rc == 0 and found.value else None
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(found)      # the caller frees the string, whether the call succeeded or not
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 def _xdg_music_dir() -> Path | None:

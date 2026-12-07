@@ -100,6 +100,7 @@ class Backend(QObject):
         self._dirty = False
         self.restart_after_quit = False
         self.mpris = None                 # app.py starts one on Linux
+        self.media_keys = None            # and gives one on Windows (mediakeys_win.MediaKeys)
         self._media_keys = ""
         self._tick = QTimer(self)
         self._tick.setInterval(100)             # the position, and the meters' levels
@@ -194,6 +195,11 @@ class Backend(QObject):
             self._tick.stop()
         if self.mpris:
             self.mpris.update()
+        if self.media_keys:
+            # Held while a song is playing or paused and given back otherwise. A next song stops the player and starts
+            # it again in one turn of the event loop, and this runs once after it: the keys are not let go between.
+            self.media_keys.follow(p.status)
+            self.set_media_keys(self.media_keys.describe())
 
     def _update_position(self):
         pos = self.player.position()
@@ -281,8 +287,9 @@ class Backend(QObject):
     mediaKeys = Property(str, _get_media_keys, notify=mediaKeysChanged)
 
     def set_media_keys(self, text: str):
-        self._media_keys = text
-        self.mediaKeysChanged.emit()
+        if text != self._media_keys:
+            self._media_keys = text
+            self.mediaKeysChanged.emit()
 
     def _get_version(self): return __version__
     version = Property(str, _get_version, constant=True)

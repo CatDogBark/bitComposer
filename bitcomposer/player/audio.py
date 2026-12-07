@@ -124,6 +124,17 @@ class WaveOutOutput:
     cost it more than its length, its quarter second ran out and the song playing broke up."""
 
     TIMER_MS = 1
+    # A buffer the device does not give back is waited for this many polls of 2 ms, about 2 s, and then the output is
+    # taken to have stopped: the write returns False and the engine stops playback and says so. Without a limit an audio
+    # engine that stopped taking audio left "Playing" on with the time frozen, for ever. The limit counts waits, not
+    # the clock, so a machine that slept in the middle of one is not taken for a stall when it wakes. Where Windows
+    # refused the 1 ms timer each poll is a tick, about 15.6 ms, and the limit is longer, which errs the safe way.
+    STALL_WAITS = 1000
+    POLL = 0.002
+    # waveOutOpen's commonest refusals in words, the code kept after them; another is said by its code alone.
+    OPEN_ERRORS = {2: "no sound device",                               # MMSYSERR_BADDEVICEID
+                   4: "the sound device is in use",                    # MMSYSERR_ALLOCATED
+                   6: "the Windows audio service is not running"}      # MMSYSERR_NODRIVER
     WAVE_FORMAT_PCM = 1
     WAVE_MAPPER = 0xFFFFFFFF
     WHDR_DONE = 0x1
@@ -159,7 +170,8 @@ class WaveOutOutput:
         fmt = self.WAVEFORMATEX(self.WAVE_FORMAT_PCM, CHANNELS, self.rate, self.rate * CHANNELS * 2, CHANNELS * 2, 16, 0)
         rc = self.winmm.waveOutOpen(ctypes.byref(self.hwo), self.WAVE_MAPPER, ctypes.byref(fmt), 0, 0, self.CALLBACK_NULL)
         if rc != 0:
-            raise OutputUnavailable(f"waveOutOpen failed ({rc})")
+            words = self.OPEN_ERRORS.get(rc)
+            raise OutputUnavailable(f"{words} ({rc})" if words else f"waveOutOpen failed ({rc})")
         self.headers, self.buffers, self.next = [], [], 0
         if not self.timer:
             self.timer = self.winmm.timeBeginPeriod(self.TIMER_MS) == 0    # TIMERR_NOERROR
@@ -178,8 +190,12 @@ class WaveOutOutput:
             idx = self.next
             self.next = (self.next + 1) % self.BUFFERS
             hdr = self.headers[idx]
+            waits = 0
             while not (hdr.dwFlags & self.WHDR_DONE):
-                time.sleep(0.002)
+                if waits == self.STALL_WAITS:
+                    return False
+                time.sleep(self.POLL)
+                waits += 1
             self.winmm.waveOutUnprepareHeader(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
             buf = ctypes.create_string_buffer(data, len(data))
             self.buffers[idx] = buf
