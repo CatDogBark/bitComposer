@@ -388,6 +388,69 @@ class WaveOutStall(unittest.TestCase):
         self.assertEqual(len(w.made("waveOutReset")), 1)
 
 
+    def test_a_close_before_the_write_gives_up_does_not_hang(self):
+        """STOP in the first 2 s of a stall, before the write had given up on its buffer, still closed the device on the
+        window's thread, and the reset blocked it until the audio engine took audio again. The close gives the device
+        back on a thread of its own and waits for it at most CLOSE_WAIT; the write still waiting gives up at once, and
+        touches nothing of the output after the close (it had gone on into the emptied lists)."""
+        import threading
+        from bitcomposer.player import audio
+        w = self.Stuck()
+        out = WaveOutTimer.output(self, w)
+        out.open()
+        for _ in range(audio.WaveOutOutput.BUFFERS):
+            self.assertTrue(out.write(bytes(64)))
+        wrote, failed = [], []
+
+        def write():
+            try:
+                wrote.append(out.write(bytes(64)))                         # waits: no buffer comes back
+            except Exception as e:
+                failed.append(e)
+        writer = threading.Thread(target=write, daemon=True)
+        writer.start()
+        time.sleep(0.2)                                                    # well inside the 2 s
+        self.assertTrue(writer.is_alive())
+        start = time.monotonic()
+        out.close()
+        took = time.monotonic() - start
+        self.assertGreaterEqual(took, audio.WaveOutOutput.CLOSE_WAIT - 0.05)   # waited for the device, as long as it may
+        self.assertLess(took, audio.WaveOutOutput.CLOSE_WAIT + 0.4)
+        writer.join(1)
+        self.assertFalse(writer.is_alive())
+        self.assertEqual((wrote, failed), ([False], []))
+        self.assertFalse(out.stalled)                                      # gave up on the close, not on the limit
+        self.assertNotEqual(w.made("waveOutReset")[0][1], threading.get_ident())
+        self.assertEqual(w.made("waveOutClose"), [])                       # the reset still blocked
+        w.go.set()
+        end = time.monotonic() + 5
+        while not w.made("timeEndPeriod") and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual((len(w.made("waveOutClose")), len(w.made("timeEndPeriod"))), (1, 1))
+        self.assertEqual(len(w.made("waveOutUnprepareHeader")), audio.WaveOutOutput.BUFFERS)   # none from the write
+        calls = len(w.calls)
+        self.assertFalse(out.write(bytes(64)))                            # a write after the close does nothing
+        self.assertEqual((len(w.calls), out.headers, out.buffers), (calls, [], []))
+
+    def test_a_working_device_is_given_back_before_the_close_returns(self):
+        """The close waits for the device it gives back on its thread: a reset that answers at once is done, the device
+        closed and the timer ended, when close() returns, as when it was given back on the close's own thread."""
+        from bitcomposer.player import audio
+        w = self.Stuck()
+        w.go.set()                                                         # the reset answers at once
+        out = WaveOutTimer.output(self, w)
+        out.open()
+        self.assertTrue(out.write(bytes(64)))
+        start = time.monotonic()
+        out.close()
+        self.assertLess(time.monotonic() - start, audio.WaveOutOutput.CLOSE_WAIT)
+        self.assertEqual([c[0] for c in w.calls[-4:]], ["waveOutReset", "waveOutUnprepareHeader", "waveOutClose", "timeEndPeriod"])
+        calls = len(w.calls)
+        out.close()                                                        # closed again: nothing more, no thread
+        self.assertEqual(len(w.calls), calls)
+        self.assertEqual(audio.WaveOutOutput.CLOSE_WAIT, 0.5)
+
+
 class StartFailures(unittest.TestCase):
     """A start that fails says why: on the console it was started from, or in a message box where there is none. The
     Windows build's exe is a windowed program, whose stderr is None: a missing DLL, a Qt that did not load or a window
@@ -1367,6 +1430,32 @@ class UpdateCheck(unittest.TestCase):
             rel = u.local_release(wheel, "1.0.0rc4")
             self.assertEqual(rel["version"], "1.0.0rc5 (test)")
             self.assertEqual(rel["spec"], wheel)
+
+    def test_a_failed_update_is_said_without_a_path_s_repr(self):
+        """An OSError on the update screen is said in its own words and the file it names as it is. Its str() quotes the
+        path and doubles every backslash ('C:\\\\Users\\\\...'), as Python writes it, and the screen showed that."""
+        from unittest import mock
+        from bitcomposer.player import said, update as u
+        path = r"C:\Users\tester\AppData\Local\Temp\bitComposer-setup.exe"
+        refused = OSError(1392, "The file or directory is corrupted and unreadable", path)
+        self.assertIn("\\\\", str(refused))                                  # what was shown
+        rel = {"version": "9.9.9", "tag": "v9.9.9", "page": "p", "installer": "https://example.invalid/bitComposer-setup.exe"}
+        lines = []
+
+        def startfile(*a):
+            raise refused
+        with tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(u, "install_kind", lambda: "frozen"), \
+                mock.patch.object(u.tempfile, "gettempdir", lambda: t), \
+                mock.patch.object(u, "download", lambda url, target, report, stop: True), \
+                mock.patch.object(os, "startfile", startfile, create=True):
+            self.assertFalse(u.apply_update(rel, lambda text, progress: lines.append(text)))
+        self.assertIn(f"update failed: The file or directory is corrupted and unreadable: {path}", lines)
+        # the same words for the window's other lines: both files of a move, and any other error as its own text
+        self.assertEqual(said(PermissionError(13, "Access is denied", r"C:\a", None, r"C:\b")), r"Access is denied: C:\a -> C:\b")
+        self.assertEqual(said(OSError("the download ended at 3 of 9 bytes")), "the download ended at 3 of 9 bytes")
+        self.assertEqual(said(OSError(2, "No such file or directory")), "No such file or directory")
+        self.assertEqual(said(ValueError()), "ValueError")
 
     def test_the_installer_download_times_out_and_can_be_stopped(self):
         """The Windows build's UPDATE downloads the installer with a timeout (urlretrieve had none: a stalled download
@@ -3037,6 +3126,39 @@ class WindowHeadless(unittest.TestCase):
         win.close()
         del eng, win
 
+
+    def test_closing_to_the_tray_says_what_the_player_is_doing(self):
+        """The first close to the tray says where the player went, once. It said "still playing" whatever the player
+        was doing; stopped or paused it says so."""
+        b = self.b
+        for start, said in ((lambda: None, "in the tray; quit from its menu"),
+                            (lambda: b.player.play(0), "still playing in the tray; quit from its menu"),
+                            (lambda: (b.player.play(0), b.player.pause()), "paused in the tray; quit from its menu")):
+            b.player.stop()
+            start()
+            b._told_tray = False                                        # a player that has not been to the tray yet
+            b.hiddenToTray()
+            self.assertEqual(b.notice, said)
+            b._set_notice("")
+            b.hiddenToTray()                                            # once only
+            self.assertEqual(b.notice, "")
+        b.player.stop()
+
+    def test_the_update_check_leaves_a_try_update_offer_in_place(self):
+        """--try-update offers a file on this machine; the check, answering a few seconds after the start, put
+        GitHub's newer release in its place, and UPDATE then installed that. A check's release is still offered where
+        nothing else is."""
+        from bitcomposer import __version__
+        from bitcomposer.player import update as u
+        b = self.b
+        github = {"version": "99.0.0", "tag": "v99.0.0", "page": "p", "installer": "u"}
+        b.offer(u.local_release(os.path.join(self.tmp.name, "bitComposer-setup.exe"), __version__))
+        b._checked(github, "")
+        self.assertEqual(b._release["tag"], "local")
+        self.assertEqual(b.updateVersion, f"{__version__} (test)")
+        b._release = None
+        b._checked(github, "")
+        self.assertEqual(b.updateVersion, "99.0.0")
 
     def test_a_failed_update_check_is_said_under_set(self):
         """A check that could not say whether a newer release exists says why under SET > UPDATES, in plain words: it

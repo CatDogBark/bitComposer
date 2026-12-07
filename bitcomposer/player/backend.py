@@ -19,6 +19,7 @@ from ..packs.packfile import PackError
 from .engine import Player, VOLUME_MAX, AUTOGEN_MAX, state_file
 from . import autostart as startup   # the module; `autostart` below is the Qt property
 from . import update as upd
+from . import said
 
 
 class _Dispatcher(QObject):
@@ -385,10 +386,13 @@ class Backend(QObject):
 
     def _checked(self, rel, reason: str):
         """A check's answer: a release to offer, and why it failed (SET >
-        UPDATES says so; a failed check had said nothing at all), or ""."""
+        UPDATES says so; a failed check had said nothing at all), or "".
+        An offer made by --try-update (tag "local") is kept: the check,
+        which answers a few seconds after the start, put GitHub's release
+        in its place, and UPDATE then installed that one."""
         self._upd_error = reason
         self.updateChanged.emit()
-        if rel:
+        if rel and not (self._release and self._release.get("tag") == "local"):
             self._offer(rel)
 
     def offer(self, rel):
@@ -418,7 +422,7 @@ class Backend(QObject):
             try:
                 quit_now = upd.apply_update(rel, report, restart=None, stop=stop)
             except Exception as e:               # never leave the screen spinning
-                report(f"update failed: {e}", None)
+                report(f"update failed: {said(e)}", None)
                 quit_now = False
             self._dispatch.call.emit(lambda: self._update_done(quit_now))
         threading.Thread(target=work, daemon=True).start()
@@ -669,9 +673,12 @@ class Backend(QObject):
 
     @Slot()
     def hiddenToTray(self):
+        """The window closed to the tray: said once, the first time, as it is. It said "still playing" whatever the
+        player was doing, stopped or paused too."""
         if not getattr(self, "_told_tray", False):
             self._told_tray = True
-            self._set_notice("still playing in the tray; quit from its menu")
+            doing = {"Playing": "still playing in the tray", "Paused": "paused in the tray"}
+            self._set_notice(f"{doing.get(self.player.status, 'in the tray')}; quit from its menu")
 
     # ── LIBRARY and SOUNDS ──
     def _load_packs(self):
@@ -680,7 +687,7 @@ class Backend(QObject):
             self._packs = library.listing(left_out)
         except OSError as e:
             self._packs = []
-            self._set_notice(f"cannot read the packs folder: {e}")
+            self._set_notice(f"cannot read the packs folder: {said(e)}")
         if left_out and left_out != getattr(self, "_left_out", None):
             self._set_notice(f"a pack left out: {_short(left_out[0])}" + (f" (and {len(left_out) - 1} more)" if len(left_out) > 1 else ""))
         self._left_out = left_out
@@ -691,7 +698,7 @@ class Backend(QObject):
         try:
             fn()
         except (PackError, OSError) as e:
-            self._set_notice(str(e))
+            self._set_notice(said(e))
         else:
             if done:
                 self._set_notice(done)
@@ -716,7 +723,7 @@ class Backend(QObject):
             job = library.Import(source, on_progress=progress, on_done=finished, on_stage=stage)
             job.start()
         except (PackError, OSError) as e:
-            self._set_notice(str(e))
+            self._set_notice(said(e))
             return
         self._import = job
         self._import_state = {"busy": True, "done": 0, "total": 0, "name": job.name, "error": "", "stage": "", "step": 0, "steps": 0, "bar": -1.0}
@@ -766,7 +773,7 @@ class Backend(QObject):
             self.importChanged.emit()
             return
         except (PackError, OSError) as e:
-            self._said_add = str(e)
+            self._said_add = said(e)
             self._set_notice(self._said_add)
             return
         self._set_notice(f"added {name}")
@@ -805,7 +812,7 @@ class Backend(QObject):
                 self._previews = tempfile.mkdtemp(prefix="bitcomposer-preview-")
             path = library.preview(name, voice, part, Path(self._previews) / "preview.it")
         except (PackError, OSError, ValueError) as e:
-            self._set_notice(f"cannot preview {voice}: {e}")
+            self._set_notice(f"cannot preview {voice}: {said(e)}")
             return
         self.player.preview(str(path))
 

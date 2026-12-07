@@ -22,6 +22,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from . import said
+
 RELEASES_URL = "https://api.github.com/repos/CatDogBark/bitComposer/releases?per_page=10"
 RELEASES_PAGE = "https://github.com/CatDogBark/bitComposer/releases"
 INSTALLER_NAME = "bitComposer-setup.exe"
@@ -282,7 +284,7 @@ def apply_update(release: dict, report, restart=None, stop=None) -> bool:
             return True
         except Exception as e:
             _remove(target)
-            report(f"update failed: {e}", None)
+            report(f"update failed: {said(e)}", None)
             report(f"get it at {release['page']}", None)
             return False
     if kind == "portable":
@@ -360,7 +362,7 @@ def _pipx_install(cmd: list[str], spec: str, report, **env) -> tuple[int | None,
                 report(text, None)
         return proc.wait(), missing
     except OSError as e:
-        report(f"could not run pipx: {e}", None)
+        report(f"could not run pipx: {said(e)}", None)
         return None, False
 
 

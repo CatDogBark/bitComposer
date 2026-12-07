@@ -310,6 +310,41 @@ class Library(unittest.TestCase):
         self.assertEqual(done, [(None, "KeyError: 3")])
         self.assertEqual(library.listing(), [])
 
+    def test_an_import_s_temporary_files_go_with_it(self):
+        """The worker's temporary folder is its own, beside the packs (TMPDIR, TEMP and TMP point there), and goes at
+        the import's end, a stopped import's too. In the system's, a STOP (the worker ended by force, so its own
+        cleanup never ran) left every stopped import's unpacked SPC files behind."""
+        temp = library.packs_dir() / ".import-test_quest.temp"
+        worker = ("import os, sys, tempfile\n"
+                  "d = tempfile.mkdtemp(prefix='bitcomposer-spc-')\n"
+                  "open(os.path.join(d, 'a.spc'), 'wb').write(b'x')\n"
+                  "sys.stderr.write(tempfile.gettempdir() + '\\n'); sys.exit(1)")
+        self.assertEqual(self.run_import(worker), [(None, str(temp))])    # where the worker's tempfile put it
+        self.assertFalse(temp.exists())
+        # stopped part way, its files still there
+        started, finished, said = threading.Event(), threading.Event(), []
+
+        class Slow(library.Import):
+            def command(self):
+                return [sys.executable, "-c", "import os, sys, tempfile, time\n"
+                        "d = tempfile.mkdtemp(prefix='bitcomposer-spc-')\n"
+                        "open(os.path.join(d, 'a.spc'), 'wb').write(b'x')\n"
+                        "open(sys.argv[1], 'a').write('stage unpacking the set\\n')\n"
+                        "time.sleep(30)", str(self.progress)]
+        job = Slow(self.src, "test_quest", on_stage=lambda words: started.set(),
+                   on_done=lambda name, error: (said.append((name, error)), finished.set()))
+        original = library.can_import
+        library.can_import = lambda: True
+        self.addCleanup(setattr, library, "can_import", original)
+        job.start()
+        self.assertTrue(started.wait(20))
+        self.assertEqual([f.name for d in temp.iterdir() for f in d.iterdir()], ["a.spc"])
+        job.cancel()
+        self.assertTrue(finished.wait(20))
+        self.assertEqual(said, [(None, "cancelled")])
+        self.assertFalse(temp.exists())
+        self.assertEqual(list(library.packs_dir().iterdir()), [])
+
     def refused(self, folder: Path, error=PermissionError):
         """os.replace as Windows answers it while a file in `folder` is open: moving the folder is refused."""
         from unittest import mock
@@ -405,7 +440,7 @@ class Library(unittest.TestCase):
         library.clear_leftovers()                                  # no packs folder yet: nothing to do
         library.add(self.src)
         root = library.packs_dir()
-        for d in (".import-game_spc", ".import-test_quest.old"):
+        for d in (".import-game_spc", ".import-game_spc.temp", ".import-test_quest.old"):
             (root / d / "sub").mkdir(parents=True)
             (root / d / "sub" / "a.wav").write_bytes(b"x")
         for f in (".import-game_spc.progress", ".import-game_spc.errors"):

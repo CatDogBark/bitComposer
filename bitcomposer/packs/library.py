@@ -432,6 +432,11 @@ class Import:
         self.stage = packs_dir() / (STAGE + self.name)
         self.progress = packs_dir() / f"{STAGE}{self.name}.progress"
         self.errors = packs_dir() / f"{STAGE}{self.name}.errors"
+        # The worker's temporary folder, where it unpacks an archive (pack.make) and renders the songs it hears (the
+        # lead pass): its own, beside the packs, and removed at the import's end whatever the end. In the system's it
+        # was removed only by the worker's own cleanup, which a STOP (the worker ended by force) never ran: every
+        # stopped import left its unpacked SPC files there. A quit before the end leaves it to clear_leftovers.
+        self.temp = packs_dir() / f"{STAGE}{self.name}.temp"
         self.on_progress = on_progress or (lambda done, total: None)
         self.on_done = on_done or (lambda name, error: None)
         self.on_stage = on_stage or (lambda words: None)
@@ -451,10 +456,13 @@ class Import:
             raise PackError(f"{self.source.name}: unpacking it needs an archive program, {archives.INSTALL}")
         packs_dir().mkdir(parents=True, exist_ok=True)
         shutil.rmtree(self.stage, ignore_errors=True)
+        shutil.rmtree(self.temp, ignore_errors=True)
+        self.temp.mkdir()
         self.progress.write_text("", encoding="utf-8")
         package = Path(__file__).resolve().parents[2]     # the folder holding this bitcomposer, for the child
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             [str(package)] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
+        env.update({name: str(self.temp) for name in ("TMPDIR", "TEMP", "TMP")})   # Python's tempfile reads them in turn
         quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # Windows: a console python.exe opens no console
         with open(self.errors, "w", encoding="utf-8") as errors:
             self.proc = subprocess.Popen(self.command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -506,6 +514,7 @@ class Import:
         except Exception as e:
             shutil.rmtree(self.stage, ignore_errors=True)
             name, why = None, f"the import could not be finished ({_said(e)})"
+        _remove_tree(self.temp)
         self.on_done(name, why)
 
     def _finish(self, code: int, error: str) -> tuple[str | None, str | None]:
@@ -568,6 +577,16 @@ def _end_tree(pid: int) -> bool:
     return done.returncode == 0
 
 
+def _remove_tree(path: Path, tries: int = 10, wait: float = 0.2) -> None:
+    """Remove a folder, trying again for about 2 s while some of it is left: on Windows a process ended by force lets
+    go of its files a moment after taskkill returns. What is still left then goes at the next start (clear_leftovers)."""
+    for i in range(tries):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists() or i == tries - 1:
+            return
+        time.sleep(wait)
+
+
 def _said(e: Exception) -> str:
     """An error in words: an OSError's own and the file it names, without the quotes and doubled backslashes of its
     str() (a path's repr)."""
@@ -578,7 +597,7 @@ def _said(e: Exception) -> str:
 
 def clear_leftovers() -> None:
     """Take away what imports stopped before their end left beside the packs: a stage folder, its progress and errors
-    files (each named .import-...). A quit while an import runs, or a crash, leaves them. An old pack moved aside
+    files and its worker's temporary folder (each named .import-...). A quit while an import runs, or a crash, leaves them. An old pack moved aside
     (.import-<name>.old) is put back where no pack <name> is, since it is then the only copy (the player stopped before
     the new pack got in, or putting it back failed); it is removed only where the new pack is in. Called as the player
     starts, before any import of its runs."""

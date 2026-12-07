@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import desktop
+from . import desktop, said
 
 ENTRY = "bitcomposer-player.desktop"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -90,4 +90,4 @@ def set_enabled(on: bool) -> str:
             f.unlink()
         return ""
     except OSError as e:
-        return f"could not change start at login: {e}"
+        return f"could not change start at login: {said(e)}"
