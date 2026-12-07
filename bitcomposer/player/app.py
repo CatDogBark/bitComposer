@@ -257,7 +257,7 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         tray.activated.connect(on_tray)
         backend.titleChanged.connect(lambda t: tray.setToolTip(f"bitComposer\n{t}" if t else "bitComposer"))
         tray.show()
-        backend.set_tray(True)
+        backend.set_tray(True, tray)     # and it says what the player is doing at each close to it
         app.setQuitOnLastWindowClosed(False)
 
     # Python-side dialogs the QML asks for.
