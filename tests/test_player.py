@@ -354,6 +354,13 @@ class InstallerScript(unittest.TestCase):
         self.assertNotIn("AppMutex=", self.iss)                            # setup never checks: UPDATE would race it
         self.assertNotIn("'bitComposer-player-running'", self.iss)        # the name before 2.3.0 blocks nothing
 
+    def test_the_player_s_shortcuts_carry_the_name_it_gives_windows(self):
+        # Windows names a notification (the tray note) by the shortcut that carries the process's app id; with none, it
+        # showed the raw id as the header (round H, on the VM).
+        from bitcomposer.player import app
+        for start in ('Name: "{group}\\bitComposer";', 'Name: "{autodesktop}\\bitComposer";'):
+            self.assertIn(f'AppUserModelID: "{app.APP_ID}"', self.line(start))
+
     def test_the_uninstaller_names_its_folder_as_the_player_does(self):
         # app.running_mutex_name's steps, in Inno's words: {app}, / to \, no trailing \, A to Z lowered, SHA-256 of
         # the UTF-16 string. Inno runs only on Windows; the VM round checks the names meet.
