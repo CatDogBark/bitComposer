@@ -132,7 +132,11 @@ class WaveOutOutput:
     # refused the 1 ms timer each poll is a tick, about 15.6 ms, and the limit is longer, which errs the safe way.
     STALL_WAITS = 1000
     POLL = 0.002
-    stalled = False              # the write gave up on a buffer: close() then gives the device back on a thread of its own
+    stalled = False              # the write gave up on a buffer: close() then does not wait for the device at all
+    closed = False               # close() has begun: a write still waiting for a buffer gives up
+    # Seconds close() waits for the device to be given back. It takes a few milliseconds; a device that takes longer is
+    # one that has stopped taking audio, and is left to its thread.
+    CLOSE_WAIT = 0.5
     # waveOutOpen's commonest refusals in words, the code kept after them; another is said by its code alone.
     OPEN_ERRORS = {2: "no sound device",                               # MMSYSERR_BADDEVICEID
                    4: "the sound device is in use",                    # MMSYSERR_ALLOCATED
@@ -174,11 +178,13 @@ class WaveOutOutput:
         if rc != 0:
             words = self.OPEN_ERRORS.get(rc)
             raise OutputUnavailable(f"{words} ({rc})" if words else f"waveOutOpen failed ({rc})")
-        self.headers, self.buffers, self.next = [], [], 0
+        self.headers, self.buffers, self.next, self.closed = [], [], 0, False
         if not self.timer:
             self.timer = self.winmm.timeBeginPeriod(self.TIMER_MS) == 0    # TIMERR_NOERROR
 
     def write(self, data: bytes) -> bool:
+        if self.closed:                  # a write after the close: the device is not this output's any more
+            return False
         if len(self.headers) < self.BUFFERS:
             buf = ctypes.create_string_buffer(data, len(data))
             hdr = self.WAVEHDR()
@@ -194,11 +200,15 @@ class WaveOutOutput:
             hdr = self.headers[idx]
             waits = 0
             while not (hdr.dwFlags & self.WHDR_DONE):
+                if self.closed:
+                    return False
                 if waits == self.STALL_WAITS:
                     self.stalled = True
                     return False
                 time.sleep(self.POLL)
                 waits += 1
+            if self.closed:              # given back by close()'s reset, not played: nothing here is the write's any more
+                return False
             self.winmm.waveOutUnprepareHeader(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
             buf = ctypes.create_string_buffer(data, len(data))
             self.buffers[idx] = buf
@@ -210,18 +220,22 @@ class WaveOutOutput:
         return self.winmm.waveOutWrite(self.hwo, ctypes.byref(hdr), ctypes.sizeof(hdr)) == 0
 
     def close(self):
-        """Give the device back: at once and waited for, or, after a stall, on a thread of its own. The engine closes on
-        the window's thread, and after a stall the device's calls (waveOutReset first) block for as long as the audio
-        engine takes no audio: with Windows' audio engine suspended the window hung, "Not Responding", until it came
-        back. The output is cleared here either way, so nothing after the close reaches the device through it."""
+        """Give the device back on a thread of its own, waited for up to CLOSE_WAIT, and not at all after a stall. The
+        engine closes on the window's thread, and a device that has stopped taking audio blocks its calls (waveOutReset
+        first) for as long as the audio engine takes none: with Windows' audio engine suspended the window hung, "Not
+        Responding", until it came back. A STOP in the first 2 s of such a stall, before the write had given up on it,
+        still did. A write still waiting for a buffer gives up when the close begins. The output is cleared here, so
+        nothing after the close reaches the device through it."""
+        self.closed = True
         hwo, headers, buffers, timer = self.hwo, self.headers, self.buffers, self.timer
         self.hwo, self.headers, self.buffers, self.timer = ctypes.c_void_p(), [], [], False
-        if self.stalled:
-            self.stalled = False
-            threading.Thread(target=self._give_back, args=(hwo, headers, buffers, timer), daemon=True,
-                             name="waveOut close").start()
-        else:
-            self._give_back(hwo, headers, buffers, timer)
+        wait, self.stalled = (0 if self.stalled else self.CLOSE_WAIT), False
+        if not hwo and not timer:
+            return                                          # never opened, or closed already (the engine may close twice)
+        closing = threading.Thread(target=self._give_back, args=(hwo, headers, buffers, timer), daemon=True,
+                                   name="waveOut close")
+        closing.start()
+        closing.join(wait)
 
     def _give_back(self, hwo, headers, buffers, timer) -> None:
         """Reset, unprepare and close the device, then end the timer. The headers and the buffers are held here until

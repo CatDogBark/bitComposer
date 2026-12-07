@@ -25,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import level as leveling
+from . import level as leveling, said
 from .openmpt import Module, SAMPLE_RATE, LibraryMissing
 from .audio import make_output, OutputUnavailable, Pacer, CHANNELS
 
@@ -524,7 +524,7 @@ class Player:
         try:
             new = Module(path)
         except (RuntimeError, LibraryMissing, OSError) as e:
-            self.last_error = str(e)
+            self.last_error = said(e)
             self.on_log(f"[ERROR] {e}")
             return False
         new.set_stereo_separation(round(self.width * 100))   # the width the user set, on every module loaded
