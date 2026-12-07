@@ -312,6 +312,81 @@ class WaveOutStall(unittest.TestCase):
                 out.open()
             self.assertEqual(str(cm.exception), said)
 
+    class Stuck:
+        """winmm with an audio engine that takes no audio: no buffer comes back, and waveOutReset blocks until `go` is
+        set, as Windows' calls did with its audio engine suspended. Each call is kept by name, with the thread that made
+        it (and nothing of its arguments, which would keep them alive)."""
+
+        def __init__(self):
+            import threading
+            self.go, self.calls = threading.Event(), []
+
+        def waveOutOpen(self, handle, *a):
+            import threading
+            self.calls.append(("waveOutOpen", threading.get_ident()))
+            handle._obj.value = 1                                        # the device's handle
+            return 0
+
+        def waveOutReset(self, hwo):
+            import threading
+            self.calls.append(("waveOutReset", threading.get_ident()))
+            self.go.wait(10)
+            return 0
+
+        def __getattr__(self, name):
+            import threading
+
+            def call(*a):
+                self.calls.append((name, threading.get_ident()))
+                return 0
+            return call
+
+        def made(self, name):
+            return [c for c in self.calls if c[0] == name]
+
+    def test_after_a_stall_the_close_does_not_wait_for_the_device(self):
+        """The engine closes the output on the window's thread, and after a stall the device's calls block until the
+        audio engine takes audio again: the window hung, "Not Responding", for as long as it was suspended. A stalled
+        output is given back on a thread of its own, which holds the headers and buffers until the reset and the
+        unprepares have returned (winmm may still read them) and ends the timer once."""
+        import gc
+        import threading
+        import types
+        import weakref
+        from bitcomposer.player import audio
+        w = self.Stuck()
+        out = WaveOutTimer.output(self, w)
+        out.open()
+        for _ in range(audio.WaveOutOutput.BUFFERS):
+            self.assertTrue(out.write(bytes(64)))
+        with unittest.mock.patch.object(audio, "time", types.SimpleNamespace(sleep=lambda s: None)):
+            self.assertFalse(out.write(bytes(64)))
+        self.assertTrue(out.stalled)
+        held = [weakref.ref(x) for x in out.headers + out.buffers]
+        self.assertEqual(len(held), 2 * audio.WaveOutOutput.BUFFERS)
+        start = time.monotonic()
+        out.close()
+        self.assertLess(time.monotonic() - start, 0.5)                    # back at once, the reset still blocked
+        end = time.monotonic() + 5
+        while not w.made("waveOutReset") and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertNotEqual(w.made("waveOutReset")[0][1], threading.get_ident())
+        gc.collect()
+        self.assertTrue(all(r() is not None for r in held))              # held while winmm may read them
+        self.assertEqual((w.made("waveOutUnprepareHeader"), w.made("timeEndPeriod")), ([], []))
+        self.assertEqual((out.headers, out.buffers, bool(out.hwo), out.stalled), ([], [], False, False))
+        out.close()                                                      # closed again (the engine may): nothing more
+        w.go.set()
+        end = time.monotonic() + 5
+        while any(r() is not None for r in held) and time.monotonic() < end:
+            time.sleep(0.01)
+            gc.collect()
+        self.assertTrue(all(r() is None for r in held))                  # let go once the device is given back
+        self.assertEqual(len(w.made("waveOutUnprepareHeader")), audio.WaveOutOutput.BUFFERS)
+        self.assertEqual(len(w.made("waveOutClose")), 1)
+        self.assertEqual(len(w.made("timeEndPeriod")), 1)
+        self.assertEqual(len(w.made("waveOutReset")), 1)
+
 
 class StartFailures(unittest.TestCase):
     """A start that fails says why: on the console it was started from, or in a message box where there is none. The
@@ -941,21 +1016,30 @@ class EngineHeadless(unittest.TestCase):
 
     def test_a_windows_output_that_stops_taking_audio_stops_playback_and_says_so(self):
         """waveOut's write gives up on a buffer the device never gives back (audio.WaveOutOutput.STALL_WAITS) and returns
-        False, which is the engine's "the sound output stopped working": "Playing" stayed on with the time frozen. winmm is
-        WaveOutTimer's stand-in, and the limit is cut to a few polls to keep the test short."""
+        False, which is the engine's "the sound output stopped working": "Playing" stayed on with the time frozen. And the
+        window's thread makes no call to the device after the stall: its close went to the device, which blocks until
+        the audio engine takes audio again, and the window hung. winmm is WaveOutStall's stand-in, whose reset blocks,
+        and the limit is cut to a few polls to keep the test short."""
+        import threading
         from bitcomposer.player import audio
-        p, said = self.p, []
+        p, said, w = self.p, [], WaveOutStall.Stuck()
         p.on_log = said.append
-        out = WaveOutTimer.output(self, WaveOutTimer.Winmm())
+        out = WaveOutTimer.output(self, w)
         p.scan()
-        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out), \
-                unittest.mock.patch.object(audio.WaveOutOutput, "STALL_WAITS", 5):
-            p.play(1)
-            self.assertTrue(self.pump(3.0, until=lambda: p.status == "Stopped"))
-        self.assertEqual(p.current_index, 1)
-        self.assertEqual(p.last_error, "the sound output stopped working; playback stopped")
-        self.assertEqual(said, [f"[AUDIO] {p.last_error}"])
-        self.assertEqual(out.headers, [])                                # closed
+        try:
+            with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out), \
+                    unittest.mock.patch.object(audio.WaveOutOutput, "STALL_WAITS", 5):
+                p.play(1)
+                self.assertTrue(self.pump(3.0, until=lambda: p.status == "Stopped"))
+            self.assertEqual(p.current_index, 1)
+            self.assertEqual(p.last_error, "the sound output stopped working; playback stopped")
+            self.assertEqual(said, [f"[AUDIO] {p.last_error}"])
+            self.assertEqual(out.headers, [])                            # closed
+            here = threading.get_ident()                                 # the window's thread, in this test
+            self.assertEqual(sorted({name for name, thread in w.calls if thread == here}), ["timeBeginPeriod", "waveOutOpen"])
+            self.assertFalse(w.go.is_set())
+        finally:
+            w.go.set()
 
     def test_a_stop_joins_the_decode_thread_before_closing_its_output(self):
         """Stop, pause, seek and next stop the decode thread first and then close its output: closed under the

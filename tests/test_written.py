@@ -141,22 +141,25 @@ class WrittenSongTests(unittest.TestCase):
     def test_the_command_line_writes_where_its_output_cannot_print_the_path(self):
         """Output in a narrow code page (a file or a pipe on Windows) shows a ? for a character it cannot show: a song's
         path with a Greek or Japanese folder name raised UnicodeEncodeError after the song was written, and -n stopped
-        at the first song."""
+        at the first song. Every handler that can raise is replaced: the Windows build's redirected stdout is not
+        "strict", and a guard for "strict" alone let it raise there. One that cannot raise, as stderr's, is kept."""
         import io
         import sys
         from bitcomposer import cli
-        with tempfile.TemporaryDirectory() as d:
-            folder = os.path.join(d, "Μουσική 音楽")
-            out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
-            with mock.patch.object(sys, "argv", ["bitcomposer", "-s", "3", "-n", "2", "-d", folder]), \
-                    mock.patch.object(sys, "stdout", out):
-                cli.main()                                                 # returns: no exception, no exit code
-            out.flush()
-            printed = out.buffer.getvalue().decode("cp1252")
-            self.assertEqual(len(os.listdir(folder)), 2)
-            self.assertEqual(printed.count("Generated: "), 2, printed)
-            self.assertIn(os.path.join(d, "??????? ??"), printed)              # the folder's name, each letter a ?
-            self.assertEqual(out.errors, "replace")
+        for handler in ("strict", "surrogateescape"):
+            with self.subTest(handler=handler), tempfile.TemporaryDirectory() as d:
+                folder = os.path.join(d, "Μουσική 音楽")
+                out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors=handler)
+                err = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="backslashreplace")
+                with mock.patch.object(sys, "argv", ["bitcomposer", "-s", "3", "-n", "2", "-d", folder]), \
+                        mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+                    cli.main()                                             # returns: no exception, no exit code
+                out.flush()
+                printed = out.buffer.getvalue().decode("cp1252")
+                self.assertEqual(len(os.listdir(folder)), 2)
+                self.assertEqual(printed.count("Generated: "), 2, printed)
+                self.assertIn(os.path.join(d, "??????? ??"), printed)          # the folder's name, each letter a ?
+                self.assertEqual((out.errors, err.errors), ("replace", "backslashreplace"))
 
     def test_options_only_classic_reads_are_named_for_a_written_song(self):
         """A written song reads of Classic's options only --echo off; the others were dropped without a word. One line on
