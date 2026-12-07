@@ -380,8 +380,9 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
     def _importer(self):
         """pack._make on generated songs, in a data folder of the test's own, with stand-ins for what needs the emulator:
         the reading (in this process, each file given the next of the readings handed in, a generated song's reading
-        by default), the samples' decoding (a tone each) and the lead pass (it fails: the import's note). Returns
-        (the generated song's reading, its snapshot's stand-in, the pack's stage folder, run(songs=None) -> the notes)."""
+        by default), the samples' decoding (a tone each) and the lead pass (it fails: the import's note; `lead_run`
+        stands in for it otherwise). Returns (the generated song's reading, its snapshot's stand-in, the pack's stage
+        folder, run(songs=None, lead_run=None) -> the notes)."""
         import math
         from array import array
         from pathlib import Path
@@ -426,13 +427,13 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
             raise RuntimeError("no emulator here")
         stage = library.packs_dir() / (library.STAGE + "test_game")
 
-        def run(songs=None):
+        def run(songs=None, lead_run=None):
             songs = songs or [lambda: (reading, snap)]
             given, notes = iter(songs), []
             files = [Path(tmp.name) / "Test Game" / f"{i + 1:02d}.spc" for i in range(len(songs))]
             with mock.patch("multiprocessing.Pool", Pool), mock.patch.object(pack, "_read", lambda path: next(given)()), \
                     mock.patch.object(pack, "build", lambda g, _decode, name, label=None: build(g, decode, name, label)), \
-                    mock.patch.object(lead, "run", no_lead):
+                    mock.patch.object(lead, "run", lead_run or no_lead):
                 pack._make(files, files, stage, "test_game", 1, lambda *a: None, None, note=notes.append)
             return notes
         return reading, snap, stage, run
@@ -458,6 +459,14 @@ class ImportCountsAVocabularyTests(unittest.TestCase):
         os.replace(stage, library.packs_dir() / "test_game")    # where the player's import puts it
         self.assertEqual(first_import(), ["the lead pass did not run: RuntimeError: no emulator here"])
         self.assertEqual(vocabularies.library_path().read_bytes(), counted)
+
+        def deaf(db, game, folder, misses=None, **kwargs):      # a pass that ran and heard no song: its SPC files gone
+            misses.append(("Seed 5", "no SPC file"))
+            return {}
+        self.assertEqual(first_import(lead_run=deaf), ["the lead pass heard 0 of 1 songs (Seed 5: no SPC file)"])
+        from bitcomposer.translate import pack
+        why = json.loads((stage / pack.WHY).read_text(encoding="utf-8"))
+        self.assertEqual((why["lead_heard"], why["lead_moved"]), (0, 0))   # as the readings hold it (lead.passed)
 
     def test_an_import_holds_one_song_at_a_time(self):
         """An import counts each song as it is read and lets it go: no reading is held once the next is read. Every
