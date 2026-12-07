@@ -71,6 +71,10 @@ class Backend(QObject):
         super().__init__()
         self._dispatch = _Dispatcher()
         self.quiet = quiet
+        # Footer lines that a later action makes untrue, kept so that action can clear them (_clear_notice): they had
+        # stayed on screen after it. An audio error, untrue once a song plays; the music folder's "cannot reach", once
+        # the folder in use is the one chosen; an ADD's error, once the next ADD begins.
+        self._said_audio = self._said_folder = self._said_add = ""
         self.player = Player(music_dir=music_dir, schedule=self._dispatch.call.emit, output_kind=output_kind)
         self.player.on_change = self._changed
         self.player.on_log = self._log
@@ -137,13 +141,26 @@ class Backend(QObject):
             print(msg, file=sys.stderr)
         text = msg.split("] ", 1)[1] if msg.startswith("[") and "] " in msg else msg
         if threading.current_thread() is threading.main_thread():
-            self._set_notice(text)        # in order with what the caller says next
+            self._say(msg, text)          # in order with what the caller says next
         else:
-            self._dispatch.call.emit(lambda: self._set_notice(text))
+            self._dispatch.call.emit(lambda: self._say(msg, text))
+
+    def _say(self, msg: str, text: str):
+        if msg.startswith("[AUDIO] "):
+            self._said_audio = text
+        elif msg.startswith("[FOLDER] cannot reach "):
+            self._said_folder = text
+        self._set_notice(text)
 
     def _set_notice(self, text: str):
         self._notice = text
         self.noticeChanged.emit()
+
+    def _clear_notice(self, text: str):
+        """Clear the footer's line if it still says `text`, a line the action just taken has made untrue. Anything
+        said since is left as it is."""
+        if text and self._notice == text:
+            self._set_notice("")
 
     def _refresh(self):
         self._dirty = False
@@ -167,6 +184,10 @@ class Backend(QObject):
                 # The deck's line beside the title (key, tempo, form) and what MORE opens.
                 "facts": m["facts"], "details": m["details"],
             })
+        if p.status == "Playing":
+            self._clear_notice(self._said_audio)        # the output works again
+        if not st["unreachableDir"]:
+            self._clear_notice(self._said_folder)       # FOLDER chose another folder ("is back" says itself)
         old_title = self._state.get("title", "")
         self._state = st
         self.stateChanged.emit()
@@ -488,10 +509,16 @@ class Backend(QObject):
         self._set_notice("composing…")
 
         def done(path):
-            if path:
-                self._set_notice(f"composed {Path(path).name}")
-            else:
+            if not path:
                 self._set_notice(self.player.last_error or "generation failed")
+            elif self.player.status != "Playing":
+                # Written, and it could not be played (no sound device): "composed" alone was said over the audio
+                # error. Untrue once a song plays, as that error is.
+                why = self.player.last_error
+                self._said_audio = f"composed {Path(path).name}, but it cannot be played" + (f": {why}" if why else "")
+                self._set_notice(self._said_audio)
+            else:
+                self._set_notice(f"composed {Path(path).name}")
         self.player.generate(flags, play=True, on_done=done)
         self._refresh()
 
@@ -531,7 +558,11 @@ class Backend(QObject):
     @Slot(int)
     def keep(self, idx):
         new = self.player.keep_track(idx)
-        self._set_notice(f"kept as {new}" if new else "nothing to keep")
+        if new:
+            self._set_notice(f"kept as {new}")
+        elif not 0 <= idx < len(self.player.playlist):
+            self._set_notice("nothing to keep")
+        # else the rename failed, and the engine has said why
 
     @Slot()
     def rescan(self): self.player.scan()
@@ -721,7 +752,9 @@ class Backend(QObject):
             self._import.cancel()
 
     @Slot()
-    def addPack(self): self.packAddRequested.emit()
+    def addPack(self):
+        self._clear_notice(self._said_add)              # an earlier ADD's error, not this one's
+        self.packAddRequested.emit()
 
     def add_path(self, path: str):
         """ADD from app.py's dialog: an exported pack (.zip) or a pack file.
@@ -733,7 +766,8 @@ class Backend(QObject):
             self.importChanged.emit()
             return
         except (PackError, OSError) as e:
-            self._set_notice(str(e))
+            self._said_add = str(e)
+            self._set_notice(self._said_add)
             return
         self._set_notice(f"added {name}")
         self._load_packs()

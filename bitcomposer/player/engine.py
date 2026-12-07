@@ -395,8 +395,10 @@ class Player:
         files = [str(f) for f in found]
         self.playlist = files
         self._rebuild_shuffle()
-        if self.module is not None and self.module.filepath in files:
-            self.current_index = files.index(self.module.filepath)
+        # The playing song's mark stays on its file, or on none where the file is not listed any more (deleted, its
+        # folder gone): kept as a number, it fell on whichever song now stood at that place in the list.
+        if self.module is not None:
+            self.current_index = files.index(self.module.filepath) if self.module.filepath in files else -1
         elif self.current_index >= len(files):
             self.current_index = -1
         self._prune_autogen()
@@ -476,7 +478,11 @@ class Player:
         try:
             os.rename(path, new_path)
         except OSError as e:
-            self.on_log(f"[KEEP] {e}")
+            # Said in words, and kept as the last error for the window: it went on to say "nothing to keep" over it.
+            # The song can be gone from the folder and still playing (the module is in memory).
+            why = "it is not in the folder any more" if isinstance(e, FileNotFoundError) else e.strerror or str(e)
+            self.last_error = f"cannot keep {os.path.basename(path)}: {why}"
+            self.on_log(f"[KEEP] {self.last_error}")
             return ""
         self.playlist[index] = new_path
         if path in self._title_cache:
@@ -683,6 +689,15 @@ class Player:
     def stop(self) -> None:
         self._halt_decoder()
         if self.status != "Stopped":
+            # The song stays loaded and PLAY goes on from where the sound stopped, as after a pause: the module is put
+            # back to the place heard. Left where the decoder had got to, a quarter second ahead (audio.LAG), STOP then
+            # PLAY skipped that much of the song, and a stop after a pause skipped what the pause had taken off. Read
+            # once the decoder has stopped, with the status not yet changed: where the output was closed.
+            heard = self.position()
+            with self._lock:
+                if self.module:
+                    self.module.seek(heard)
+                    self._reapply_mix()
             self.status = "Stopped"
             self._changed()
 
@@ -927,6 +942,7 @@ class Player:
         if self._generating:
             return
         self._generating = True
+        self.last_error = ""                 # what on_done reads is this song's own error, from writing it or playing it
         threading.Thread(target=self._do_generate, args=(flags, play, on_done), daemon=True).start()
 
     def _auto_generate_next(self) -> None:
