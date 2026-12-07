@@ -1456,6 +1456,9 @@ class UpdateCheck(unittest.TestCase):
         self.assertEqual(said(OSError("the download ended at 3 of 9 bytes")), "the download ended at 3 of 9 bytes")
         self.assertEqual(said(OSError(2, "No such file or directory")), "No such file or directory")
         self.assertEqual(said(ValueError()), "ValueError")
+        # Windows' words with a %1 for the file's name, which Python leaves in (seen on the update screen)
+        self.assertEqual(said(OSError(216, "This version of %1 is not compatible with the version of Windows you're running.", path)),
+                         f"This version of bitComposer-setup.exe is not compatible with the version of Windows you're running: {path}")
 
     def test_the_installer_download_times_out_and_can_be_stopped(self):
         """The Windows build's UPDATE downloads the installer with a timeout (urlretrieve had none: a stalled download
