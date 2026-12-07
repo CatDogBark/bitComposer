@@ -1342,8 +1342,8 @@ class EngineHeadless(unittest.TestCase):
             self.assertEqual(outs[3].frames, 0)
             p.pause()                                                  # and PLAY from the pause plays
             outs[4].go.set()
-            self.assertTrue(self.pump(2, lambda: outs[4].frames > 0))
-            self.assertEqual((p.status, p.opening), ("Playing", False))
+            self.assertTrue(self.pump(2, lambda: outs[4].frames > 0 and not p.opening))   # the open's word is the window's
+            self.assertEqual((p.status, p.opening), ("Playing", False))                   # thread's: frames can come first
             p.stop()
         self.assertEqual(p.last_error, "")
 
