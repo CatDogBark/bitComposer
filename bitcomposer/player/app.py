@@ -24,6 +24,12 @@ APP_ID = "CatDogBark.bitComposer"
 # Logical pixels a taskbar or panel takes from a screen's height: what the
 # screenshot mode subtracts, since an offscreen screen has none.
 TASKBAR = 48
+# Held while the player runs on Windows: the uninstaller asks for the player
+# to be quit first while it is (tools/windows/installer.iss, PlayerMutex).
+# In the session's own namespace, not Global\, so a user's uninstaller sees
+# that user's player.
+RUNNING_MUTEX = "bitComposer-player-running"
+_running_mutex = None
 
 
 def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", minimized=False, try_update=None) -> int:
@@ -105,6 +111,7 @@ def run(music_dir=None, screenshot=None, screen=None, scale=None, panels="", min
         QLocalServer.removeServer(name)      # a stale socket from a crash
         server = QLocalServer()
         server.listen(name)
+        hold_running_mutex()                 # here, so a launch that handed off above never holds it
 
     if screenshot:
         _compose_demo(Path(music_dir))
@@ -342,6 +349,28 @@ def _try_update(backend, path: str) -> None:
         backend.offer(upd.local_release(path, __version__))
     else:
         backend.notify("--try-update is for an installed copy (the Windows build, or pipx)")
+
+
+def hold_running_mutex(kernel32=None):
+    """On Windows, create the named mutex the uninstaller looks for, once,
+    and keep its handle: Windows closes it when the player ends, however it
+    ends. Nothing elsewhere. A failure is ignored, since it only means the
+    uninstaller will not ask for the player to be quit; the player starts
+    either way. kernel32 is for the tests."""
+    global _running_mutex
+    if _running_mutex is not None or sys.platform != "win32":
+        return _running_mutex
+    try:
+        if kernel32 is None:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.WinDLL("kernel32")    # its own copy, so the types set here reach no other caller
+            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+        _running_mutex = kernel32.CreateMutexW(None, False, RUNNING_MUTEX) or None
+    except Exception:
+        pass
+    return _running_mutex
 
 
 def _wait_for_tray(app, seconds: float = 20.0) -> bool:

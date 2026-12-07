@@ -37,6 +37,9 @@ AppPublisherURL=https://github.com/CatDogBark/bitComposer
 AppSupportURL=https://github.com/CatDogBark/bitComposer/issues
 DefaultDirName={autopf}\bitComposer
 DefaultGroupName=bitComposer
+; Installed apps shows the version in a column of its own: the name alone,
+; not Inno's "bitComposer version 2.2.0" beside it.
+UninstallDisplayName=bitComposer
 UninstallDisplayIcon={app}\bitComposer.exe
 SetupIconFile=build\bitcomposer.ico
 ; Paths below are relative to the repository root, not to this script.
@@ -78,7 +81,15 @@ Source: "dist\bitComposer\LICENSE-libopenmpt.txt"; DestDir: "{app}"; Flags: igno
 
 [Icons]
 Name: "{group}\bitComposer"; Filename: "{app}\bitComposer.exe"
-Name: "{group}\bitComposer command line"; Filename: "{cmd}"; Parameters: "/k ""{app}\bitcomposer-cli.exe"" --help"; WorkingDir: "{app}"
+; The command line opens in the user's Music folder, since -d defaults to the
+; folder it runs in and the program folder is no place for songs (read-only
+; on an all-users install). cmd reads %USERPROFILE% when the shortcut is
+; opened, so it is each user's own; Inno's {%USERPROFILE} would be the
+; installing user's. Without a Music folder the profile folder does, and
+; the help shows either way. The command is quoted once more as a whole,
+; because cmd /k takes off the first and the last quote of a line with more
+; than two.
+Name: "{group}\bitComposer command line"; Filename: "{cmd}"; Parameters: "/k ""cd /d ""%USERPROFILE%\Music"" 2>nul || cd /d ""%USERPROFILE%"" & ""{app}\bitcomposer-cli.exe"" --help"""
 Name: "{group}\Uninstall bitComposer"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\bitComposer"; Filename: "{app}\bitComposer.exe"; Tasks: desktopicon
 
@@ -87,12 +98,34 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Run]
 Filename: "{app}\bitComposer.exe"; Description: "Start bitComposer"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\bitComposer.exe"; Flags: nowait; Check: Relaunch
+; As the user who pressed UPDATE, not as the administrator an all-users
+; install runs as (the entry above is so by default, being postinstall).
+Filename: "{app}\bitComposer.exe"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 [Code]
+// The player holds this mutex while it runs (bitcomposer/player/app.py,
+// RUNNING_MUTEX). Uninstalling under it left the player running and its
+// files behind, so the uninstaller asks for it to be quit first. Setup does
+// not ask (no AppMutex): during UPDATE the player quits only after it has
+// started the installer, and with message boxes suppressed that check could
+// cancel the update.
+const
+  PlayerMutex = 'bitComposer-player-running';
+
 // The player's UPDATE button asks for the player back after a quiet install;
 // any other silent install (a script, a package manager) does not get one.
 function Relaunch: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
+// Retry until the player is gone; Cancel ends the uninstall. With message
+// boxes suppressed the answer is Cancel, so a quiet uninstall never waits
+// for an answer nobody can give.
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while Result and CheckForMutexes(PlayerMutex) do
+    Result := SuppressibleMsgBox('bitComposer is running. Quit it from its icon in the taskbar''s tray (the ^ by the clock), then press Retry.',
+      mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
