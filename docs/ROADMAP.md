@@ -603,3 +603,18 @@ After 1.0.0: how the player reaches people and fits their desktop.
   with a headphones preset; saved with the other settings. The vocabulary
   keeps saying where the game put each voice; the player decides how to
   present it.
+- **Faster re-imports (asked for 2026-12-07).** Importing a game again
+  reads every song and renders every voice again, whatever the readings
+  already keep: the reader runs each song's music driver in the emulator
+  (`translate/pack.py`, `_make`) and the lead pass renders each voice
+  alone (`translate/lead.py`), which is the time an import takes. A
+  song's reading is kept by its snapshot's hash with the translator's
+  version (`translate/store.py`), so a re-import could hash each file
+  first, skip the songs this version has read, and make the pack from the
+  kept readings. What it needs: the readings to keep what a pack is
+  counted from beside the notes and do not keep today (each note's
+  envelope, the snapshot's echo: `pack.gather`), and the lead pass to
+  leave a song it has heard as it is (`lead.passed` already reads its
+  marks) instead of rendering it again. Since 2.3.0 a DELETE keeps a
+  game's songs by default, so a game deleted and imported again would find
+  them all.
