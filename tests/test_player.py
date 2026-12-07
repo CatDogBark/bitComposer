@@ -2228,6 +2228,29 @@ class WindowHeadless(unittest.TestCase):
         win.close()
         del eng, win
 
+    def test_the_player_clears_what_a_stopped_import_left_as_it_starts(self):
+        """A quit or a crash during an import leaves its stage beside the packs; the player clears it as it starts, when
+        no import of its runs. A quiet Backend (a screenshot run, a test) leaves it: it may share the folder with a
+        player that is importing."""
+        import contextlib
+        import io
+        from unittest import mock
+        from bitcomposer.packs import library
+        from bitcomposer.player.backend import Backend
+        env = mock.patch.dict(os.environ, {"BITCOMPOSER_DATA_DIR": os.path.join(self.tmp.name, "data")})
+        env.start()
+        self.addCleanup(env.stop)
+        stage = library.packs_dir() / ".import-game_spc"
+        stage.mkdir(parents=True)
+        (library.packs_dir() / ".import-game_spc.progress").write_text("stage reading the songs\n")
+        quiet = Backend(music_dir=self.music, quiet=True, output_kind="null")
+        quiet.shutdown()
+        self.assertTrue(stage.is_dir())
+        with contextlib.redirect_stderr(io.StringIO()):
+            b = Backend(music_dir=self.music, output_kind="null")
+            b.shutdown()
+        self.assertEqual(list(library.packs_dir().iterdir()), [])
+
     def test_an_import_s_progress_leaves_the_vocabularies_and_the_packs_alone(self):
         """An import's progress has a signal of its own. On packsChanged, every progress line had the window read every
         vocabulary again (each pack file parsed several times) and build LIBRARY's panels anew, which wiped a name being

@@ -33,6 +33,11 @@ OUT = "out"                          # in the pack, in no part
 STAGE = ".import-"                   # a pack being imported, beside the others until it is done
 MAX_UNZIPPED = 256 * 1024 * 1024     # bytes an exported pack may unpack to
 MAX_FILES = 600
+IN_USE = "close what has a file of it open"   # Windows refuses to move a folder while a file in it is open
+# The names Windows keeps for its devices. A pack is a folder of its name, and a folder of one of these cannot be made
+# there (Path("nul").exists() is even true, so RENAME to nul said a pack of that name was here already). Refused on
+# every platform, so that a pack made on one can be added on any (decided 2026-12-06).
+DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))})
 
 
 class Exists(PackError):
@@ -41,6 +46,15 @@ class Exists(PackError):
     def __init__(self, name: str):
         super().__init__(f"a pack named {name} is here already")
         self.name = name
+
+
+def check_folder_name(name: str, source: str = "pack") -> str:
+    """A name a pack's folder is to take (RENAME, ADD, IMPORT): check_name's rule, and none of Windows' device names.
+    Loading a pack file asks only check_name: a pack already here keeps working."""
+    check_name(name, source=source)
+    if name in DEVICES:
+        raise PackError(f"{name} is a name Windows keeps for itself: choose another")
+    return name
 
 
 def data_dir() -> Path:
@@ -83,15 +97,24 @@ def _load(name: str) -> dict:
         raise PackError(f"{name}: cannot read its pack file ({e})") from None
 
 
-def _save(name: str, data: dict) -> None:
-    """Write a pack's pack.json in place, once it checks."""
-    folder = packs_dir() / name
-    pack, own = parse(data, folder, source=name)
+def _check(name: str, data: dict) -> None:
+    """Pack file data for the pack in the folder `name`, checked as it would be written there: nothing is written."""
+    pack, own = parse(data, packs_dir() / name, source=name)
     check_voices(pack["name"], own, source=name)            # RENAME gives the voices new registered names
+
+
+def _write(name: str, data: dict) -> None:
+    folder = packs_dir() / name
     tmp = folder / (PACK + ".tmp")
     tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, folder / PACK)
     unload(name)
+
+
+def _save(name: str, data: dict) -> None:
+    """Write a pack's pack.json in place, once it checks."""
+    _check(name, data)
+    _write(name, data)
 
 
 def parts(data: dict) -> tuple[dict, dict, list]:
@@ -228,13 +251,23 @@ def move(name: str, voice: str, to: str) -> None:
 def rename(name: str, new: str) -> None:
     if not _NAME.match(new or ""):
         raise PackError("a pack's name is lower-case letters, digits and _, starting with a letter, at most 24")
-    check_name(new, source=new)
+    check_folder_name(new, source=new)
     if (packs_dir() / new).exists():
         raise Exists(new)
     data = _load(name)
     data["name"] = new
-    _save(name, data)
-    os.replace(packs_dir() / name, packs_dir() / new)
+    _check(name, data)
+    # The folder moves first and the new name is written after it. Windows refuses the move while a file of the pack
+    # is open, and the pack is then left as it was; written first, pack.json said the new name in the old folder.
+    try:
+        os.replace(packs_dir() / name, packs_dir() / new)
+    except PermissionError:
+        raise PackError(f"the pack is in use: {IN_USE}, then rename it again") from None
+    try:
+        _write(new, data)
+    except OSError:
+        os.replace(packs_dir() / new, packs_dir() / name)    # back as it was
+        raise
     unload(name)
 
 
@@ -322,7 +355,7 @@ def add(src, replace: bool = False) -> str:
         except (OSError, ValueError) as e:
             raise PackError(f"{src}: not a pack ({e})") from None
         pack, own = parse(data, base, source=str(src))
-        name = check_name(pack["name"], source=str(src))
+        name = check_folder_name(pack["name"], source=str(src))
         check_voices(name, own, source=str(src))
         target = root / name
         if target.exists() and not replace:
@@ -395,7 +428,7 @@ class Import:
         from ..translate.pack import name_for
         self.source = Path(source)
         self.name = name or name_for(self.source.stem if is_archive(self.source) else self.source.name)
-        check_name(self.name)
+        check_folder_name(self.name)
         self.stage = packs_dir() / (STAGE + self.name)
         self.progress = packs_dir() / f"{STAGE}{self.name}.progress"
         self.errors = packs_dir() / f"{STAGE}{self.name}.errors"
@@ -466,6 +499,18 @@ class Import:
         seen, e = self._read_progress(seen)
         error = e or error
         code = self.proc.wait()
+        # Whatever goes wrong from here on is said to on_done: raised in this thread, it was said nowhere, and the
+        # window showed the last stage for ever.
+        try:
+            name, why = self._finish(code, error)
+        except Exception as e:
+            shutil.rmtree(self.stage, ignore_errors=True)
+            name, why = None, f"the import could not be finished ({_said(e)})"
+        self.on_done(name, why)
+
+    def _finish(self, code: int, error: str) -> tuple[str | None, str | None]:
+        """The import's end, once its worker has stopped: (its pack's name, None), the pack made anew in its place;
+        or (None, why), the stage removed and the pack here before left as it was."""
         try:
             err = self.errors.read_text(encoding="utf-8", errors="replace").strip().splitlines()
         except OSError:
@@ -474,22 +519,76 @@ class Import:
             f.unlink(missing_ok=True)
         if self._cancelled:
             shutil.rmtree(self.stage, ignore_errors=True)
-            self.on_done(None, "cancelled")
-        elif code != 0 or not (self.stage / PACK).is_file():
+            return None, "cancelled"
+        if code != 0 or not (self.stage / PACK).is_file():
             shutil.rmtree(self.stage, ignore_errors=True)
             why = error or (err[-1] if err else f"the import stopped (exit {code})")
-            self.on_done(None, why.removeprefix("bitcomposer.spc: "))
-        else:
-            target = packs_dir() / self.name
-            unload(self.name)
-            shutil.rmtree(target, ignore_errors=True)
+            return None, why.removeprefix("bitcomposer.spc: ")
+        target = packs_dir() / self.name
+        old = packs_dir() / f"{STAGE}{self.name}.old"
+        unload(self.name)
+        shutil.rmtree(old, ignore_errors=True)
+        aside = target.exists()
+        if aside:
+            # The pack here is moved aside, not removed in place: on Windows a file of it held open survived the
+            # removal, the move in was refused, and the old pack was left gutted. Refused here, nothing has changed.
+            try:
+                os.replace(target, old)
+            except PermissionError:
+                shutil.rmtree(self.stage, ignore_errors=True)
+                return None, f"the pack {self.name} is in use: {IN_USE}, then import again"
+        try:
             os.replace(self.stage, target)
-            self.on_done(self.name, None)
+        except OSError:
+            if aside:
+                os.replace(old, target)                     # the old pack back in its place
+            raise
+        shutil.rmtree(old, ignore_errors=True)              # what is left of it goes at the next start (clear_leftovers)
+        return self.name, None
 
     def cancel(self) -> None:
         if self.proc and self.proc.poll() is None:
             self._cancelled = True
+            if sys.platform.startswith("win") and _end_tree(self.proc.pid):
+                return
             self.proc.kill()
+
+
+def _end_tree(pid: int) -> bool:
+    """End a process and every process it started (Windows): the import's worker with its pool's helpers, which it
+    starts as processes of their own. Killed alone, the worker left them running, each until its broken pipe had been
+    said. Returns whether taskkill ended them."""
+    taskkill = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "taskkill.exe")
+    try:
+        done = subprocess.run([taskkill, "/T", "/F", "/PID", str(pid)], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def _said(e: Exception) -> str:
+    """An error in words: an OSError's own and the file it names, without the quotes and doubled backslashes of its
+    str() (a path's repr)."""
+    if isinstance(e, OSError) and e.strerror:
+        return f"{e.strerror}: {e.filename}" if e.filename else e.strerror
+    return f"{type(e).__name__}: {e}"
+
+
+def clear_leftovers() -> None:
+    """Take away what imports stopped before their end left beside the packs: a stage folder, its progress and errors
+    files, an old pack moved aside (each named .import-...). A quit while an import runs, or a crash, leaves them.
+    Called as the player starts, before any import of its runs."""
+    root = packs_dir()
+    for p in root.glob(STAGE + "*") if root.is_dir() else []:
+        try:
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+        except OSError:
+            pass                                            # one held open goes at a later start
 
 
 def preview(name: str, voice: str, part: str, path) -> Path:

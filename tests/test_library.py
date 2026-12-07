@@ -309,6 +309,167 @@ class Library(unittest.TestCase):
         self.assertEqual(done, [(None, "KeyError: 3")])
         self.assertEqual(library.listing(), [])
 
+    def refused(self, folder: Path, error=PermissionError):
+        """os.replace as Windows answers it while a file in `folder` is open: moving the folder is refused."""
+        from unittest import mock
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(src) == folder:
+                raise error(13, "Permission denied", str(src))
+            return real(src, dst)
+        return mock.patch("os.replace", replace)
+
+    def test_windows_device_names_are_refused_as_pack_names(self):
+        """A pack is a folder of its name, and Windows can make none named con, nul, com1 and the rest: RENAME to nul
+        said a pack of that name was here already. Refused on every platform, for RENAME, ADD and IMPORT alike."""
+        library.add(self.src)
+        for name in sorted(library.DEVICES):
+            with self.assertRaises(packfile.PackError) as cm:
+                library.rename("test_quest", name)
+            self.assertEqual(str(cm.exception), f"{name} is a name Windows keeps for itself: choose another")
+            with self.assertRaises(packfile.PackError):
+                library.Import(self.src, name)
+        self.assertEqual(len(library.DEVICES), 22)
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])
+        nul = Path(self.dir.name) / "nul"
+        nul.mkdir()
+        make_pack(nul)
+        (nul / "pack.json").write_text(json.dumps(dict(self.data, name="nul")))
+        with self.assertRaisesRegex(packfile.PackError, "nul is a name Windows keeps for itself"):
+            library.add(nul)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+        # an import named from its source gets _spc, so a device's name never reaches it
+        for name in library.DEVICES:
+            for source in (name, name.upper() + ".zip", f"{name} (SPC).7z"):
+                self.assertEqual(library.Import(Path(self.dir.name) / source).name, f"{name}_spc")
+
+    def test_a_rename_windows_refuses_leaves_the_pack_as_it_was(self):
+        """RENAME moves the folder first and writes the new name second: a move Windows refuses (a file of the pack
+        open) leaves the pack untouched. Written first, pack.json had said the new name in the old folder."""
+        library.add(self.src)
+        before = library.pack_file("test_quest").read_bytes()
+        with self.refused(library.packs_dir() / "test_quest"):
+            with self.assertRaises(packfile.PackError) as cm:
+                library.rename("test_quest", "quest_two")
+        self.assertEqual(str(cm.exception), "the pack is in use: close what has a file of it open, then rename it again")
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+        # moved, but its new pack file not written: moved back
+        from unittest import mock
+        with mock.patch.object(library, "_write", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                library.rename("test_quest", "quest_two")
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+
+    def test_a_pack_in_use_is_not_lost_to_its_import_made_anew(self):
+        """Importing a game again while a file of its pack is open: on Windows the file survived the old pack's removal,
+        the new pack's move in was refused inside the following thread, and the window waited at its last step for ever
+        over a gutted pack. The old pack is moved aside first; refused, it is left whole and the import says why."""
+        library.add(self.src)
+        library.move("test_quest", "oboe", "out")
+        before = library.pack_file("test_quest").read_bytes()
+        worker = f"import shutil, sys; shutil.copytree({str(self.src)!r}, sys.argv[1])"
+        with self.refused(library.packs_dir() / "test_quest"):
+            done = self.run_import(worker)
+        self.assertEqual(done, [(None, "the pack test_quest is in use: close what has a file of it open, then import again")])
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in (library.packs_dir() / "test_quest").iterdir()),
+                         sorted(p.name for p in self.src.iterdir()))
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])   # the stage is gone
+        self.assertEqual(self.run_import(worker), [("test_quest", None)])                    # closed, it goes through
+        self.assertEqual(library.listing()[0]["parts"]["lead"], ["flute", "oboe"])
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+
+    def test_whatever_goes_wrong_finishing_an_import_reaches_the_window(self):
+        """Any error in the import's last step is said through on_done, and the pack here before stays."""
+        from unittest import mock
+        library.add(self.src)
+        before = library.pack_file("test_quest").read_bytes()
+        worker = f"import shutil, sys; shutil.copytree({str(self.src)!r}, sys.argv[1])"
+        stage = library.packs_dir() / ".import-test_quest"
+        with self.refused(stage, error=OSError):                   # the new pack's move in fails: the old one back
+            [(name, why)] = self.run_import(worker)
+        self.assertIsNone(name)
+        self.assertEqual(why, f"the import could not be finished (Permission denied: {stage})")   # no repr's quotes
+        with mock.patch.object(library, "unload", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.run_import(worker), [(None, "the import could not be finished (RuntimeError: boom)")])
+        self.assertEqual(library.pack_file("test_quest").read_bytes(), before)
+        self.assertEqual([p.name for p in library.packs_dir().iterdir()], ["test_quest"])
+
+    def test_what_a_stopped_import_left_is_cleared(self):
+        """A quit or a crash during an import leaves its stage, its progress and errors files, or a pack moved aside;
+        the player clears them as it starts. Packs and the rest stay."""
+        library.clear_leftovers()                                  # no packs folder yet: nothing to do
+        library.add(self.src)
+        root = library.packs_dir()
+        for d in (".import-game_spc", ".import-test_quest.old"):
+            (root / d / "sub").mkdir(parents=True)
+            (root / d / "sub" / "a.wav").write_bytes(b"x")
+        for f in (".import-game_spc.progress", ".import-game_spc.errors"):
+            (root / f).write_text("stage reading the songs\n")
+        (root / ".elsewhere").mkdir()
+        library.clear_leftovers()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), [".elsewhere", "test_quest"])
+        self.assertEqual([p["name"] for p in library.listing()], ["test_quest"])
+
+    def test_stopping_an_import_on_windows_ends_its_helpers_too(self):
+        """cancel() ended only the worker; its pool's helpers ran on (each until its broken pipe had been said, in a box
+        of its own). On Windows the worker's whole tree is ended (taskkill /T), the worker's own kill if that fails."""
+        import subprocess
+        from unittest import mock
+
+        class Worker:
+            pid, killed = 4321, 0
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                self.killed += 1
+        job = library.Import(self.src, "test_quest")
+        for platform, code, runs, kills in (("win32", 0, 1, 0), ("win32", 128, 1, 1), ("linux", 0, 0, 1)):
+            job.proc, job._cancelled = Worker(), False
+            with mock.patch.object(sys, "platform", platform), \
+                    mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                    mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code)) as run:
+                job.cancel()
+            self.assertTrue(job._cancelled)
+            self.assertEqual((run.call_count, job.proc.killed), (runs, kills), platform)
+            if runs:
+                cmd, kw = run.call_args[0][0], run.call_args[1]
+                self.assertEqual((Path(cmd[0].replace("\\", "/")).name, cmd[1:]), ("taskkill.exe", ["/T", "/F", "/PID", "4321"]))
+                self.assertEqual(kw["creationflags"], 0x08000000)    # no console window
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(subprocess, "run", side_effect=FileNotFoundError):
+            job.proc = Worker()
+            job.cancel()
+        self.assertEqual(job.proc.killed, 1)                         # no taskkill: the worker's own kill
+
+    def test_the_windows_launcher_gives_a_helper_somewhere_to_write(self):
+        """A pool helper of the windowed executable starts with no sys.stderr, and its broken pipe, said there when the
+        import stopped, raised in a box of PyInstaller's. A helper gets os.devnull; the window and the worker do not
+        (the worker takes up the handles it is given)."""
+        import runpy
+        launcher = Path(__file__).resolve().parent.parent / "tools" / "windows" / "launch_player.py"
+        streams = runpy.run_path(str(launcher), run_name="launcher")["helper_streams"]   # not __main__: nothing runs
+        saved = sys.argv, sys.stdout, sys.stderr
+        given = []
+        try:
+            for argv in ([str(launcher), "--multiprocessing-fork", "parent_pid=1", "pipe_handle=2"], [str(launcher)],
+                         [str(launcher), library.WORKER, "--pack", "out"]):
+                sys.argv, sys.stdout, sys.stderr = argv, None, None
+                streams()
+                given.append((sys.stdout, sys.stderr))
+        finally:
+            sys.argv, sys.stdout, sys.stderr = saved
+        (out, err), window, worker = given
+        self.addCleanup(out.close)
+        self.addCleanup(err.close)
+        self.assertEqual((out.name, err.name), (os.devnull, os.devnull))
+        err.write("BrokenPipeError\n")                               # said to nowhere, raising nothing
+        self.assertEqual((window, worker), ((None, None), (None, None)))
+
     def test_the_worker_is_this_python_or_the_windows_exe(self):
         args = ["--pack", "out", "game"]
         self.assertEqual(library.worker_command(args), [sys.executable, "-m", "bitcomposer.spc", *args])

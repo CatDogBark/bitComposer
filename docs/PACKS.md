@@ -73,7 +73,10 @@ README's "Packs from your games").
   of this format it is.
 - **`name`**: lower-case letters, digits and `_`, starting with a letter,
   at most 24 characters, and not the name of a built-in sound. The pack's
-  own voices are known by `<name>_<voice>` in songs and the mixer.
+  own voices are known by `<name>_<voice>` in songs and the mixer. A pack
+  in the player's library is a folder of its name, so the library refuses
+  the names Windows keeps for its devices (`con`, `prn`, `aux`, `nul`,
+  `com1` to `com9`, `lpt1` to `lpt9`) on every platform.
 - **`label`**: a short name to show. Defaults to `name`.
 - **`palette`**: `chip`, `snes` or `genesis`: the chip whose engine rules
   the pack plays by (the SNES echo, the mix, the voices it can borrow).

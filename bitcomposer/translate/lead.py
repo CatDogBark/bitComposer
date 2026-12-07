@@ -44,9 +44,11 @@ SECONDS = 60.0
 def lufs(path: str, seconds: float = SECONDS) -> float | None:
     """A module's K-weighted integrated loudness over its first `seconds` (ffmpeg's ebur128), or None. ffmpeg's report,
     which prints the module's metadata too, is read as UTF-8 whatever the machine's locale, a byte that is not replaced
-    rather than raised on: the number read is ASCII."""
+    rather than raised on: the number read is ASCII. On Windows ffmpeg gets no console window: an import runs this in
+    the windowed player's helpers, where each call would open one."""
     o = subprocess.run(["ffmpeg", "-nostats", "-t", str(seconds), "-i", path, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stderr
     m = re.search(r"I:\s+(-?[\d.]+) LUFS", o)
     return float(m.group(1)) if m else None
 
