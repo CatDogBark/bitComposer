@@ -319,7 +319,7 @@ it from there and the publish workflow refuses a tag that does not match it.
    write its section again after step 2 (a Classic song's message names
    the version that wrote it; a written song's does not): each entry's
    `command` writes it, with `-o` and `-v` added, e.g.
-   `python3 -m bitcomposer.cli -s 1 -o "docs/tracks/The Starlit Arcade.it" -v`
+   `python3 -m bitcomposer.cli -s 1 -o "docs/tracks/The Buried Arcade.it" -v`
    or `python3 -m bitcomposer.cli --classic --sound megamanx -s 24 -o "docs/tracks/Grotto Charge.it" -v`
    (without `--classic` a command writes a written song). Bring the entry
    up to date from the `-v` output (key, tempo, form, length) and set its
