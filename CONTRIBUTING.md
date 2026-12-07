@@ -365,7 +365,9 @@ player offer a local file as the update. On a pipx install, build a wheel
 (`python3 -m pip wheel --no-deps -w dist .`) and run
 `bitcomposer-player --try-update dist/bitcomposer-X.Y.Z-py3-none-any.whl`;
 on Windows, `bitComposer.exe --try-update bitComposer-setup.exe` with an
-installer from a Windows build.
+installer from a Windows build. A player already open is handed the file.
+In the Windows zip, UPDATE opens the release page instead, here the
+file's folder.
 
 A pre-release tag (`v1.0.0rc1`) goes through the same path. PyPI lists it
 as a pre-release that `pip` and `pipx` only install by exact version, so it

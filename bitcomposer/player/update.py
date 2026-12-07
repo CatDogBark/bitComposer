@@ -7,7 +7,8 @@ when the emulator is installed so it follows the release, and the player
 restarts;
 the Windows executable downloads bitComposer-setup.exe from the release and
 runs it quietly, then quits so the installer can replace the files and
-start the new player. A checkout
+start the new player. The Windows zip, which runs without installing, is
+sent to the release page for the new zip. A checkout
 or a plain pip install is told what to run instead. A pre-release player
 sees pre-releases; a release player sees releases only, unless its
 CANDIDATES setting asks for them too (for trying a release candidate).
@@ -29,6 +30,11 @@ EXTRA = "import"             # the extra that brings the emulator (pyproject.tom
 EMULATOR = "bitcomposer-emu"
 BUILD_HELP = "https://github.com/CatDogBark/bitComposer/blob/main/CONTRIBUTING.md"   # building it from source
 DOWNLOAD_TIMEOUT = 30        # seconds the installer's download waits for its next bytes before it gives up
+
+# Why the last check could not say whether a newer release exists (an
+# exception), or None when it could. newer_release keeps its answer, a
+# release or None, and the player reads this beside it for SET > UPDATES.
+last_error = None
 
 
 def parse_version(text: str) -> tuple:
@@ -65,15 +71,69 @@ def local_release(path: str, current: str) -> dict:
     return rel
 
 
+def tls_context():
+    """How the check and the download verify GitHub. On Windows, through
+    Windows itself (truststore): Python's own verification reads the roots
+    already in the Windows store, and a fresh Windows 11 lacks the one
+    GitHub's API chains to, which Windows fetches only when asked through
+    its own verification (as Edge and PowerShell do). Elsewhere, and where
+    truststore is not installed (a pip install without it), None: Python's
+    own, as before."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ssl
+        import truststore
+    except ImportError:
+        return None
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
+def _open(url: str, timeout: float):
+    ctx = tls_context()
+    return urllib.request.urlopen(url, timeout=timeout, **({"context": ctx} if ctx is not None else {}))
+
+
+def failure_reason(e: BaseException) -> str:
+    """A failed check in a few plain words for SET > UPDATES: the
+    exception's own text (for a certificate, a line of OpenSSL's) says
+    little to most people."""
+    import socket
+    import ssl
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        return f"GitHub answered with error {e.code}"
+    cause = e.reason if isinstance(e, urllib.error.URLError) and isinstance(e.reason, BaseException) else e
+    # The order matters: each of these is an OSError, and a certificate error a ValueError too.
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        return "the connection to GitHub could not be verified"
+    if isinstance(cause, ssl.SSLError):
+        return "the secure connection to GitHub failed"
+    if isinstance(cause, TimeoutError):
+        return "GitHub did not answer in time"
+    if isinstance(cause, socket.gaierror):
+        return "GitHub could not be found: this computer may be offline"
+    if isinstance(cause, OSError):
+        return "GitHub could not be reached"
+    if isinstance(cause, ValueError):
+        return "GitHub's answer could not be read"
+    text = str(cause).strip()
+    return text.splitlines()[0][:120] if text else type(cause).__name__
+
+
 def newer_release(current: str, fetch=None, prereleases: bool = False) -> dict | None:
     """The newest release above `current`, as {"version", "tag", "page",
     "installer"} or None: release candidates too when `current` is one, or
-    when asked (SET > CANDIDATES). fetch(url) -> bytes is
+    when asked (SET > CANDIDATES). None also when the check failed, which
+    it says in last_error. fetch(url) -> bytes is
     replaceable for tests."""
-    fetch = fetch or (lambda url: urllib.request.urlopen(url, timeout=6).read())
+    global last_error
+    last_error = None
+    fetch = fetch or (lambda url: _open(url, 6).read())
     try:
         releases = json.loads(fetch(RELEASES_URL).decode("utf-8"))
-    except Exception:
+    except Exception as e:
+        last_error = e
         return None
     cur = parse_version(current)
     want_pre = prereleases or is_prerelease(current)
@@ -94,13 +154,19 @@ def newer_release(current: str, fetch=None, prereleases: bool = False) -> dict |
 
 
 def install_kind() -> str:
-    """How this player was installed: "frozen" (the Windows executable),
-    "pipx" (a pipx venv), or "other" (a checkout, a plain pip). pipx is told
+    """How this player was installed: "frozen" (the Windows executable, by
+    the installer), "portable" (the Windows executable from the zip, which
+    runs without installing), "pipx" (a pipx venv), or "other" (a checkout,
+    a plain pip). The installed copy has Inno's uninstaller beside the exe
+    (installer.iss leaves it in the program's folder: unins000.exe, the
+    number Inno's own) and the zip has none: its UPDATE running the
+    installer put a second, installed copy beside it and left itself as it
+    was. pipx is told
     by the metadata file it keeps at its venv's root: the venv's python is a
     link to the system one, so where the interpreter lives says nothing
     (that check, through resolve(), called every pipx install "other")."""
     if getattr(sys, "frozen", False):
-        return "frozen"
+        return "frozen" if any(Path(sys.executable).parent.glob("unins???.exe")) else "portable"
     if (Path(sys.prefix) / "pipx_metadata.json").exists():
         return "pipx"
     return "other"
@@ -163,7 +229,7 @@ def download(url: str, target: Path, report, stop=None, opener=None) -> bool:
     held the update screen, which had no way out while it ran, until the
     player was quit from the tray. stop (an Event, STOP on the screen) ends
     it between blocks: False. opener(url, timeout=) is replaceable for tests."""
-    opener = opener or urllib.request.urlopen
+    opener = opener or _open
     with opener(url, timeout=DOWNLOAD_TIMEOUT) as resp, open(target, "wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
         got, shown = 0, -1
@@ -197,10 +263,14 @@ def apply_update(release: dict, report, restart=None, stop=None) -> bool:
         if not url:
             report(f"no installer on release {release['tag']}: {release['page']}", None)
             return False
+        # The installer goes where the player that it starts removes it
+        # (remove_leftover_installer); a download stopped or failed goes at
+        # once. Each update had left its 57 MB behind.
+        target = Path(tempfile.gettempdir()) / INSTALLER_NAME
         try:
-            target = Path(tempfile.gettempdir()) / INSTALLER_NAME
             report(f"downloading {url}", 0.0)
             if not download(url, target, report, stop):
+                _remove(target)
                 report("download stopped; the player is unchanged", None)
                 return False
             report("starting the installer: it shows its own progress, then reopens bitComposer", 1.0)
@@ -211,9 +281,15 @@ def apply_update(release: dict, report, restart=None, stop=None) -> bool:
             os.startfile(str(target), "open", "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH=1")  # noqa: S606
             return True
         except Exception as e:
+            _remove(target)
             report(f"update failed: {e}", None)
             report(f"get it at {release['page']}", None)
             return False
+    if kind == "portable":
+        report("this is the copy that runs without installing (the zip): the installer would put a second, "
+               "installed copy beside it and leave this one as it is,", None)
+        report(f"so get the new zip from the release page: {release['page']}", None)
+        return False
     if kind == "pipx":
         cmd = pipx_command()
         spec = release.get("spec") or update_spec(release["version"])
@@ -246,6 +322,22 @@ def apply_update(release: dict, report, restart=None, stop=None) -> bool:
     report("this copy was not installed by pipx or the installer (a checkout, or a plain pip),", None)
     report(f"so update it the way it was installed. The release: {release['page']}", None)
     return False
+
+
+def _remove(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def remove_leftover_installer() -> None:
+    """The installer an UPDATE downloaded, still in the temporary folder:
+    the player it starts removes it. The Windows executable only (pipx
+    downloads none). The installer may still be finishing when the new
+    player opens, holding its own file, so a refusal is let be."""
+    if getattr(sys, "frozen", False):
+        _remove(Path(tempfile.gettempdir()) / INSTALLER_NAME)
 
 
 # What pip says when the index it read has no such version.

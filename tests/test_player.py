@@ -814,7 +814,7 @@ class UpdateCheck(unittest.TestCase):
         self.assertIsNone(u.newer_release("1.0.0", fetch))
         # a dead network is no update, not an error
         self.assertIsNone(u.newer_release("1.0.0", lambda url: (_ for _ in ()).throw(OSError("offline"))))
-        self.assertIn(u.install_kind(), ("frozen", "pipx", "other"))
+        self.assertIn(u.install_kind(), ("frozen", "portable", "pipx", "other"))
 
     def test_pipx_is_told_by_its_metadata_file(self):
         """pipx's venv python links to the system one, so the interpreter's
@@ -1006,27 +1006,34 @@ class UpdateCheck(unittest.TestCase):
                 self.assertEqual(fh.read(), payload)
             self.assertEqual([s[0] for s in started], [target])       # the installer started
             self.assertIn(("  100%     0.3 of 0.3 MB", 1.0), lines)
-            # a stalled connection: the timeout ends it, and nothing is started
+            # a stalled connection: the timeout ends it, and nothing is started; what came is deleted at once (each
+            # update had left its installer in the temporary folder), here and in each way out below
             quit_now, asked, started, lines = update(lambda: Served(payload, stall=True))
             self.assertFalse(quit_now)
             self.assertEqual(started, [])
             self.assertTrue(any(text.startswith("update failed: timed out") for text, _ in lines))
+            self.assertFalse(os.path.exists(target))
             # cut short: not an installer
             quit_now, _, started, lines = update(lambda: Served(payload[:1000], length=len(payload)))
             self.assertFalse(quit_now)
             self.assertEqual(started, [])
             self.assertTrue(any("ended at 1000 of" in text for text, _ in lines))
-            # STOP: the download ends at its next block
+            self.assertFalse(os.path.exists(target))
+            # STOP: the download ends at its next block, and the part that came goes
             stop = threading.Event()
+            written = []
 
             class Stopped(Served):
                 def read(self, n):
                     stop.set()                                         # pressed while the first block comes in
+                    written.append(os.path.exists(target))
                     return super().read(n)
             quit_now, _, started, lines = update(lambda: Stopped(payload), stop=stop)
             self.assertFalse(quit_now)
             self.assertEqual(started, [])
             self.assertEqual(lines[-1][0], "download stopped; the player is unchanged")
+            self.assertEqual(written, [True])                          # it was being written
+            self.assertFalse(os.path.exists(target))
             # and the timeout reaches the socket: a server that takes the connection and never answers
             server = socket.socket()
             server.bind(("127.0.0.1", 0))
@@ -1037,6 +1044,177 @@ class UpdateCheck(unittest.TestCase):
                 with self.assertRaises((TimeoutError, OSError)):
                     u.download(f"http://127.0.0.1:{server.getsockname()[1]}/setup.exe", os.path.join(t, "x.exe"), lambda *a: None)
                 self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_failed_check_is_kept_and_said_in_plain_words(self):
+        """newer_release still answers None when it could not check, and says why in last_error: a failed check had
+        said nothing at all, so a fresh Windows 11, which lacks the root certificate GitHub's API needs, was never
+        offered an update nor told why. The reason is put in a few plain words, a certificate's not as OpenSSL's
+        line."""
+        import socket
+        import ssl
+        import urllib.error
+        from bitcomposer.player import update as u
+        self.addCleanup(setattr, u, "last_error", None)
+
+        def failing(e):
+            def fetch(url):
+                raise e
+            return fetch
+        cert = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                                               "unable to get local issuer certificate (_ssl.c:1018)")
+        self.assertIsNone(u.newer_release("1.0.0", failing(urllib.error.URLError(cert))))
+        self.assertIsInstance(u.last_error, urllib.error.URLError)
+        self.assertEqual(u.failure_reason(u.last_error), "the connection to GitHub could not be verified")
+        # a check that worked clears it, a newer release or none
+        self.assertIsNone(u.newer_release("1.0.0", lambda url: b"[]"))
+        self.assertIsNone(u.last_error)
+        for e, words in ((urllib.error.HTTPError(u.RELEASES_URL, 403, "rate limit exceeded", {}, None), "GitHub answered with error 403"),
+                         (urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution")), "GitHub could not be found: this computer may be offline"),
+                         (urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")), "GitHub could not be reached"),
+                         (TimeoutError("The read operation timed out"), "GitHub did not answer in time"),
+                         (urllib.error.URLError(socket.timeout("timed out")), "GitHub did not answer in time"),
+                         (urllib.error.URLError(ssl.SSLError(1, "[SSL: WRONG_VERSION_NUMBER] wrong version number")), "the secure connection to GitHub failed"),
+                         (cert, "the connection to GitHub could not be verified")):
+            self.assertIsNone(u.newer_release("1.0.0", failing(e)))
+            self.assertIs(u.last_error, e)
+            self.assertEqual(u.failure_reason(u.last_error), words)
+        self.assertIsNone(u.newer_release("1.0.0", lambda url: b"<html>"))      # not GitHub's JSON
+        self.assertEqual(u.failure_reason(u.last_error), "GitHub's answer could not be read")
+        self.assertEqual(u.failure_reason(RuntimeError("first line\nsecond")), "first line")
+
+    def test_windows_verifies_github_through_windows(self):
+        """On Windows the check and the download verify GitHub through Windows itself (truststore), which fetches a
+        root certificate the machine lacks; Python's own verification read only the roots already there. Elsewhere,
+        and where truststore is not installed, no context is passed: Python's own verification, as before."""
+        import ssl
+        import types
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer.player import update as u
+        self.addCleanup(setattr, u, "last_error", None)
+        made = []
+
+        class Context:
+            def __init__(self, protocol):
+                made.append(protocol)
+        truststore = types.ModuleType("truststore")
+        truststore.SSLContext = Context
+
+        class Answer:
+            headers = {"Content-Length": "2"}
+
+            def __init__(self):
+                self.data = b"[]"
+            def read(self, n=-1):
+                block, self.data = self.data, b""
+                return block
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+        asked = []
+
+        def urlopen(url, timeout=None, **kw):
+            asked.append(kw)
+            return Answer()
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(u.urllib.request, "urlopen", urlopen):
+            for platform, module, through_windows in (("win32", truststore, True), ("linux", truststore, False),
+                                                      ("darwin", truststore, False), ("win32", None, False)):
+                asked.clear()
+                with mock.patch.object(sys, "platform", platform), mock.patch.dict(sys.modules, {"truststore": module}):
+                    self.assertIsNone(u.newer_release("1.0.0"))                 # the check
+                    self.assertIsNone(u.last_error)
+                    self.assertTrue(u.download("https://example.invalid/bitComposer-setup.exe", Path(t) / "x.exe",
+                                               lambda *a: None))                # the installer's download
+                self.assertEqual(len(asked), 2, platform)
+                for kw in asked:
+                    if through_windows:
+                        self.assertIsInstance(kw.get("context"), Context)
+                    else:
+                        self.assertNotIn("context", kw, (platform, module))
+        self.assertEqual(made, [ssl.PROTOCOL_TLS_CLIENT] * 2)
+
+    def test_the_zip_copy_is_sent_to_the_release_page(self):
+        """The Windows zip runs without installing, and its UPDATE ran the installer, which put a second, installed
+        copy beside it and left the zip's as it was. It is told from the installed copy by Inno's uninstaller, which
+        the installer leaves beside the exe, and its UPDATE downloads nothing and gives the release page."""
+        from unittest import mock
+        from bitcomposer.player import update as u
+        with tempfile.TemporaryDirectory() as t:
+            exe = os.path.join(t, "bitComposer.exe")
+            open(exe, "wb").close()
+            with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", exe):
+                self.assertEqual(u.install_kind(), "portable")
+                lines = []
+                rel = {"version": "9.9.9", "tag": "v9.9.9", "page": "https://example.invalid/releases/tag/v9.9.9",
+                       "installer": "https://example.invalid/bitComposer-setup.exe"}
+                with mock.patch.object(u, "download", mock.Mock(side_effect=AssertionError("downloaded"))), \
+                        mock.patch.object(os, "startfile", mock.Mock(side_effect=AssertionError("started")), create=True):
+                    self.assertFalse(u.apply_update(rel, lambda text, progress: lines.append(text)))
+                self.assertIn("without installing", lines[0])
+                self.assertTrue(lines[-1].endswith(rel["page"]))
+                open(os.path.join(t, "unins000.exe"), "wb").close()
+                self.assertEqual(u.install_kind(), "frozen")
+
+    def test_the_new_player_removes_the_installer_left_behind(self):
+        """The installer an UPDATE downloaded is removed by the player it starts (each update had left its 57 MB in
+        the temporary folder); the Windows executable only, and a refusal (the installer still finishing) is let be."""
+        from unittest import mock
+        from bitcomposer.player import update as u
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(u.tempfile, "gettempdir", lambda: t):
+            left = os.path.join(t, u.INSTALLER_NAME)
+            open(left, "wb").close()
+            u.remove_leftover_installer()                                      # not the Windows executable: kept
+            self.assertTrue(os.path.exists(left))
+            with mock.patch.object(sys, "frozen", True, create=True):
+                with mock.patch.object(u.Path, "unlink", mock.Mock(side_effect=PermissionError(13, "in use"))):
+                    u.remove_leftover_installer()
+                self.assertTrue(os.path.exists(left))
+                u.remove_leftover_installer()
+                self.assertFalse(os.path.exists(left))
+                u.remove_leftover_installer()                                  # none there: nothing to say
+
+    def test_a_second_launch_hands_on_try_update(self):
+        """A launch while a player is open hands off to it and quits, and it dropped --try-update: it sends it now,
+        with the file's whole path, and the open player offers it as a --try-update at its own start does."""
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer.player import app
+        from bitcomposer.player import update as u
+        with tempfile.TemporaryDirectory() as t:
+            setup = os.path.join(t, "a folder", "bitComposer-setup.exe")
+            os.makedirs(os.path.dirname(setup))
+            open(setup, "wb").close()
+            here = os.getcwd()
+            os.chdir(t)                                                         # given as the second launch's folder has it
+            try:
+                message = app._hand_off("token-1", os.path.join("a folder", "bitComposer-setup.exe"))
+            finally:
+                os.chdir(here)
+            whole = str(Path(setup).resolve())
+            pending = bytearray()
+            pending.extend(message[:9])                                         # a line can come in pieces
+            got = app._requests(pending)
+            pending.extend(message[9:])
+            got += app._requests(pending)
+            self.assertEqual(got, [("show", "token-1"), ("try-update", whole)])
+            self.assertEqual(pending, b"")
+            # without --try-update, the message is the one it always was, and an older player's still reads
+            self.assertEqual(app._hand_off("", None), b"show \n")
+            self.assertEqual(app._requests(bytearray(b"show \n")), [("show", "")])
+
+            class Window:
+                def __init__(self):
+                    self.offered, self.told = [], []
+                def offer(self, rel): self.offered.append(rel)
+                def notify(self, text): self.told.append(text)
+            for kind, offered in (("frozen", True), ("portable", True), ("pipx", True), ("other", False)):
+                w = Window()
+                with mock.patch.object(u, "install_kind", lambda k=kind: k):
+                    app._try_update(w, whole)
+                if offered:
+                    self.assertEqual([r["installer"] for r in w.offered], [Path(whole).as_uri()])
+                    self.assertEqual(w.told, [])
+                else:
+                    self.assertEqual((w.offered, len(w.told)), ([], 1))
 
     def test_restart_leaves_the_one_time_options_behind(self):
         """After an update the new player starts on the same command, less a
@@ -2092,6 +2270,80 @@ class WindowHeadless(unittest.TestCase):
             b.closeUpdate()
             self.pump(0.2)
             self.assertEqual(b.updateState, "")
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+
+    def test_a_failed_update_check_is_said_under_set(self):
+        """A check that could not say whether a newer release exists says why under SET > UPDATES, in plain words: it
+        had said nothing. A check that works again takes it away, and so does turning the check off."""
+        import ssl
+        import urllib.error
+        from unittest import mock
+        from bitcomposer.player import update as u
+        b, warnings = self.b, []
+        self.addCleanup(setattr, u, "last_error", None)
+        cert = urllib.error.URLError(ssl.SSLCertVerificationError(
+            1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1018)"))
+
+        def check(error):
+            def newer(current, fetch=None, prereleases=False):
+                u.last_error = error
+                return None
+            return newer
+        eng, win = self._window(b, warnings, 1100, 900)
+        win.show()
+        win.setProperty("showSettings", True)
+        self.pump(0.3)
+        said = _item(win, "updateError")
+        self.assertFalse(said.property("visible"))
+        with mock.patch.object(u, "newer_release", check(cert)):
+            b.start()
+            self.assertTrue(self.pump(3, lambda: b.updateError != ""))
+        self.pump(0.2)
+        self.assertTrue(said.property("visible"))
+        self.assertEqual(said.property("text"), "Could not check for updates (the connection to GitHub could not be verified).")
+        self.assertEqual(b.updateVersion, "")
+        with mock.patch.object(u, "newer_release", check(None)):
+            b.start()
+            self.assertTrue(self.pump(3, lambda: b.updateError == ""))
+        self.pump(0.2)
+        self.assertFalse(said.property("visible"))
+        with mock.patch.object(u, "newer_release", check(TimeoutError("timed out"))):
+            b.start()
+            self.assertTrue(self.pump(3, lambda: b.updateError == "GitHub did not answer in time"))
+        b.setCheckUpdates(False)
+        self.pump(0.2)
+        self.assertEqual(b.updateError, "")
+        self.assertFalse(said.property("visible"))
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
+    def test_the_zip_copy_s_update_opens_the_release_page(self):
+        """The Windows zip's UPDATE says it is the copy that runs without installing and offers the release page,
+        where the new zip is, in place of UPDATE NOW: it ran the installer, which put a second copy beside it."""
+        from unittest import mock
+        from bitcomposer.player import update as u
+        b, warnings, opened = self.b, [], []
+        b.openUrlRequested.connect(opened.append)
+        with mock.patch.object(u, "install_kind", lambda: "portable"):
+            eng, win = self._window(b, warnings, 1100, 900)
+            win.show()
+            b.offer({"version": "9.9.9", "tag": "v9.9.9", "page": "https://example.invalid/releases/tag/v9.9.9",
+                     "installer": "https://example.invalid/bitComposer-setup.exe"})
+            b.applyUpdate()
+            self.pump(0.3)
+            self.assertEqual(b.updateState, "confirm")
+            self.assertFalse(_item(win, "updateNow").property("visible"))
+            page = _item(win, "updatePage")
+            self.assertTrue(page.property("visible"))
+            self.assertTrue(page.property("hot"))
+            _click(self, win, page)
+            self.pump(0.2)
+        self.assertEqual(opened, ["https://example.invalid/releases/tag/v9.9.9"])
+        self.assertEqual(b.updateState, "confirm")                      # LATER closes it, as for a checkout
         self.assertEqual(warnings, [])
         win.close()
         del eng, win
