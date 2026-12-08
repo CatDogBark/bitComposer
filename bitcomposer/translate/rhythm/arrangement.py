@@ -1752,7 +1752,9 @@ def struck_places_field(song) -> str:
             notes = sorted(n for n in voices[v] if not math.isnan(n[2]))
             if not notes:
                 continue
-            lengths = sorted(n[1] for n in notes)
+            lengths = sorted(n[1] for n in notes if not math.isnan(n[1]))   # a note with no end read (cut off where the song's
+            if not lengths:                                 # recording stops) has no length: among the lengths it sorted anywhere, and
+                continue                                    # where it fell on the middle the whole game's count stopped on round(NaN)
             words = []
             for label, (bar, n, _) in (first.items() if formed else [("", (0, len(song.bars), None))]):
                 bars = []

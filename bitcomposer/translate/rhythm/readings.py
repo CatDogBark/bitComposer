@@ -325,9 +325,31 @@ class _Loudness(dict):
     strikes: dict = {}
 
 
+LOWEST_NOTE = 0                       # the lowest note a song is written with (a module's C-0, MIDI 0)
+BELOW_RANGE = "below the note range"  # why load leaves a song out: most of a part's notes read under LOWEST_NOTE
+MISREAD = 0.5                         # a part with more than this share of its pitched notes under LOWEST_NOTE has its pitch misread
+
+
+def _in_range(rows, drums: bool = False) -> tuple[list, int]:
+    """A voice's rows (the store's: start, length, midi, ...) without the pitches read under LOWEST_NOTE, and how many
+    there were. Such a pitch is no note of the music: a slide's tail, or a sample whose fundamental was read octaves
+    low. In a pitched part the note is left out, as an unpitched one is; a kit's hit stays a hit, unpitched (NaN). Kept,
+    the low-high spans counted from it (a part's register, a sample's range, the balance token's) read "-16--4",
+    which no reader of a span takes, and a song written on that token or sample stopped with a ValueError."""
+    under = sum(1 for r in rows if r[2] < LOWEST_NOTE)      # NaN, an unpitched hit, is not under anything
+    if not under:
+        return rows, 0
+    if drums:
+        return [r if not r[2] < LOWEST_NOTE else (r[0], r[1], math.nan, *r[3:]) for r in rows], under
+    return [r for r in rows if not r[2] < LOWEST_NOTE], under
+
+
 def load(db, game: str | None = None) -> tuple[list[Song], dict]:
     """The songs to count (game: only that game's), and why the others were
-    left out: {"free time": n, "mostly silent": n}; the harmony counts' songs."""
+    left out: {"free time": n, "mostly silent": n, BELOW_RANGE: n}; the harmony counts' songs. A note read under
+    LOWEST_NOTE is left out of its part (_in_range); a song with a part most of whose pitched notes were read there
+    (MISREAD) is left out whole, that part's pitch being misread: Star Fox's Boss (Space Armada), its whole bass line
+    near MIDI -12, or a sound effect kept as a song (Super Metroid's Samus Aran's Final Cry, a "bass" from -32 to -4)."""
     songs, out = [], Counter()
     where, args = ("WHERE game = ?", (game,)) if game else ("", ())
     for sid, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game_name, tonic, mode in db.execute(
@@ -365,10 +387,12 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
             keys[idx] = key
             song.pieces[key] = piece
         basses = {}
+        under, pitched = Counter(), Counter()                # each pitched part's notes read under LOWEST_NOTE, and its pitched notes
         level_rows, kit_rows, kit_pitch_rows, kit_rate_rows, kit_hold_rows, kit_pan_rows = {}, {}, {}, {}, {}, {}
         for voice, role, of, evidence, blob in db.execute("SELECT voice, role, [of], evidence, notes FROM voices WHERE song = ?", (sid,)):
             if voice >= R.SECOND_BASE:                    # a channel's second instrument, a voice of its own (round 89): kept beside the counts,
                 rows = [r for r in store.unpack(blob) if r[0] < end and r[3] > 0 and not math.isnan(r[2])]   # not in them, until its word
+                rows, _ = _in_range(rows)
                 song.second_voices[voice] = (role, [(s, length, m, keys.get(int(i), "noise")) for s, length, m, level, _, i, *_ in rows])
                 continue
             try:
@@ -380,6 +404,11 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
             if role in PARTS:
                 into = song.rolls if evidence and '"roll"' in evidence else song.notes
                 rows = [r for r in store.unpack(blob) if r[0] < end and r[3] > 0 and (role == R.DRUMS or not math.isnan(r[2]))]
+                if role != R.DRUMS:
+                    pitched[role] += len(rows)
+                rows, low = _in_range(rows, drums=role == R.DRUMS)
+                if role != R.DRUMS:
+                    under[role] += low
                 if SAMPLE_LOUDNESS:                         # a level as loudness: the voice volume times its sample's own (round 56; the drums' too, round 63)
                     secs = 60.0 / (bpm or 120.0)                # the note's length in seconds: its strike, then its body (round 65)
                     rows = [(s, length, m, level * loudness_factor(keys.get(int(i), "noise"), length * secs), pan, i, *rest) for s, length, m, level, pan, i, *rest in rows]
@@ -434,6 +463,9 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
             song.echo_sends = {int(k[6:]): float(v) for k, v in echo.items() if k.startswith("voice_")}
             song.echo_sample_sends = {k[7:]: float(v) for k, v in echo.items() if k.startswith("sample_")}   # by the sample's key
         song.vibrato = vibrato_of_features(dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'vibrato'", (sid,)).fetchall()))
+        if any(n > MISREAD * pitched[role] for role, n in under.items()):   # a part's pitch misread: the song is not counted
+            out[BELOW_RANGE] += 1
+            continue
         songs.append(song)
     return songs, dict(out)
 

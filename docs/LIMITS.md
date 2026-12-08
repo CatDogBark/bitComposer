@@ -236,6 +236,24 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   holds its vibrato as that version read it, three times too fast
   where the pitch crossed a high-byte boundary, until it is imported
   again.
+- **A song whose part was read below the lowest note is left out of
+  an imported game's vocabulary.** A pitch is read from a sample's
+  fundamental and the rate the SNES chip plays it at. Where the
+  fundamental is read octaves low, every note of the part comes out
+  octaves low with it: Star Fox's Boss (Space Armada) has its whole
+  bass line near MIDI -12, and a sound effect kept as a song reads
+  lower still (Super Metroid's Samus Aran's Final Cry, a "bass" from
+  -32 to -4). No song can be written with a note under MIDI 0, so a
+  song with a part most of whose pitched notes were read there is not
+  counted (`rhythm.load`, the reason "below the note range"; the
+  import's log says how many), and a stray note read there, a slide's
+  tail, is left out of its part. Of nine games looked at it leaves out
+  ten songs: five of EarthBound's 160, two of Star Fox's 45, one each
+  of Donkey Kong Country 2's 88, Donkey Kong Country 3's 69 and Super
+  Metroid's 27. Final Fantasy VI has no such note. A part read low
+  but above MIDI 0 is still counted as read (Super Metroid's Tourian,
+  a bass near MIDI 8). What would change it: the reader finding such a
+  sample's fundamental, which is the reader's work and not a word.
 - **A song is written in bars of four at the beat its token song was
   read at.** Three of FFVI's songs come back at a lag no bar of four
   fits: Dancing Mad (part 5) (bars of 4/4 and 7/8 in turn, by

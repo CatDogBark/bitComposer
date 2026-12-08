@@ -6911,6 +6911,17 @@ class ChordPartVoicesTests(unittest.TestCase):
         s = song([(0, 4, None, "A"), (4, 4, None, "B")])
         self.assertEqual(rhythm.struck_places_field(s), "a2~30:A-/0.24+B-/12")                     # a rest its usual bar in both; what it plays
         self.assertEqual(rhythm.struck_places_field(song([])), "a2~30:0.24")                       # no form: the bar it plays, the song through
+        # a note with no end read has no length: among the lengths it sorted anywhere, and where it fell on the middle the
+        # count of the whole game stopped on round(NaN) (EarthBound, Secret of Evermore and three more games had no vocabulary)
+        nan = float("nan")
+        cut = [(4.0, 0.3, 67.0, "g"), (6.0, nan, 67.0, "g"), (12.0, nan, 67.0, "g"), (14.0, nan, 67.0, "g"), (21.0, nan, 67.0, "g")]   # the middle one has none
+        def cut_song(notes):
+            s = song([])
+            s.notes = {"accompaniment": sorted(line + notes)}
+            s.voice_notes = {0: ("accompaniment", line), 1: ("accompaniment", notes)}
+            return s
+        self.assertEqual(rhythm.struck_places_field(cut_song(cut)), "a2~30:0.24")                  # the length is of the notes that have one
+        self.assertEqual(rhythm.struck_places_field(cut_song([n for n in cut if n[1] != n[1]])), "")   # none has: the voice says no word
         self.assertEqual(whole.struck_places_of("a2~30:A-/0.24+B-/12"), {R.ACCOMP: {1: (0.3, {"A": [], "B": []})}})   # round 159's reading: it rests
         self.assertEqual(whole.voice_places_of("a2~30:A-/0.24+B-/12"), {R.ACCOMP: {1: {"A": [0, 24], "B": [12]}}})
         self.assertEqual(whole.voice_places_of("a3~45:A-+B0.6.18,h2~20:0.12"), {R.ACCOMP: {2: {"B": [0, 6, 18]}}, R.HARMONY: {1: {"": [0, 12]}}})

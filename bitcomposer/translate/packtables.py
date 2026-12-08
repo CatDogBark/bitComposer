@@ -197,7 +197,10 @@ def build(db, game: str | None, say=lambda *a: None) -> dict:
     """The tables for one game from its readings (None: every game's songs together, the library's vocabulary):
     {"source": ..., "tables": {name: entry}}."""
     from . import lead
-    songs = {"rhythm": rhythm.load(db, game)[0], "phrases": phrases.load(db, game)[0]}
+    counted, left = rhythm.load(db, game)
+    songs = {"rhythm": counted, "phrases": phrases.load(db, game)[0]}
+    if left.get(rhythm.BELOW_RANGE):                        # said: a game's song the vocabulary is counted without
+        say(f"  {left[rhythm.BELOW_RANGE]} songs left out: a part read {rhythm.BELOW_RANGE}")
     heard = lead.passed(db, game)                           # the tune's voice by ear (round 64): a game read again loses it, and its tables count the label
     out = {"source": {"game": game or "library", "songs": len(songs["rhythm"]), "version": VERSION,
                       "votes": VOTES, "discount": DISCOUNT, "lead": heard}, "tables": {}}
