@@ -51,6 +51,9 @@ REPEATS = 4                          # a pool repeats its most used sample this 
 LONG = 0.5                           # seconds: a drum ringing this long is a cymbal
 KIT_HITS = 30                        # drum-role hits a named drum sample needs to go into the pack beyond the kit's slots (round 63)
 WHY = "translator.json"              # beside pack.json: the songs read, and why each sample is where it is
+SONG_IDS = "song_ids"                # in WHY: the reading ids of the songs the pack was made from (2.3.0). A pack is otherwise tied to
+                                      # its songs only by the game's name in their tags, which two packs can share (two imports of FFVI
+                                      # sets were both "Final Fantasy 6"); DELETE's YES, AND ITS SONGS forgets by it (packs/library.py)
 
 # the generator's pools each part fills
 POOLS = {R.MELODY: ("lead",), R.HARMONY: ("harmony",), R.ACCOMP: ("harmony",), R.COUNTER: ("counter",),
@@ -448,9 +451,11 @@ def _note_lead(why_path: Path, passed: dict) -> None:
     why_path.write_text(json.dumps(why, indent=1) + "\n", encoding="utf-8")
 
 
-def write(data: dict, files: dict, out: Path, reasons: dict | None = None, songs: int | None = None, game: str | None = None) -> Path:
+def write(data: dict, files: dict, out: Path, reasons: dict | None = None, songs: int | None = None, game: str | None = None,
+          ids: list | None = None) -> Path:
     """The pack file and its WAVs into `out`, with why its samples are where
-    they are (WHY: the songs read, and why()'s reasons) when given."""
+    they are (WHY: the songs read, and why()'s reasons) when given, and the
+    reading ids of the songs it was made from (SONG_IDS) where given."""
     out.mkdir(parents=True, exist_ok=True)
     for v, (pcm, rate) in files.items():
         with wave.open(str(out / f"{v}.wav"), "wb") as w:
@@ -459,7 +464,10 @@ def write(data: dict, files: dict, out: Path, reasons: dict | None = None, songs
             w.setframerate(rate)
             w.writeframes(pcm.tobytes())
     if reasons is not None:
-        (out / WHY).write_text(json.dumps({"songs": songs, "game": game, "why": reasons}, indent=1) + "\n", encoding="utf-8")
+        record = {"songs": songs, "game": game, "why": reasons}
+        if ids is not None:
+            record[SONG_IDS] = list(ids)
+        (out / WHY).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     path = out / "pack.json"
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return path
@@ -527,6 +535,7 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
         raise ValueError("no SPC files to read")
     from . import store
     g, games, db = Gathered(), Counter(), None
+    ids = {}                                                # the songs the pack is made from, in order, each once
     stage(READING)
     if progress:
         progress(0, len(files))
@@ -546,6 +555,7 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
             if not store.known(db, r.id):
                 store.keep(db, r)
             games[r.game] += 1
+            ids[r.id] = None                                # a set holding one snapshot twice reads it as one song
             gather_song(g, r, snap)
             del r, snap                                     # the last song too, not held through the stages after
     if not g.songs:
@@ -566,7 +576,7 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
     first = Path(paths[0])
     folder = first.name if first.is_dir() else first.stem if archives.is_archive(first) else first.parent.name
     data, wavs = build(g, decode, name or name_for(folder))
-    path = write(data, wavs, Path(out), why(g, data), g.songs, game=game)
+    path = write(data, wavs, Path(out), why(g, data), g.songs, game=game, ids=list(ids))
     v = data["voices"]
     say(f"{path}: {g.songs} songs read, {len(wavs)} samples; " +
         ", ".join(f"{pool} {len(set(ks))}" for pool, ks in v.items() if pool != "drums") +

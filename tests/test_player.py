@@ -3481,6 +3481,180 @@ class WindowHeadless(unittest.TestCase):
         win.close()
         del eng, win
 
+    def _songs_of_a_game(self):
+        """A backend whose data folder has a pack recording the songs it was made from (2.3.0), those songs in the
+        readings (stand-ins: test_library.keep_song), and a library vocabulary counted over them; the vocabularies the
+        backend's own, read from the folder."""
+        import json
+        import shutil
+        from pathlib import Path
+        from bitcomposer import vocabularies
+        from bitcomposer.packs import library, packfile
+        from bitcomposer.player.backend import Backend
+        from bitcomposer.translate import store
+        from test_library import keep_song, make_pack
+        old = os.environ.get("BITCOMPOSER_DATA_DIR")
+        os.environ["BITCOMPOSER_DATA_DIR"] = os.path.join(self.tmp.name, "data")
+        self.addCleanup(lambda: os.environ.__setitem__("BITCOMPOSER_DATA_DIR", old) if old is not None
+                        else os.environ.pop("BITCOMPOSER_DATA_DIR", None))
+        b = Backend(music_dir=self.music, quiet=True, output_kind="null")
+        self.addCleanup(shutil.rmtree, self.tmp.name, True)       # last: the shutdown saves into it after tearDown removed it
+        self.addCleanup(b.shutdown)
+        self.addCleanup(packfile.unload, "test_quest")
+        src = Path(self.tmp.name) / "made"
+        src.mkdir(exist_ok=True)
+        make_pack(src)
+        db = store.connect()
+        for sid in ("a", "b"):
+            keep_song(db, sid, "Test Quest")
+        db.close()
+        b.add_path(str(src))
+        why = library.packs_dir() / "test_quest" / library.WHY
+        why.write_text(json.dumps({"songs": 2, "game": "Test Quest", library.SONG_IDS: ["a", "b"], "why": {}}))
+        tables = dict(vocabularies.raw("default"))
+        vocabularies.library_dir().mkdir(parents=True, exist_ok=True)
+        vocabularies.library_path().write_text(json.dumps({"source": dict(tables["source"], game="library", label="My library",
+                                                                           songs=67, games=["Test Quest"]), "tables": tables["tables"]}))
+        b._load_packs()
+        return b
+
+    def test_deleting_a_games_songs_counts_the_library_off_the_windows_thread(self):
+        """YES, AND ITS SONGS and FORGET take the songs out of the readings at once, and count "your library" again in
+        the import's worker: the slot returns while it counts, the window's thread goes on answering, and the footer
+        says when it is done. Asked again while one count runs, it counts once more after it. While an import runs,
+        nothing is deleted."""
+        from PySide6.QtCore import QTimer
+        from bitcomposer.packs import library
+        from bitcomposer.translate import store
+        b = self._songs_of_a_game()
+        runs = []
+        original = library.worker_command
+
+        def slow(args):
+            runs.append(args)
+            return [sys.executable, "-c", "import time; time.sleep(1.5)"]
+        library.worker_command = slow
+        self.addCleanup(setattr, library, "worker_command", original)
+        b._import = object()                                                # an import running
+        b.deletePackAndSongs("test_quest")
+        self.assertIn("an import is running", b.notice)
+        self.assertEqual([p["name"] for p in b.packs], ["test_quest"])
+        b._import = None
+        ticks = []
+        timer = QTimer()
+        timer.setInterval(50)
+        timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+        timer.start()
+        began = time.monotonic()
+        b.deletePackAndSongs("test_quest")
+        self.assertLess(time.monotonic() - began, 0.5)                     # back at once: the count is the worker's
+        self.assertEqual(b.notice, "deleted test_quest and its 2 songs; counting your library again…")
+        self.assertTrue(b.libraryCounting)
+        self.assertEqual((b.packs, runs), ([], [["--count-library"]]))
+        db = store.connect()
+        self.assertEqual(db.execute("SELECT count(*) FROM songs").fetchone()[0], 0)
+        keep_song = __import__("test_library").keep_song
+        keep_song(db, "c", "Gone Quest")                                    # a song an earlier DELETE kept
+        db.close()
+        b._load_packs()
+        self.assertEqual(b.keptSongs, [{"game": "Gone Quest", "songs": 1}])
+        b.forgetSongs("Gone Quest")                                         # while the count runs: counted once more after it
+        self.assertEqual(b.notice, "forgot 1 song of Gone Quest; counting your library again…")
+        self.assertEqual((b.keptSongs, len(runs)), ([], 1))
+        self.assertTrue(self.pump(10, lambda: not b.libraryCounting))
+        timer.stop()
+        self.assertEqual(len(runs), 2)
+        self.assertGreater(time.monotonic() - began, 2.9)                   # the two counts, one after the other
+        gaps = [y - x for x, y in zip(ticks, ticks[1:])]
+        self.assertGreater(len(ticks), 30)
+        self.assertLess(max(gaps), 0.5)                                     # the window's thread answered throughout
+        self.assertEqual(b.notice, "your library counted again: 67 songs of 1 game")   # the file as it stands (the stand-in count wrote none)
+        b.forgetSongs("Gone Quest")
+        self.assertEqual(b.notice, "no songs of Gone Quest to forget")
+        self.assertEqual(len(runs), 2)
+
+    def test_library_s_delete_asks_about_its_songs_and_forget_takes_those_kept(self):
+        """LIBRARY: DELETE asks "DELETE IT?" YES / YES, AND ITS SONGS / NO, and says what each keeps; YES keeps the
+        songs, which are then listed under SONGS KEPT FROM DELETED GAMES with FORGET, and a confirm; FORGET and YES,
+        AND ITS SONGS take them out, and "your library" is counted again by the worker (here over no song: its file
+        goes), its card on WRITE and in LIBRARY going with it."""
+        import json
+        from bitcomposer import vocabularies
+        from bitcomposer.packs import library
+        from bitcomposer.translate import store
+        from PySide6.QtCore import QPointF
+        b = self._songs_of_a_game()
+        warnings = []
+        eng, win = self._window(b, warnings)
+        win.show()
+        win.setProperty("tab", 2)
+        self.pump(0.5)
+        flick = _item(win, "scroll")
+        said = []
+        b.noticeChanged.connect(lambda: said.append(b.notice))
+
+        def into_view(item):                                                # the screen scrolled to it: the footer covers what is under the view
+            flick.setProperty("contentY", 0)
+            self.pump(0.1)
+            top = item.mapToItem(flick, QPointF(0, 0)).y()
+            flick.setProperty("contentY", max(0.0, top - 60))
+            self.pump(0.2)
+        kept = _item(win, "keptSongs")
+        self.assertFalse(kept.isVisible())                                  # every song is the pack's
+        self.assertTrue(_item(win, "librarySongs").isVisible())
+        into_view(_item(win, "delete:test_quest"))
+        _click(self, win, _item(win, "delete:test_quest"))
+        self.pump(0.2)
+        yes, songs, says = (_item(win, n + ":test_quest") for n in ("deleteYes", "deleteSongs", "deleteSays"))
+        self.assertTrue(yes.isVisible() and songs.isVisible() and says.isVisible())
+        self.assertEqual((yes.property("text"), songs.property("text")), ("YES", "YES, AND ITS SONGS"))
+        self.assertTrue(yes.property("hot"))
+        self.assertFalse(songs.property("hot"))                             # keeping the songs is the default
+        self.assertIn("keeps its songs", says.property("text"))
+        _click(self, win, yes)
+        self.pump(0.3)
+        self.assertEqual(b.packs, [])
+        self.assertEqual(b.keptSongs, [{"game": "Test Quest", "songs": 2}])
+        self.assertTrue(kept.isVisible())
+        self.assertFalse(b.libraryCounting)                                 # YES counts nothing: the songs are all there
+        into_view(_item(win, "forget:Test Quest"))
+        _click(self, win, _item(win, "forget:Test Quest"))
+        self.pump(0.2)
+        forget = _item(win, "forgetYes:Test Quest")
+        self.assertTrue(forget.isVisible())
+        _click(self, win, forget)
+        self.assertTrue(self.pump(60, lambda: not b.libraryCounting))       # the real worker, over no song
+        self.assertEqual(said[-2:], ["forgot 2 songs of Test Quest; counting your library again…",
+                                     "your library is empty: no song is left to count, and its vocabulary is gone"])
+        self.assertFalse(vocabularies.library_path().exists())
+        self.pump(0.3)
+        self.assertFalse(kept.isVisible())
+        self.assertFalse(_item(win, "librarySongs").isVisible())
+        win.setProperty("tab", 1)
+        self.pump(0.3)
+        self.assertIsNone(_item(win, "writtenFrom:library"))                # WRITE's card for it is gone too
+        self.assertIsNotNone(_item(win, "writtenFrom:default"))
+        # the same pack again, and YES, AND ITS SONGS
+        db = store.connect()
+        for sid in ("a", "b"):
+            __import__("test_library").keep_song(db, sid, "Test Quest")
+        db.close()
+        b.add_path(str(__import__("pathlib").Path(self.tmp.name) / "made"))
+        (library.packs_dir() / "test_quest" / library.WHY).write_text(json.dumps({"game": "Test Quest", library.SONG_IDS: ["a", "b"]}))
+        win.setProperty("tab", 2)
+        self.pump(0.3)
+        into_view(_item(win, "delete:test_quest"))
+        _click(self, win, _item(win, "delete:test_quest"))
+        self.pump(0.2)
+        _click(self, win, _item(win, "deleteSongs:test_quest"))
+        self.assertTrue(self.pump(60, lambda: not b.libraryCounting))
+        self.assertEqual(said[-2], "deleted test_quest and its 2 songs; counting your library again…")
+        self.assertTrue(said[-1].startswith("your library is empty"))
+        self.assertEqual((b.packs, b.keptSongs), ([], []))
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
     def test_library_s_rename_and_replace(self):
         """LIBRARY: RENAME's field takes the keys as it opens, its text selected to type over; RENAME stays where it is,
         where DELETE slid into its place, so a double click on RENAME asked to delete. ADD's "replace?" says CANCEL for

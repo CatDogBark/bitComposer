@@ -5,6 +5,7 @@
     python -m bitcomposer.spc song.spc --notes [SECONDS]   run the driver: the notes it plays
     python -m bitcomposer.spc --to-it OUT.it [--seconds N] song.spc   the song as an IT module, one to one
     python -m bitcomposer.spc --pack OUT [--name NAME] FOLDER|ARCHIVE   a pack of a game's songs: its samples, its habits
+    python -m bitcomposer.spc --count-library             the library's vocabulary counted again, an import's last stage alone
 
 Exported samples are 16-bit mono at 32 kHz, the rate the DSP plays them at
 pitch 0x1000; samples.json gives each one's loop and the snapshots and
@@ -100,7 +101,7 @@ def show_notes(snap, seconds: float) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m bitcomposer.spc", description=__doc__.split("\n\n")[0])
-    ap.add_argument("files", nargs="+", metavar="FILE.spc", help="snapshots (with --pack, folders of them too, or a set: zip, rsn, rar, 7z)")
+    ap.add_argument("files", nargs="*", metavar="FILE.spc", help="snapshots (with --pack, folders of them too, or a set: zip, rsn, rar, 7z)")
     ap.add_argument("--export", metavar="DIR", help="write every sample, once, as WAV, with samples.json")
     ap.add_argument("--notes", nargs="?", type=float, const=20.0, metavar="SECONDS",
                     help="run the driver (default 20 s) and list the notes it plays")
@@ -113,7 +114,22 @@ def main(argv=None) -> int:
                     help="with --pack: add a line 'stage WORDS' to FILE as each stage begins, 'progress DONE TOTAL' "
                          "after each song of a stage that counts them (from nothing again in each), 'note WHY' for a "
                          "step that did not run, and 'error WHY' if it stops (the player's LIBRARY screen reads it)")
+    ap.add_argument("--count-library", action="store_true",
+                    help="no files: count the library's vocabulary again over every song kept in the readings, all games "
+                         "together, as an import's last stage does (the player's LIBRARY runs it after songs are forgotten)")
     args = ap.parse_args(argv)
+    if args.count_library:
+        from .. import vocabularies
+        try:
+            vocabularies.refit_library(say=print)
+        except Exception as e:                   # the traceback, then the line the player shows: the last (library.count_library_apart)
+            import traceback
+            traceback.print_exc()
+            print(f"bitcomposer.spc: {type(e).__name__}: {e}", file=sys.stderr)
+            return 1
+        return 0
+    if not args.files:
+        ap.error("the following arguments are required: FILE.spc")
     if args.pack:
         from ..translate import pack
         from .emulate import EmulatorMissing

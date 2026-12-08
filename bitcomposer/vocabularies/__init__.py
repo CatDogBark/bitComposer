@@ -10,7 +10,8 @@ Three kinds, one namespace (`names()`):
   bitComposer's own, the README says where it was learned);
 - `library`: fitted over every song the user has imported, all games
   together, kept as `vocabularies/library.json` in the data folder and
-  counted again after each import;
+  counted again after each import, and after songs are forgotten (LIBRARY's
+  DELETE with its songs, FORGET);
 - `pack:<name>`: an imported pack's own tables (a format 2 pack), the game's
   vocabulary beside its samples.
 
@@ -154,7 +155,9 @@ def listing() -> list[dict]:
 def refit_library(db=None, say=lambda *a: None, also=()) -> Path | None:
     """The library vocabulary counted again over every song in the readings, all games together, with every imported
     pack's samples' loudness known to the count, and the pack folders' in `also` (an import's new pack, still in its
-    stage folder, which library.listing() skips); written to library_path(). None where the readings hold no song."""
+    stage folder, which library.listing() skips); written to library_path(). None where the readings hold no song, and
+    the file an earlier count wrote is removed then: songs forgotten (LIBRARY's DELETE with its songs, FORGET) can leave
+    none, and the file left in place went on offering a library of songs no longer kept."""
     from ..packs import library
     from ..translate import packtables, rhythm, store
     db = db or store.connect()
@@ -170,6 +173,7 @@ def refit_library(db=None, say=lambda *a: None, also=()) -> Path | None:
     data = packtables.build(db, None, say=say)
     n = int(data.get("source", {}).get("songs") or 0)
     if not n:
+        library_path().unlink(missing_ok=True)
         return None
     games = sorted({r[0] for r in db.execute("SELECT DISTINCT game FROM songs")})
     data["source"].update({"game": LIBRARY, "label": "My library", "songs": n, "games": games})
