@@ -80,7 +80,10 @@ Source: "dist\bitComposer\*"; DestDir: "{app}"; Excludes: "\LICENSE-libopenmpt.t
 Source: "dist\bitComposer\LICENSE-libopenmpt.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\bitComposer"; Filename: "{app}\bitComposer.exe"
+; The player names itself CatDogBark.bitComposer to Windows (app.py, APP_ID).
+; A shortcut that carries the same name is how Windows knows what to call it:
+; without it the tray note's header read the raw "CatDogBark.bitComposer".
+Name: "{group}\bitComposer"; Filename: "{app}\bitComposer.exe"; AppUserModelID: "CatDogBark.bitComposer"
 ; The command line opens in the user's Music folder, since -d defaults to the
 ; folder it runs in and the program folder is no place for songs (read-only
 ; on an all-users install). cmd reads %USERPROFILE% when the shortcut is
@@ -93,7 +96,7 @@ Name: "{group}\bitComposer"; Filename: "{app}\bitComposer.exe"
 ; than two.
 Name: "{group}\bitComposer command line"; Filename: "{cmd}"; Parameters: "/k ""set ""PATH={app};%PATH%"" & cd /d ""%USERPROFILE%\Music"" 2>nul || cd /d ""%USERPROFILE%"" & bitcomposer-cli --help"""
 Name: "{group}\Uninstall bitComposer"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\bitComposer"; Filename: "{app}\bitComposer.exe"; Tasks: desktopicon
+Name: "{autodesktop}\bitComposer"; Filename: "{app}\bitComposer.exe"; AppUserModelID: "CatDogBark.bitComposer"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"

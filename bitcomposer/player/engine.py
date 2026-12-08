@@ -291,7 +291,9 @@ class Player:
         self._echo_off = False
         self._master: int | None | bool = False   # the loaded module's master volume channel; False until looked for
         self._lock = threading.Lock()
-        self._out = None
+        self._out = None                   # the playing decoder's output, once its thread has opened it
+        self.opening = False               # the playing decoder is still opening its output: "Playing", no sound yet
+        self._when_open = []               # what waits for that open to be over (_after_open)
         self._decode_thread = None
         self._stop_event = threading.Event()
         self._pause_position = 0.0
@@ -323,6 +325,8 @@ class Player:
         # Release candidates offered to a release player too (a tester's
         # choice, off by default); a candidate player always sees them.
         self.prereleases = bool(saved.get("prereleases", False))
+        # A close to the tray says what the player is doing there (SET > TRAY NOTE; the face says it).
+        self.tray_note = bool(saved.get("tray_note", True))
         if saved.get("music_dir") and music_dir is None and not os.environ.get("BITCOMPOSER_MUSIC_DIR"):
             self.music_dir = Path(saved["music_dir"])
         self.chosen_dir = self.music_dir   # the folder asked for, and saved; music_dir is the one in use (_find_music_dir)
@@ -348,6 +352,7 @@ class Player:
                            "auto_generate_settings": self.auto_generate_settings,
                            "check_updates": self.check_updates,
                            "prereleases": self.prereleases,
+                           "tray_note": self.tray_note,
                            "music_dir": str(self.chosen_dir)}, fh)
             os.replace(tmp, p)
         except OSError as e:
@@ -556,36 +561,64 @@ class Player:
         self.current_index = start
         return False
 
-    def _open_output(self) -> bool:
-        try:
-            self._out = make_output(SAMPLE_RATE, self.output_kind)
-            self._out.open()
-            return True
-        except OutputUnavailable as e:
-            self.last_error = str(e)
-            self.on_log(f"[AUDIO] {e}")
-            self._out = None
-            return False
-
-    def _close_output(self) -> None:
-        if self._out:
-            self._out.close()
-            self._out = None
-
     def _start_decoder(self) -> None:
-        if not self._open_output():
-            self.status = "Stopped"
-            self._changed()
+        """Start the decode thread, which opens the output and then plays. The open is the thread's, not the caller's:
+        on Windows waveOutOpen blocks for as long as the audio engine is stalled, and PLAY pressed then hung the window
+        until it came back (8.95 s measured, the whole of the stall). The status is "Playing" at once, the player having
+        been told to play, and the sound follows when the output opens; an open that fails is said and stops it
+        (_open_failed), as it was said before."""
+        try:
+            out = make_output(SAMPLE_RATE, self.output_kind)
+        except OutputUnavailable as e:
+            self._refused(str(e))
             return
         # The thread is given its output and a stop of its own, and reads neither from self: one that outlives
-        # _halt_decoder's joins (its output stuck) never writes to a later output, and never sees a later stop cleared.
-        self._stop_event = threading.Event()
+        # _halt_decoder's joins (its output stuck), or is still opening when it is halted, never writes to a later
+        # output, and never sees a later stop cleared.
+        self._stop_event = stop = threading.Event()
         self.status = "Playing"
-        self._pacer = Pacer(SAMPLE_RATE, getattr(self._out, "latency", 0.0))
+        self.opening = True
+        self._pacer = Pacer(SAMPLE_RATE, getattr(out, "latency", 0.0))
         self._heard.clear()
-        self._decode_thread = threading.Thread(target=self._decode_loop, args=(self._out, self._stop_event, self._pacer), daemon=True)
+        self._decode_thread = threading.Thread(target=self._decode_loop, args=(out, stop, self._pacer), daemon=True)
         self._decode_thread.start()
         self._changed()
+
+    def _refused(self, why: str) -> None:
+        """The output could not be made or opened: said, and the player stopped, the song left where it was."""
+        self.last_error = why
+        self.on_log(f"[AUDIO] {why}")
+        self.status = "Stopped"
+        self._open_over()
+        self._changed()
+
+    def _opened(self, stop: threading.Event) -> None:
+        if stop.is_set():                    # halted since, which ended the open's wait
+            return
+        self._open_over()
+        self._changed()                      # the output works: the window clears an audio error it showed
+
+    def _open_failed(self, stop: threading.Event, why: str) -> None:
+        if stop.is_set():                    # stopped, or another song started, while it opened: theirs to say
+            return
+        self._decode_thread = None           # it has ended
+        self._refused(why)
+
+    def _open_over(self) -> None:
+        """The playing decoder's open is over: opened, refused, or halted before it was. What waited for it runs now."""
+        self.opening = False
+        waiting, self._when_open = self._when_open, []
+        for fn in waiting:
+            fn()
+
+    def _after_open(self, fn) -> None:
+        """Run fn once the playing decoder's output has opened or could not, or the decoder was halted first; at once
+        when no open is under way. GENERATE says what became of the song it wrote by it: "composed" had been said over
+        a sound device that refused it, once the open was no longer the caller's to wait for."""
+        if self.opening:
+            self._when_open.append(fn)
+        else:
+            fn()
 
     def _halt_decoder(self) -> None:
         """Stop the decode thread, then close its output. The other way round, the output was closed under the running
@@ -595,19 +628,49 @@ class Player:
         it plays, so the first join is short. A write still blocked after it is one the output is not taking (paplay
         stalled, a device that stopped): closing the output is what ends it (paplay killed breaks the pipe), and the
         thread is joined once more. Nothing here can hang: no lock is held across a join, both joins have a timeout,
-        and the thread waits on nothing of the face's (schedule only posts)."""
+        and the thread waits on nothing of the face's (schedule only posts).
+
+        A thread still opening its output is not waited for at all: it has written nothing, and it closes the output
+        itself when the open returns (_decode_loop), so STOP or another PLAY while Windows' open is held by a stalled
+        audio engine answers at once. What waited for that open (_after_open) runs here, before the caller changes the
+        status. And where the output stopped taking audio (a buffer rendered that it has not taken: the write gave up,
+        or is still blocked after the first join), the output is asked what it played before it is closed, and the
+        place heard is that (audio.Pacer.stalled)."""
         self._stop_event.set()
         thread, self._decode_thread = self._decode_thread, None
+        if self.opening:
+            self._open_over()
+        with self._lock:                     # the thread hands its output over under the lock, if no stop came first
+            out, self._out = self._out, None
+        if out is None:                      # never started, refused, or still opening
+            return
         if thread:
             thread.join(timeout=DECODE_JOIN)
-        self._close_output()
+        pacer = self._pacer
+        if pacer is not None and pacer.untaken and hasattr(out, "unplayed"):
+            pacer.stalled(out.unplayed())
+        out.close()
         if thread and thread.is_alive():
             thread.join(timeout=DECODE_JOIN)
 
     def _decode_loop(self, out, stop: threading.Event, pacer: Pacer) -> None:
-        """Render and write, held to real time by the pacer (audio.Pacer): a buffer is rendered when it is nearly due, so
-        the position, the meters and a change to the mix are a quarter second from the sound and not the half second
-        and more the output would take ahead."""
+        """Open the output, then render and write, held to real time by the pacer (audio.Pacer): a buffer is rendered
+        when it is nearly due, so the position, the meters and a change to the mix are a quarter second from the sound
+        and not the half second and more the output would take ahead."""
+        try:
+            out.open()
+        except Exception as e:                               # said, never a thread ended with "Playing" left on
+            why = str(e) if isinstance(e, OutputUnavailable) else said(e)
+            self.schedule(lambda: self._open_failed(stop, why))
+            return
+        with self._lock:
+            kept = not stop.is_set()
+            if kept:
+                self._out = out                              # the engine's to close from here on
+        if not kept:                                         # halted while it opened: no one else has it
+            out.close()
+            return
+        self.schedule(lambda: self._opened(stop))
         reapply_left = 3
         while pacer.wait(stop):
             with self._lock:
@@ -625,6 +688,7 @@ class Player:
             gain = self.volume * self._level_gain            # the user's GAIN over the song's trim to the common level
             if gain != 1.0:
                 raw = _apply_gain(raw, frames * CHANNELS, gain)
+            pacer.rendered(frames)
             if not out.write(raw):
                 if not stop.is_set():
                     name = getattr(out, "command", "")
@@ -970,15 +1034,20 @@ class Player:
         if path:
             self.on_log(f"[AUTOGEN] {os.path.basename(path)}")
         self.scan()
+        started = False
         if path and play and (self.auto_generate or on_done is not None):
             for i, f in enumerate(self.playlist):
                 if f == str(path):
                     self.stop()
                     if self._load(i):
                         self.play()
+                        started = True
                     break
         if on_done:
-            on_done(path)
+            if started:
+                self._after_open(lambda: on_done(path))      # what it says of the song waits for its output
+            else:
+                on_done(path)
         self._changed()
 
     def preview(self, path: str) -> None:

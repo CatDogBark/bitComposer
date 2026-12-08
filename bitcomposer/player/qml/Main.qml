@@ -1088,6 +1088,16 @@ ApplicationWindow {
                                 : "Start bitComposer when you log in, in the background and not playing: the media keys work from the first minute."
                         }
                         OptionRow {
+                            objectName: "trayNoteRow"
+                            visible: backend.trayAvailable
+                            label: "TRAY NOTE"; options: ["on", "off"]; value: backend.trayNote ? "on" : "off"
+                            onPicked: function(c) { if ((c === "on") !== backend.trayNote) backend.setTrayNote(c === "on") }
+                        }
+                        Body {
+                            visible: backend.trayAvailable
+                            text: "Closing the window to the tray says so in a notification: whether the music plays on, and that Quit is in the tray's menu. Where the desktop shows no notifications, the footer says it."
+                        }
+                        OptionRow {
                             label: "UPDATES"; options: ["on", "off"]; value: backend.checkUpdates ? "on" : "off"
                             onPicked: function(c) { if ((c === "on") !== backend.checkUpdates) backend.setCheckUpdates(c === "on") }
                         }

@@ -102,6 +102,7 @@ class Backend(QObject):
         self._purpose = ""
         self._emu_release = None
         self._tray = False
+        self._tray_icon = None            # app.py's tray icon (QSystemTrayIcon), for the note at a close to the tray
         self._dirty = False
         self.restart_after_quit = False
         self.mpris = None                 # app.py starts one on Linux
@@ -185,8 +186,8 @@ class Backend(QObject):
                 # The deck's line beside the title (key, tempo, form) and what MORE opens.
                 "facts": m["facts"], "details": m["details"],
             })
-        if p.status == "Playing":
-            self._clear_notice(self._said_audio)        # the output works again
+        if p.status == "Playing" and not p.opening:
+            self._clear_notice(self._said_audio)        # the output works again (opened: playing while it opens, it may not)
         if not st["unreachableDir"]:
             self._clear_notice(self._said_folder)       # FOLDER chose another folder ("is back" says itself)
         old_title = self._state.get("title", "")
@@ -305,6 +306,9 @@ class Backend(QObject):
     def _get_prereleases(self): return self.player.prereleases
     prereleases = Property(bool, _get_prereleases, notify=updateChanged)
 
+    def _get_tray_note(self): return self.player.tray_note
+    trayNote = Property(bool, _get_tray_note, notify=trayChanged)
+
     def _get_media_keys(self): return self._media_keys
     mediaKeys = Property(str, _get_media_keys, notify=mediaKeysChanged)
 
@@ -357,8 +361,10 @@ class Backend(QObject):
         m = self.player.module
         return m.filepath if m is not None else ""
 
-    def set_tray(self, on: bool):
+    def set_tray(self, on: bool, icon=None):
+        """The window closes to the tray (on), and the tray icon that says so at each close (hiddenToTray)."""
         self._tray = on
+        self._tray_icon = icon
         self.trayChanged.emit()
 
     def load_first(self):
@@ -671,14 +677,30 @@ class Backend(QObject):
         self._set_notice(err or ("starts at login, in the tray" if on else "no longer starts at login"))
         self.autostartChanged.emit()
 
+    @Slot(bool)
+    def setTrayNote(self, on):
+        """SET > TRAY NOTE: a close to the tray says what the player is doing there, or says nothing."""
+        self.player.tray_note = bool(on)
+        self.player.persist()
+        self._set_notice("says what it is doing at each close to the tray" if on else "closes to the tray without a word")
+        self.trayChanged.emit()
+
     @Slot()
     def hiddenToTray(self):
-        """The window closed to the tray: said once, the first time, as it is. It said "still playing" whatever the
-        player was doing, stopped or paused too."""
-        if not getattr(self, "_told_tray", False):
-            self._told_tray = True
-            doing = {"Playing": "still playing in the tray", "Paused": "paused in the tray"}
-            self._set_notice(f"{doing.get(self.player.status, 'in the tray')}; quit from its menu")
+        """The window closed to the tray: what the player is doing there is said at every close, in a desktop
+        notification from the tray icon, unless SET > TRAY NOTE is off. It was a footer line said at the first close
+        of a session only, set while the window was already hidden, so it was seen only on reopening, and a later close
+        could show the first close's words under a paused song. Where the desktop shows no notifications, the footer
+        line stands in, said at every close."""
+        if not self.player.tray_note:
+            return
+        doing = {"Playing": "still playing in the tray", "Paused": "paused in the tray"}
+        text = f"{doing.get(self.player.status, 'in the tray')}; quit from its menu"
+        icon = self._tray_icon
+        if icon is not None and icon.supportsMessages():
+            icon.showMessage("bitComposer", text, icon.icon())
+        else:
+            self._set_notice(text)
 
     # ── LIBRARY and SOUNDS ──
     def _load_packs(self):
