@@ -30,6 +30,7 @@ Nothing more: no habit the readings do not give straight, no classifier
 for categories stage 4's vocabulary is to replace."""
 import json
 import math
+import pickle
 import re
 import statistics
 import tempfile
@@ -50,6 +51,9 @@ REPEATS = 4                          # a pool repeats its most used sample this 
 LONG = 0.5                           # seconds: a drum ringing this long is a cymbal
 KIT_HITS = 30                        # drum-role hits a named drum sample needs to go into the pack beyond the kit's slots (round 63)
 WHY = "translator.json"              # beside pack.json: the songs read, and why each sample is where it is
+SONG_IDS = "song_ids"                # in WHY: the reading ids of the songs the pack was made from (2.3.0). A pack is otherwise tied to
+                                      # its songs only by the game's name in their tags, which two packs can share (two imports of FFVI
+                                      # sets were both "Final Fantasy 6"); DELETE's YES, AND ITS SONGS forgets by it (packs/library.py)
 
 # the generator's pools each part fills
 POOLS = {R.MELODY: ("lead",), R.HARMONY: ("harmony",), R.ACCOMP: ("harmony",), R.COUNTER: ("counter",),
@@ -87,41 +91,48 @@ def gather(readings, snaps) -> Gathered:
     """Count a game's readings (from reading.read) and their snapshots."""
     g = Gathered()
     for r, snap in zip(readings, snaps):
-        g.songs += 1
-        g.game = g.game or r.game
-        part = {x.voice: x.role for x in r.roles}
-        heard = set()
-        for p in r.song.notes:
-            role = part.get(p.voice)
-            if role is None or p.sample is None or role == R.DOUBLE:
-                continue
-            k = p.sample.key
-            g.uses[role][k] += 1
-            heard.add((role, k))
-            if p.note is not None:
-                g.envelopes[k][("adsr", p.note.adsr[0], p.note.adsr[1]) if p.note.adsr[0] & 0x80 else ("gain", p.note.gain)] += 1
-            if role == R.DRUMS and p.sample.piece == "other":
-                g.other[k] += 1
-            if role == R.DRUMS and p.length is not None:
-                g.held[k].append(p.length)
-            g.where.setdefault(k, (snap.source, p.sample.addr))
-            if p.sample.f0:
-                g.f0.setdefault(k, p.sample.f0)
-            if p.note is not None and p.note.pitch:
-                g.pitches[k][p.note.pitch] += 1
-        if r.grid:
-            g.tempos[next(name for top, name in TEMPOS if r.grid.bpm < top)] += 1
-        if r.key:
-            g.modes[r.key[1]] += 1
-        g.drumless += not any(x.role == R.DRUMS for x in r.roles)
-        for role, k in heard:
-            g.songs_in[role][k] += 1
-        e = snap.echo
-        main = max(abs(x) for x in snap.main_volume) or 1.0
-        on = bool(e.voices) and e.writes and e.delay_ms > 0 and max(abs(x) for x in e.volume) > 0
-        rows = e.delay_ms / 1000 / (60 / r.grid.bpm) * ROWS_PER_BEAT if (on and r.grid) else None
-        g.echo.append((on, rows, abs(e.feedback), max(abs(x) for x in e.volume) / main))
+        gather_song(g, r, snap)
     return g
+
+
+def gather_song(g: Gathered, r, snap) -> None:
+    """Count one song's reading and its snapshot into `g`, after the songs counted before it (gather's step). An import
+    counts each song as it is read and lets it go: it had kept every reading until the last was read, 7.6 GB for Final
+    Fantasy VI's 82 songs, only to count them here one at a time."""
+    g.songs += 1
+    g.game = g.game or r.game
+    part = {x.voice: x.role for x in r.roles}
+    heard = set()
+    for p in r.song.notes:
+        role = part.get(p.voice)
+        if role is None or p.sample is None or role == R.DOUBLE:
+            continue
+        k = p.sample.key
+        g.uses[role][k] += 1
+        heard.add((role, k))
+        if p.note is not None:
+            g.envelopes[k][("adsr", p.note.adsr[0], p.note.adsr[1]) if p.note.adsr[0] & 0x80 else ("gain", p.note.gain)] += 1
+        if role == R.DRUMS and p.sample.piece == "other":
+            g.other[k] += 1
+        if role == R.DRUMS and p.length is not None:
+            g.held[k].append(p.length)
+        g.where.setdefault(k, (snap.source, p.sample.addr))
+        if p.sample.f0:
+            g.f0.setdefault(k, p.sample.f0)
+        if p.note is not None and p.note.pitch:
+            g.pitches[k][p.note.pitch] += 1
+    if r.grid:
+        g.tempos[next(name for top, name in TEMPOS if r.grid.bpm < top)] += 1
+    if r.key:
+        g.modes[r.key[1]] += 1
+    g.drumless += not any(x.role == R.DRUMS for x in r.roles)
+    for role, k in heard:
+        g.songs_in[role][k] += 1
+    e = snap.echo
+    main = max(abs(x) for x in snap.main_volume) or 1.0
+    on = bool(e.voices) and e.writes and e.delay_ms > 0 and max(abs(x) for x in e.volume) > 0
+    rows = e.delay_ms / 1000 / (60 / r.grid.bpm) * ROWS_PER_BEAT if (on and r.grid) else None
+    g.echo.append((on, rows, abs(e.feedback), max(abs(x) for x in e.volume) / main))
 
 
 def pools(g: Gathered) -> dict:
@@ -425,21 +436,26 @@ def why(g: Gathered, data: dict) -> dict:
     return out
 
 
-def _note_lead(why_path: Path, heard: dict) -> None:
-    """The lead pass's count into the pack's WHY file: the songs it heard, and
-    how many had their melody label moved to the voice that carries the tune."""
+def _note_lead(why_path: Path, passed: dict) -> None:
+    """The lead pass's count into the pack's WHY file, as the readings hold it
+    (lead.passed): the songs heard, and how many have their melody label on the
+    voice that carries the tune. The readings, not this run alone: a game
+    imported again keeps the songs it read before, labels already moved, and
+    this run's own count had said none was moved."""
     try:
         why = json.loads(why_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    why["lead_heard"] = len(heard)
-    why["lead_moved"] = sum(1 for _title, _why, plan in heard.values() if plan)
+    why["lead_heard"] = passed["heard"]
+    why["lead_moved"] = passed["relabelled"]
     why_path.write_text(json.dumps(why, indent=1) + "\n", encoding="utf-8")
 
 
-def write(data: dict, files: dict, out: Path, reasons: dict | None = None, songs: int | None = None, game: str | None = None) -> Path:
+def write(data: dict, files: dict, out: Path, reasons: dict | None = None, songs: int | None = None, game: str | None = None,
+          ids: list | None = None) -> Path:
     """The pack file and its WAVs into `out`, with why its samples are where
-    they are (WHY: the songs read, and why()'s reasons) when given."""
+    they are (WHY: the songs read, and why()'s reasons) when given, and the
+    reading ids of the songs it was made from (SONG_IDS) where given."""
     out.mkdir(parents=True, exist_ok=True)
     for v, (pcm, rate) in files.items():
         with wave.open(str(out / f"{v}.wav"), "wb") as w:
@@ -448,7 +464,10 @@ def write(data: dict, files: dict, out: Path, reasons: dict | None = None, songs
             w.setframerate(rate)
             w.writeframes(pcm.tobytes())
     if reasons is not None:
-        (out / WHY).write_text(json.dumps({"songs": songs, "game": game, "why": reasons}, indent=1) + "\n", encoding="utf-8")
+        record = {"songs": songs, "game": game, "why": reasons}
+        if ids is not None:
+            record[SONG_IDS] = list(ids)
+        (out / WHY).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     path = out / "pack.json"
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return path
@@ -473,6 +492,13 @@ def _read(path):
         return RuntimeError(f"{path}: {type(e).__name__}: {e}"), None
 
 
+def _read_packed(path) -> bytes:
+    """_read's answer pickled, as an import's pool of readers hands it back: the songs read wait for the import to
+    store and count them in turn, and the readers finish their first songs together. As objects one Final Fantasy VI
+    song takes about 90 MB, pickled 9.3 MB; the songs waiting as objects had held 1.2 GB with fifteen readers."""
+    return pickle.dumps(_read(path))
+
+
 # The stages of an import, in the order make() goes through them. A stage
 # that counts songs (the reading, the lead pass) says progress(done, total)
 # from nothing again; the others say only that they began.
@@ -481,50 +507,60 @@ UNPACKING, READING, HEARING, COUNTING_GAME, COUNTING_LIBRARY = STAGES = (
     "counting the game's vocabulary", "counting the library's vocabulary")
 
 
-def make(paths, out, name: str | None = None, workers: int | None = None, say=print, progress=None, stage=None) -> Path:
+def make(paths, out, name: str | None = None, workers: int | None = None, say=print, progress=None, stage=None,
+         note=None) -> Path:
     """Read a game's SPC files (folders read whole, archives unpacked:
     archives.py) and write a thin pack of them into `out`: pack.json, its
     samples' WAVs and why each is where it is (WHY). Returns the pack file.
     stage(words) as each stage of the import begins (STAGES), and
     progress(done, total) after each song of a stage that counts them, the
     count starting again with the stage (the player's LIBRARY screen shows
-    both). `workers` processes read the songs and render them for the lead
-    pass (default: all the machine's cores but one)."""
+    both). note(words) for a step that did not run and was not raised (the
+    lead pass, the vocabulary's count), said too: the player shows it when
+    the import ends. `workers` processes read the songs and render them for
+    the lead pass (default: all the machine's cores but one)."""
     stage = stage or (lambda words: None)
     stage(UNPACKING)
     with tempfile.TemporaryDirectory(prefix="bitcomposer-spc-") as unpack:
-        return _make(archives.spc_files(paths, Path(unpack)), paths, out, name, workers, say, progress, stage)
+        return _make(archives.spc_files(paths, Path(unpack)), paths, out, name, workers, say, progress, stage,
+                     note or (lambda words: None))
 
 
-def _make(files, paths, out, name, workers, say, progress, stage=lambda words: None) -> Path:
+def _make(files, paths, out, name, workers, say, progress, stage=lambda words: None, note=lambda words: None) -> Path:
     import os
     from multiprocessing import Pool
     from .. import spc
     from ..spc import brr, snes_chip
     if not files:
         raise ValueError("no SPC files to read")
-    readings, snaps = [], []
+    from . import store
+    g, games, db = Gathered(), Counter(), None
+    ids = {}                                                # the songs the pack is made from, in order, each once
     stage(READING)
     if progress:
         progress(0, len(files))
+    # Each song is kept, counted and let go as it is read, in the order the files are given (imap's), so every count is
+    # the one the whole set read first gave. Every reading had been held until the end (one is about 90 MB as Python
+    # objects): the worker took 7.6 GB for Final Fantasy VI's 82 songs, nearly all of a 7 GB machine's memory. The
+    # songs read and not yet counted wait pickled (_read_packed).
     with Pool(workers or max(1, (os.cpu_count() or 2) - 1)) as pool:
-        for i, (r, snap) in enumerate(pool.imap(_read, [str(f) for f in files])):
+        for i, packed in enumerate(pool.imap(_read_packed, [str(f) for f in files])):
             if progress:
                 progress(i + 1, len(files))
+            r, snap = pickle.loads(packed)
             if isinstance(r, RuntimeError):
                 say(f"  skipped: {r}")
                 continue
-            readings.append(r)
-            snaps.append(snap)
-    if not readings:
+            db = db or store.connect()                      # the readings kept (phase 6): a vocabulary is fitted over them
+            if not store.known(db, r.id):
+                store.keep(db, r)
+            games[r.game] += 1
+            ids[r.id] = None                                # a set holding one snapshot twice reads it as one song
+            gather_song(g, r, snap)
+            del r, snap                                     # the last song too, not held through the stages after
+    if not g.songs:
         raise ValueError("no SPC file could be read")
-    from . import store
-    db = store.connect()                                    # the readings kept (phase 6): a vocabulary is fitted over them
-    for r in readings:
-        if not store.known(db, r.id):
-            store.keep(db, r)
-    game = Counter(r.game for r in readings).most_common(1)[0][0]
-    g = gather(readings, snaps)
+    game = games.most_common(1)[0][0]
     cache = {}
 
     def decode(key):
@@ -540,9 +576,9 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
     first = Path(paths[0])
     folder = first.name if first.is_dir() else first.stem if archives.is_archive(first) else first.parent.name
     data, wavs = build(g, decode, name or name_for(folder))
-    path = write(data, wavs, Path(out), why(g, data), len(readings), game=game)
+    path = write(data, wavs, Path(out), why(g, data), g.songs, game=game, ids=list(ids))
     v = data["voices"]
-    say(f"{path}: {len(readings)} songs read, {len(wavs)} samples; " +
+    say(f"{path}: {g.songs} songs read, {len(wavs)} samples; " +
         ", ".join(f"{pool} {len(set(ks))}" for pool, ks in v.items() if pool != "drums") +
         (f", kit: {', '.join(v['drums'])}" if "drums" in v else ""))
     if g.names:
@@ -550,21 +586,31 @@ def _make(files, paths, out, name, workers, say, progress, stage=lambda words: N
         say("  drums named: " + ", ".join(f"{k[:10]} {g.names[k]} ({uses[k]} hits)" for k in sorted(g.names, key=lambda k: -uses[k])))
     if progress:
         progress(len(files), len(files))
+
+    def missed(words):                                      # a step that did not run: said, and noted for the player, which reads no
+        say(f"  {words}")                                   # standard output (the window had said nothing of it)
+        note(words)
     try:                                                    # the lead by what is heard (round 64): each voice rendered alone, the melody label moved
         from . import lead                                  # where another voice carries the tune; before the tables, which count on the lead
         stage(HEARING)
         folder = os.path.commonpath([os.path.dirname(os.path.abspath(str(f))) for f in files])
-        heard = lead.run(db, game, folder, say=say, progress=progress, workers=workers)
-        _note_lead(path.parent / WHY, heard)
+        misses = []
+        heard = lead.run(db, game, folder, say=say, progress=progress, workers=workers, misses=misses)
+        _note_lead(path.parent / WHY, lead.passed(db, game))
+        if misses:                                          # songs not heard keep the reader's label: said, as a pass that did not run is
+            title, reason = misses[0]
+            missed(f"the lead pass heard {len(heard)} of {len(heard) + len(misses)} songs ({title}: {reason})")
     except Exception as e:                                  # the readings stand as read; the error is said, not raised
-        say(f"  the lead pass did not run: {type(e).__name__}: {e}")
+        missed(f"the lead pass did not run: {type(e).__name__}: {e}")
     try:                                                    # the game's vocabulary beside its samples (format 2), then the library's over everything
         from . import packtables
         from .. import vocabularies
         stage(COUNTING_GAME)
         packtables.into(db, game, path, say=say)
         stage(COUNTING_LIBRARY)
-        vocabularies.refit_library(db, say=say)
+        # The new pack's samples' loudness too: the pack is still in its stage folder, which the list of packs skips,
+        # and a game's first import had counted its songs with none of their loudness (the count stopped on a NaN).
+        vocabularies.refit_library(db, say=say, also=[path.parent])
     except Exception as e:                                  # the pack stands without its tables; the error is said, not raised
-        say(f"  the vocabulary was not counted: {type(e).__name__}: {e}")
+        missed(f"the vocabulary was not counted: {type(e).__name__}: {e}")
     return path

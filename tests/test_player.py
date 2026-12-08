@@ -112,6 +112,29 @@ class Pacing(unittest.TestCase):
         self.assertLessEqual(taken * buffer, audio.LAG + 2 * buffer)              # a cushion's worth, not three seconds' worth
         self.assertLessEqual(pacer.lag(), audio.LAG + buffer + 1e-9)
 
+    def test_where_the_output_stalled_the_lag_is_what_it_did_not_play(self):
+        """lag() takes the time since the last write as played, which a stalled device did not do: PLAY after a stall
+        went on about 0.3 s past where the sound had stopped (measured on Windows). Told what the output did not play,
+        the lag is that and the buffer it did not take; told nothing (an output that cannot say), it is as it was."""
+        from bitcomposer.player import audio
+        clock, buffer = self.Clock(), 2048 / 48000
+        pacer = audio.Pacer(48000, latency=0.0, clock=clock)
+        for _ in range(6):
+            pacer.wait(clock)
+            pacer.rendered(2048)
+            self.assertAlmostEqual(pacer.untaken, buffer)                         # rendered, not yet taken
+            pacer.wrote(2048)
+            self.assertEqual(pacer.untaken, 0.0)
+        pacer.rendered(2048)                                                      # a write the output never finishes
+        clock.now += 2.0
+        self.assertEqual(pacer.lag(), 0.0)                                        # the clock says it all sounded
+        pacer.stalled(None)
+        self.assertEqual(pacer.lag(), 0.0)                                        # cannot say: as it was
+        pacer.stalled(0.2)
+        self.assertAlmostEqual(pacer.lag(), 0.2 + buffer)
+        clock.now += 5.0
+        self.assertAlmostEqual(pacer.lag(), 0.2 + buffer)                         # and it stays where the sound stopped
+
     def test_the_meters_show_what_is_sounding(self):
         import collections
         kept = collections.deque()
@@ -183,50 +206,129 @@ class WaveOutTimer(unittest.TestCase):
 
 class RunningMutex(unittest.TestCase):
     """On Windows the player holds a named mutex while it runs, and the uninstaller asks for it to be quit while the
-    mutex is there (installer.iss). kernel32 is a stand-in, so this runs anywhere."""
+    mutex is there (installer.iss). Its name carries the program's folder, and it is made in the session's namespace
+    and as Global\\, so an uninstaller in any session sees the player of its own folder and no other. kernel32 and
+    advapi32 are stand-ins, so this runs anywhere."""
+
+    EXE = r"C:\Users\tester\AppData\Local\Programs\bitComposer\bitComposer.exe"
+    FOLDER = r"C:\Users\tester\AppData\Local\Programs\bitComposer"
 
     class Kernel32:
-        def __init__(self, gives=42, fails=False):
-            self.calls, self.gives, self.fails = [], gives, fails
+        def __init__(self, gives=(41, 42), fails=False, long=None):
+            self.calls, self.gives, self.fails, self.long = [], list(gives), fails, long
 
-        def CreateMutexW(self, attributes, owned, name):
-            self.calls.append((attributes, owned, name))
+        def CreateMutexExW(self, attributes, name, flags, access):
+            self.calls.append((attributes, name, flags, access))
             if self.fails:
                 raise OSError("refused")
+            return self.gives.pop(0)
+
+        def GetLongPathNameW(self, short, out, size):
+            if self.long is None:
+                return 0                                             # failed: the path as it is
+            out.value = self.long
+            return len(self.long)
+
+    class Advapi32:
+        def __init__(self, gives=True):
+            self.asked, self.gives = [], gives
+
+        def ConvertStringSecurityDescriptorToSecurityDescriptorW(self, sddl, revision, descriptor, size):
+            self.asked.append((sddl, revision))
+            descriptor.value = 0x5D0
             return self.gives
 
     def setUp(self):
         from bitcomposer.player import app
         self.app = app
-        held = unittest.mock.patch.object(app, "_running_mutex", None)
-        held.start()
-        self.addCleanup(held.stop)
+        for p in (unittest.mock.patch.object(app, "_running_mutex", None),
+                  unittest.mock.patch.object(sys, "executable", self.EXE)):    # the Windows build's player
+            p.start()
+            self.addCleanup(p.stop)
 
     def on(self, platform):
         p = unittest.mock.patch.object(sys, "platform", platform)
         p.start()
         self.addCleanup(p.stop)
 
-    def test_created_once_on_windows_by_the_name_the_uninstaller_checks(self):
+    def test_created_once_on_windows_in_both_namespaces_by_the_folders_name(self):
+        self.on("win32")
+        k, a = self.Kernel32(), self.Advapi32()
+        self.assertEqual(self.app.hold_running_mutex(k, a), (41, 42))
+        self.assertEqual(self.app.hold_running_mutex(k, a), (41, 42))   # asked again: the handles it holds
+        name = self.app.running_mutex_name(self.FOLDER)
+        self.assertEqual([c[1:] for c in k.calls], [(name, 0, self.app.SYNCHRONIZE),             # the session's
+                                                    ("Global\\" + name, 0, self.app.SYNCHRONIZE)])  # every session's
+        self.assertNotIn("\\", name)
+
+    def test_anyone_may_wait_on_both_and_do_nothing_more(self):
+        self.on("win32")
+        k, a = self.Kernel32(), self.Advapi32()
+        self.app.hold_running_mutex(k, a)
+        self.assertEqual(a.asked, [("D:(A;;0x100000;;;WD)", 1)])     # Everyone (WD): SYNCHRONIZE, what Inno opens with
+        self.assertEqual(self.app.SYNCHRONIZE, 0x00100000)
+        first, second = (c[0] for c in k.calls)
+        self.assertIs(first, second)
+        self.assertEqual(first.contents.lpSecurityDescriptor, 0x5D0)
+        self.assertEqual(first.contents.bInheritHandle, 0)
+
+    def test_without_the_descriptor_both_are_made_with_windows_default(self):
         self.on("win32")
         k = self.Kernel32()
-        self.assertEqual(self.app.hold_running_mutex(k), 42)
-        self.assertEqual(self.app.hold_running_mutex(k), 42)         # asked again: the handle it holds
-        self.assertEqual(k.calls, [(None, False, self.app.RUNNING_MUTEX)])
-        self.assertNotIn("\\", self.app.RUNNING_MUTEX)               # the session's namespace, not Global\
+        self.assertEqual(self.app.hold_running_mutex(k, self.Advapi32(gives=False)), (41, 42))
+        self.assertEqual([c[0] for c in k.calls], [None, None])
+
+    def test_the_folder_is_named_in_long_names(self):
+        self.on("win32")
+        with unittest.mock.patch.object(sys, "executable", r"C:\Users\tester\AppData\Local\Programs\BITCOM~1\bitComposer.exe"):
+            k = self.Kernel32(long=self.FOLDER)
+            self.app.hold_running_mutex(k, self.Advapi32())
+        self.assertEqual(k.calls[0][1], self.app.running_mutex_name(self.FOLDER))
+
+    def test_the_same_folder_however_spelt_has_one_name(self):
+        name = self.app.running_mutex_name
+        one = name(r"C:\Program Files\bitComposer")
+        for spelt in (r"c:\program files\BITCOMPOSER", "C:/Program Files/bitComposer", "C:\\Program Files\\bitComposer\\",
+                      "C:/Program Files/bitComposer//"):
+            self.assertEqual(name(spelt), one, spelt)
+        # The folder installer.iss hashes for a per-user install of user "tester": the name the VM round looks for.
+        self.assertEqual(name(self.FOLDER), "bitComposer-player-running-"
+                         "b66a39c5a6e7b1f377ac557c97e27d3cd825594fd76a17db3b9e90f6525db186")
+        # Hashed as UTF-16LE: Inno's own example, GetSHA256OfUnicodeString('Test') = 'e6fa3ca8...'.
+        import hashlib
+        self.assertEqual(hashlib.sha256("Test".encode("utf-16-le")).hexdigest(),
+                         "e6fa3ca87b1b641ab646d3b4933bba8d0970763f030b6578a60abdeae7366247")
+
+    def test_other_folders_have_other_names(self):
+        name = self.app.running_mutex_name
+        folders = [r"C:\Program Files\bitComposer", r"D:\Program Files\bitComposer", r"C:\Program Files\bitComposer2",
+                   r"C:\Users\ann\AppData\Local\Programs\bitComposer", r"C:\Users\bob\AppData\Local\Programs\bitComposer",
+                   r"C:\Users\tester\bc\zip\bitComposer"]
+        names = [name(f) for f in folders]
+        self.assertEqual(len(set(names)), len(folders))
+        for n in names:
+            self.assertTrue(n.startswith(self.app.RUNNING_MUTEX_PREFIX))
+            self.assertNotIn(",", n)                                   # Inno's CheckForMutexes splits its list at commas
+            self.assertLessEqual(len("Global\\" + n), 260)             # MAX_PATH, the longest name Windows takes
+        # Only A to Z are folded, as Inno's LowerCase folds them: a Greek user's folder keeps its own letters.
+        self.assertNotEqual(name(r"C:\Users\Ζωή\AppData\Local\Programs\bitComposer"),
+                            name(r"C:\Users\ΖΩΉ\AppData\Local\Programs\bitComposer"))
+        self.assertEqual(name(r"C:\Users\Ζωή\AppData\Local\Programs\bitComposer"),
+                         name(r"c:\users\Ζωή\appdata\local\programs\BITCOMPOSER"))
 
     def test_nothing_elsewhere(self):
         for platform in ("linux", "darwin"):
             self.on(platform)
             k = self.Kernel32()
-            self.assertIsNone(self.app.hold_running_mutex(k))
+            self.assertIsNone(self.app.hold_running_mutex(k, self.Advapi32()))
             self.assertEqual(k.calls, [])
 
     def test_a_failure_is_ignored(self):
         self.on("win32")
-        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(fails=True)))
-        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(gives=0)))     # NULL: CreateMutexW failed
-        self.assertEqual(self.app.hold_running_mutex(self.Kernel32()), 42)         # nothing held yet: asked again
+        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(fails=True), self.Advapi32()))
+        self.assertIsNone(self.app.hold_running_mutex(self.Kernel32(gives=(0, 0)), self.Advapi32()))   # NULL: both failed
+        self.assertEqual(self.app.hold_running_mutex(self.Kernel32(gives=(0, 42)), self.Advapi32()), (42,))  # Global\ alone
+        self.assertEqual(self.app.hold_running_mutex(self.Kernel32(), self.Advapi32()), (42,))     # held: not made again
 
 
 class InstallerScript(unittest.TestCase):
@@ -245,11 +347,29 @@ class InstallerScript(unittest.TestCase):
 
     def test_the_uninstaller_waits_for_the_player_by_its_mutex(self):
         from bitcomposer.player import app
-        self.assertIn(f"PlayerMutex = '{app.RUNNING_MUTEX}';", self.iss)
+        self.assertIn(f"PlayerMutexPrefix = '{app.RUNNING_MUTEX_PREFIX}';", self.iss)
         self.assertIn("function InitializeUninstall: Boolean;", self.iss)
-        self.assertIn("CheckForMutexes(PlayerMutex)", self.iss)
+        self.assertIn("CheckForMutexes(Mutex + ',Global\\' + Mutex)", self.iss)   # both namespaces
         self.assertIn("MB_RETRYCANCEL, IDCANCEL) = IDRETRY", self.iss)    # suppressed message boxes answer Cancel
         self.assertNotIn("AppMutex=", self.iss)                            # setup never checks: UPDATE would race it
+        self.assertNotIn("'bitComposer-player-running'", self.iss)        # the name before 2.3.0 blocks nothing
+
+    def test_the_player_s_shortcuts_carry_the_name_it_gives_windows(self):
+        # Windows names a notification (the tray note) by the shortcut that carries the process's app id; with none, it
+        # showed the raw id as the header (round H, on the VM).
+        from bitcomposer.player import app
+        for start in ('Name: "{group}\\bitComposer";', 'Name: "{autodesktop}\\bitComposer";'):
+            self.assertIn(f'AppUserModelID: "{app.APP_ID}"', self.line(start))
+
+    def test_the_uninstaller_names_its_folder_as_the_player_does(self):
+        # app.running_mutex_name's steps, in Inno's words: {app}, / to \, no trailing \, A to Z lowered, SHA-256 of
+        # the UTF-16 string. Inno runs only on Windows; the VM round checks the names meet.
+        body = self.iss.split("function PlayerMutexName: String;", 1)[1].split("end;", 1)[0]
+        steps = ["ExpandConstant('{app}')", "StringChangeEx(Folder, '/', '\\', True)",
+                 "LowerCase(RemoveBackslash(Folder))", "PlayerMutexPrefix + GetSHA256OfUnicodeString(Folder)"]
+        at = [body.find(s) for s in steps]
+        self.assertNotIn(-1, at, body)
+        self.assertEqual(at, sorted(at))
 
     def test_the_relaunch_the_entries_and_the_name(self):
         relaunch = self.line('Filename: "{app}\\bitComposer.exe"; Flags: nowait')
@@ -333,6 +453,15 @@ class WaveOutStall(unittest.TestCase):
             self.go.wait(10)
             return 0
 
+        played = 0                                                       # frames the device says it has played
+        position_kind = 2                                                # TIME_SAMPLES
+
+        def waveOutGetPosition(self, hwo, mmtime, size):
+            import threading
+            self.calls.append(("waveOutGetPosition", threading.get_ident()))
+            mmtime._obj.wType, mmtime._obj.u = self.position_kind, self.played
+            return 0
+
         def __getattr__(self, name):
             import threading
 
@@ -343,6 +472,49 @@ class WaveOutStall(unittest.TestCase):
 
         def made(self, name):
             return [c for c in self.calls if c[0] == name]
+
+    def test_what_the_device_has_not_played_is_what_it_took_less_its_position(self):
+        """After a stall the engine asks the output how much of what it took the device has not played
+        (waveOutGetPosition), so PLAY goes on from where the sound stopped. Asked on a thread of its own and waited for
+        ASK_WAIT at most, since the device's calls can block during a stall and the engine asks from the window's thread;
+        an answer that cannot be right is not taken."""
+        import threading
+        from bitcomposer.player import audio
+        w = self.Stuck()
+        out = WaveOutTimer.output(self, w)
+        self.assertIsNone(out.unplayed())                                  # not open
+        out.open()
+        for _ in range(audio.WaveOutOutput.BUFFERS):
+            self.assertTrue(out.write(bytes(2048 * 4)))
+        self.assertEqual(out.given, audio.WaveOutOutput.BUFFERS * 2048)
+        w.played = 4800
+        self.assertAlmostEqual(out.unplayed(), (6 * 2048 - 4800) / 48000)
+        self.assertNotEqual(w.made("waveOutGetPosition")[-1][1], threading.get_ident())   # not the caller's thread
+        w.position_kind, w.played = audio.WaveOutOutput.TIME_BYTES, 4800 * 4               # a driver that answers in bytes
+        self.assertAlmostEqual(out.unplayed(), (6 * 2048 - 4800) / 48000)
+        w.position_kind, w.played = audio.WaveOutOutput.TIME_MS, 100                        # or in milliseconds
+        self.assertAlmostEqual(out.unplayed(), (6 * 2048 - 4800) / 48000)
+        w.position_kind = 2
+        for played in (6 * 2048 + 1, 0):                                   # more played than taken; a count that never ran
+            w.played = played
+            out.given = 6 * 2048 if played else 60 * 2048                 # (60 buffers taken, 2.6 s, none played)
+            self.assertIsNone(out.unplayed())
+        out.given, w.played = 6 * 2048, 0
+        self.assertAlmostEqual(out.unplayed(), 6 * 2048 / 48000)          # nothing played yet: all of it
+        w.waveOutGetPosition = lambda *a: 5                                # MMSYSERR_NOTSUPPORTED
+        self.assertIsNone(out.unplayed())
+        held = threading.Event()
+        w.waveOutGetPosition = lambda *a: held.wait(10) and 0             # a device that does not answer
+        start = time.monotonic()
+        self.assertIsNone(out.unplayed())
+        took = time.monotonic() - start
+        self.assertGreaterEqual(took, audio.WaveOutOutput.ASK_WAIT - 0.02)
+        self.assertLess(took, audio.WaveOutOutput.ASK_WAIT + 0.3)
+        held.set()
+        self.assertEqual((audio.WaveOutOutput.ASK_WAIT, audio.WaveOutOutput.MOST_UNPLAYED), (0.1, 1.0))
+        self.assertEqual(audio.ctypes.sizeof(audio.WaveOutOutput.MMTIME), 12)   # MMTIME as winmm lays it out
+        w.go.set()
+        out.close()
 
     def test_after_a_stall_the_close_does_not_wait_for_the_device(self):
         """The engine closes the output on the window's thread, and after a stall the device's calls block until the
@@ -1080,9 +1252,10 @@ class EngineHeadless(unittest.TestCase):
     def test_a_windows_output_that_stops_taking_audio_stops_playback_and_says_so(self):
         """waveOut's write gives up on a buffer the device never gives back (audio.WaveOutOutput.STALL_WAITS) and returns
         False, which is the engine's "the sound output stopped working": "Playing" stayed on with the time frozen. And the
-        window's thread makes no call to the device after the stall: its close went to the device, which blocks until
-        the audio engine takes audio again, and the window hung. winmm is WaveOutStall's stand-in, whose reset blocks,
-        and the limit is cut to a few polls to keep the test short."""
+        window's thread makes no call to the device at all: its close went to the device after the stall, which blocks
+        until the audio engine takes audio again, and the window hung; its open did the same for a PLAY pressed during
+        one. winmm is WaveOutStall's stand-in, whose reset blocks, and the limit is cut to a few polls to keep the test
+        short."""
         import threading
         from bitcomposer.player import audio
         p, said, w = self.p, [], WaveOutStall.Stuck()
@@ -1099,10 +1272,160 @@ class EngineHeadless(unittest.TestCase):
             self.assertEqual(said, [f"[AUDIO] {p.last_error}"])
             self.assertEqual(out.headers, [])                            # closed
             here = threading.get_ident()                                 # the window's thread, in this test
-            self.assertEqual(sorted({name for name, thread in w.calls if thread == here}), ["timeBeginPeriod", "waveOutOpen"])
+            self.assertEqual(sorted({name for name, thread in w.calls if thread == here}), [])
+            self.assertEqual(len(w.made("waveOutOpen")), 1)
             self.assertFalse(w.go.is_set())
         finally:
             w.go.set()
+
+    class Opening:
+        """An output whose open() blocks until `go` is set, as waveOutOpen does while Windows' audio engine is stalled,
+        and then opens, or raises `fails`. It says what was done to it."""
+        latency = 0.0
+
+        def __init__(self, fails=None):
+            import threading
+            self.go, self.fails = threading.Event(), fails
+            self.opened, self.closed, self.frames = threading.Event(), threading.Event(), 0
+
+        def open(self):
+            self.go.wait(10)
+            if self.fails:
+                raise self.fails
+            self.opened.set()
+
+        def write(self, data):
+            self.frames += len(data) // (engine.CHANNELS * 2)
+            time.sleep(len(data) / (engine.SAMPLE_RATE * engine.CHANNELS * 2))
+            return True
+
+        def close(self):
+            self.closed.set()
+
+    def test_play_does_not_wait_for_an_output_slow_to_open(self):
+        """PLAY opened the output on the window's thread, and waveOutOpen blocks for as long as the audio engine is
+        stalled: the window hung, 8.95 s measured. The decode thread opens it: PLAY returns at once with the player
+        "Playing" and no sound yet, STOP, PAUSE or another PLAY during the open answer at once too, and an output opened
+        after its decoder was stopped is closed by that decoder, never written to."""
+        p = self.p
+        p.scan()
+        outs = []
+
+        def make(rate, kind):
+            outs.append(self.Opening())
+            return outs[-1]
+        p._load(1)                                                     # its level measured first, once, as a first load does
+        with unittest.mock.patch.object(engine, "make_output", make):
+            began = time.monotonic()
+            p.play()
+            self.assertLess(time.monotonic() - began, 0.5)             # the open is held for up to 10 s
+            self.assertEqual((p.status, p.opening), ("Playing", True))
+            self.pump(0.3)
+            self.assertEqual((p.status, p.opening, p.position()), ("Playing", True, 0.0))   # no sound, the time still
+            began = time.monotonic()
+            p.stop()                                                   # STOP during the open
+            self.assertLess(time.monotonic() - began, 0.5)
+            self.assertEqual((p.status, p.opening), ("Stopped", False))
+            outs[0].go.set()                                           # the device answers after all
+            self.assertTrue(outs[0].closed.wait(2))                    # closed by its own decoder
+            self.assertEqual(outs[0].frames, 0)
+            p.play(1)                                                  # PLAY, and PLAY again, during the open
+            began = time.monotonic()
+            p.play(1)
+            self.assertLess(time.monotonic() - began, 0.5)
+            outs[1].go.set()
+            outs[2].go.set()
+            self.assertTrue(outs[1].closed.wait(2))
+            self.assertTrue(self.pump(2, lambda: outs[2].frames > 0 and not p.opening))
+            self.assertEqual(outs[1].frames, 0)
+            self.assertEqual(p.status, "Playing")
+            p.pause()                                                  # PAUSE, and PLAY from it: its open is held
+            p.pause()
+            self.assertEqual((p.status, p.opening), ("Playing", True))
+            p.pause()                                                  # PAUSE during that open
+            self.assertEqual(p.status, "Paused")
+            outs[3].go.set()
+            self.assertTrue(outs[3].closed.wait(2))
+            self.assertEqual(outs[3].frames, 0)
+            p.pause()                                                  # and PLAY from the pause plays
+            outs[4].go.set()
+            self.assertTrue(self.pump(2, lambda: outs[4].frames > 0 and not p.opening))   # the open's word is the window's
+            self.assertEqual((p.status, p.opening), ("Playing", False))                   # thread's: frames can come first
+            p.stop()
+        self.assertEqual(p.last_error, "")
+
+    def test_an_output_that_cannot_open_is_said_once_play_has_returned(self):
+        """The open's refusal comes from the decode thread now, after PLAY has returned: said as before (the last
+        error, the log line the footer shows) and the player stopped, the song still loaded; a refusal after STOP is
+        not said; an open that fails in another way is said in words, never a thread that dies with "Playing" on."""
+        from bitcomposer.player.audio import OutputUnavailable
+        p, said = self.p, []
+        p.on_log = said.append
+        p.scan()
+        out = self.Opening(OutputUnavailable("no sound device (2)"))
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out):
+            p.play(1)
+            self.assertEqual(p.status, "Playing")
+            out.go.set()
+            self.assertTrue(self.pump(2, lambda: p.status == "Stopped"))
+        self.assertEqual((p.last_error, said, p.current_index, p.opening), ("no sound device (2)", ["[AUDIO] no sound device (2)"], 1, False))
+        self.assertFalse(out.closed.is_set())                          # never opened: nothing to close
+        said.clear()
+        p.last_error = ""
+        out = self.Opening(OutputUnavailable("no sound device (2)"))
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out):
+            p.play(1)
+            p.stop()
+            out.go.set()
+            self.pump(0.3)
+        self.assertEqual((p.status, p.last_error, said), ("Stopped", "", []))
+        out = self.Opening(FileNotFoundError(2, "No such file or directory", "paplay"))
+        out.go.set()
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out):
+            p.play(1)
+            self.assertTrue(self.pump(2, lambda: p.status == "Stopped"))
+        self.assertEqual(said, ["[AUDIO] No such file or directory: paplay"])
+
+    def test_after_a_stall_play_goes_on_from_where_the_device_stopped(self):
+        """The quarter second queued in a stalled device was counted as heard, and PLAY after the stall went on about
+        0.3 s past where the sound had stopped (0.31 to 0.34 s measured on Windows), after the write gave up and after a
+        STOP during the stall alike. The place heard is what the device says it played (waveOutGetPosition): the song is
+        put back to it. winmm is WaveOutStall's stand-in, which says it played a tenth of a second; the song starts at
+        its beginning, where libopenmpt's position is the frames rendered."""
+        from bitcomposer.player import audio
+        p = self.p
+        p.scan()
+        for gives_up in (True, False):
+            w = WaveOutStall.Stuck()
+            w.played = 4800
+            out = WaveOutTimer.output(self, w)
+            try:
+                with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out), \
+                        unittest.mock.patch.object(audio.WaveOutOutput, "STALL_WAITS", 5 if gives_up else 100000):
+                    p.stop()
+                    p._load(1)
+                    with unittest.mock.patch.object(p.module, "seek", wraps=p.module.seek) as seek:
+                        p.play()
+                        if gives_up:                                   # the write gives up: "the sound output stopped working"
+                            self.assertTrue(self.pump(3.0, until=lambda: p.status == "Stopped"))
+                        else:                                          # STOP while the write still waits for the device
+                            self.assertTrue(self.pump(3.0, until=lambda: p._pacer.untaken and len(out.headers) == audio.WaveOutOutput.BUFFERS))
+                            time.sleep(0.1)
+                            p.stop()
+                self.assertEqual(seek.call_count, 1)
+                self.assertAlmostEqual(seek.call_args[0][0], 4800 / engine.SAMPLE_RATE, places=3)   # was 0.3 s past it
+                self.assertEqual(len(w.made("waveOutGetPosition")), 1)
+            finally:
+                w.go.set()
+
+        class Fails(self.Instant):                                     # an output that cannot say what it played
+            def write(self, data):
+                return self.frames < 6 * 2048 and super().write(data)
+        out = Fails()
+        with unittest.mock.patch.object(engine, "make_output", lambda rate, kind: out):
+            p.play(1)
+            self.assertTrue(self.pump(3.0, until=lambda: p.status == "Stopped"))
+        self.assertIsNone(p._pacer.stall)                              # as before: the clock's lag
 
     def test_a_stop_joins_the_decode_thread_before_closing_its_output(self):
         """Stop, pause, seek and next stop the decode thread first and then close its output: closed under the
@@ -2798,7 +3121,7 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(Reading.reads, before)                            # 21 more on packsChanged: one a line
         self.assertEqual(_item(win, "importCount").property("text"), "20 of 20 songs")   # the progress still shows
         self.assertEqual(_item(win, "renameField:test_quest").property("text"), "half typed")
-        b._import = SimpleNamespace(songs=20)
+        b._import = SimpleNamespace(songs=20, notes=[])
         b._import_done("next_game", "")                                    # the import's end: the packs are read again
         self.pump(0.2)
         self.assertGreater(Reading.reads, before)
@@ -2806,6 +3129,28 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(warnings, [])
         win.close()
         del eng, win
+
+    def test_what_an_import_went_on_without_is_said_beside_its_end(self):
+        """A step the import went on without (here the library's count) is said in the footer beside "imported ...". A
+        game's first import left "your library" uncounted, and the window said only that the game was imported: the
+        worker said the rest on its standard output, which the player throws away."""
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer.packs import library
+        b, _ = self._a_game()
+        src = Path(self.tmp.name) / "made"
+        lines = ("stage reading the songs\nprogress 2 2\nstage counting the library's vocabulary\n"
+                 "note the vocabulary was not counted: ValueError: cannot convert float NaN to integer\n")
+
+        class Worker(library.Import):                                      # the worker's progress file, and its pack
+            def command(self):
+                return [sys.executable, "-c", f"import shutil, sys\nopen(sys.argv[2], 'a').write({lines!r})\n"
+                        f"shutil.copytree({str(src)!r}, sys.argv[1])", str(self.stage), str(self.progress)]
+        with mock.patch.object(library, "Import", Worker), mock.patch.object(library, "can_import", lambda: True):
+            b.import_from(str(src))
+            self.assertTrue(self.pump(20, lambda: not b.importState["busy"]))
+        self.assertEqual(b.notice, "imported made_spc: 2 songs read; the vocabulary was not counted: ValueError: cannot convert float NaN to integer")
+        self.assertIn("made_spc", [p["name"] for p in b.packs])
 
     def test_renaming_a_pack_keeps_what_used_it(self):
         """RENAME leaves WRITTEN FROM, PLAYED ON and SOUNDS on the pack under its new name. The packs change inside the
@@ -2939,6 +3284,56 @@ class WindowHeadless(unittest.TestCase):
         b.playPause()
         self.pump(0.2)
         self.assertEqual(b.notice, "something else")
+
+    def test_what_is_said_of_a_song_waits_for_its_output_to_open(self):
+        """The output opens on the decode thread, after PLAY has returned. A device that refuses it is said as before,
+        and GENERATE says the song it wrote cannot be played and why, as when the open was PLAY's own ("composed" alone
+        was once said over it). An audio error stays in the footer while an output is still opening, and goes once one
+        has opened. GENERATE waits for the open to say "composed", and a STOP during it does not make the song one that
+        cannot be played."""
+        from unittest import mock
+        from bitcomposer.player.audio import OutputUnavailable
+        b, outs = self.b, []
+
+        def opening(fails=None):
+            def make(rate, kind):
+                outs.append(EngineHeadless.Opening(fails))
+                return outs[-1]
+            return make
+        with mock.patch.object(engine, "make_output", opening(OutputUnavailable("no sound device (2)"))):
+            b.playIndex(1)
+            self.pump(0.1)
+            self.assertEqual((b.state["status"], b.notice), ("Playing", ""))
+            outs[-1].go.set()
+            self.assertTrue(self.pump(2, lambda: b.notice == "no sound device (2)" and b.state["status"] == "Stopped"))
+            b.generate("--classic --sound chip -s 9")
+            self.assertTrue(self.pump(60, lambda: not b.state["generating"]))
+            outs[-1].go.set()
+            self.assertTrue(self.pump(2, lambda: b.state["status"] == "Stopped"))
+            self.pump(0.2)
+            self.assertTrue(b.state["file"].startswith("(auto) "))
+            self.assertEqual(b.notice, f"composed {b.state['file']}, but it cannot be played: no sound device (2)")
+        with mock.patch.object(engine, "make_output", opening()):
+            b.playPause()                                               # the device back, slow to answer
+            self.pump(0.3)
+            self.assertEqual(b.state["status"], "Playing")
+            self.assertTrue(b.notice.endswith("no sound device (2)"))   # not opened yet: still true
+            outs[-1].go.set()
+            self.assertTrue(self.pump(2, lambda: b.notice == ""))
+            b.generate("--classic --sound chip -s 10")
+            self.assertTrue(self.pump(60, lambda: not b.state["generating"]))
+            self.pump(0.2)
+            self.assertFalse(b.notice.startswith("composed"))          # not said while its output is still opening
+            outs[-1].go.set()
+            self.assertTrue(self.pump(2, lambda: b.notice.startswith("composed ")))
+            self.assertEqual(b.notice, f"composed {b.state['file']}")
+            b.generate("--classic --sound chip -s 11")
+            self.assertTrue(self.pump(60, lambda: not b.state["generating"]))
+            b.stop()                                                    # STOP while it opens
+            self.assertEqual(b.notice, f"composed {b.state['file']}")
+            outs[-1].go.set()
+            self.pump(0.3)
+            self.assertEqual((b.state["status"], b.notice), ("Stopped", f"composed {b.state['file']}"))
 
     def test_keep_on_a_deleted_song_says_what_went_wrong(self):
         """KEEP on a song deleted since the folder was read said "nothing to keep" over the engine's own message."""
@@ -3086,6 +3481,180 @@ class WindowHeadless(unittest.TestCase):
         win.close()
         del eng, win
 
+    def _songs_of_a_game(self):
+        """A backend whose data folder has a pack recording the songs it was made from (2.3.0), those songs in the
+        readings (stand-ins: test_library.keep_song), and a library vocabulary counted over them; the vocabularies the
+        backend's own, read from the folder."""
+        import json
+        import shutil
+        from pathlib import Path
+        from bitcomposer import vocabularies
+        from bitcomposer.packs import library, packfile
+        from bitcomposer.player.backend import Backend
+        from bitcomposer.translate import store
+        from test_library import keep_song, make_pack
+        old = os.environ.get("BITCOMPOSER_DATA_DIR")
+        os.environ["BITCOMPOSER_DATA_DIR"] = os.path.join(self.tmp.name, "data")
+        self.addCleanup(lambda: os.environ.__setitem__("BITCOMPOSER_DATA_DIR", old) if old is not None
+                        else os.environ.pop("BITCOMPOSER_DATA_DIR", None))
+        b = Backend(music_dir=self.music, quiet=True, output_kind="null")
+        self.addCleanup(shutil.rmtree, self.tmp.name, True)       # last: the shutdown saves into it after tearDown removed it
+        self.addCleanup(b.shutdown)
+        self.addCleanup(packfile.unload, "test_quest")
+        src = Path(self.tmp.name) / "made"
+        src.mkdir(exist_ok=True)
+        make_pack(src)
+        db = store.connect()
+        for sid in ("a", "b"):
+            keep_song(db, sid, "Test Quest")
+        db.close()
+        b.add_path(str(src))
+        why = library.packs_dir() / "test_quest" / library.WHY
+        why.write_text(json.dumps({"songs": 2, "game": "Test Quest", library.SONG_IDS: ["a", "b"], "why": {}}))
+        tables = dict(vocabularies.raw("default"))
+        vocabularies.library_dir().mkdir(parents=True, exist_ok=True)
+        vocabularies.library_path().write_text(json.dumps({"source": dict(tables["source"], game="library", label="My library",
+                                                                           songs=67, games=["Test Quest"]), "tables": tables["tables"]}))
+        b._load_packs()
+        return b
+
+    def test_deleting_a_games_songs_counts_the_library_off_the_windows_thread(self):
+        """YES, AND ITS SONGS and FORGET take the songs out of the readings at once, and count "your library" again in
+        the import's worker: the slot returns while it counts, the window's thread goes on answering, and the footer
+        says when it is done. Asked again while one count runs, it counts once more after it. While an import runs,
+        nothing is deleted."""
+        from PySide6.QtCore import QTimer
+        from bitcomposer.packs import library
+        from bitcomposer.translate import store
+        b = self._songs_of_a_game()
+        runs = []
+        original = library.worker_command
+
+        def slow(args):
+            runs.append(args)
+            return [sys.executable, "-c", "import time; time.sleep(1.5)"]
+        library.worker_command = slow
+        self.addCleanup(setattr, library, "worker_command", original)
+        b._import = object()                                                # an import running
+        b.deletePackAndSongs("test_quest")
+        self.assertIn("an import is running", b.notice)
+        self.assertEqual([p["name"] for p in b.packs], ["test_quest"])
+        b._import = None
+        ticks = []
+        timer = QTimer()
+        timer.setInterval(50)
+        timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+        timer.start()
+        began = time.monotonic()
+        b.deletePackAndSongs("test_quest")
+        self.assertLess(time.monotonic() - began, 0.5)                     # back at once: the count is the worker's
+        self.assertEqual(b.notice, "deleted test_quest and its 2 songs; counting your library again…")
+        self.assertTrue(b.libraryCounting)
+        self.assertEqual((b.packs, runs), ([], [["--count-library"]]))
+        db = store.connect()
+        self.assertEqual(db.execute("SELECT count(*) FROM songs").fetchone()[0], 0)
+        keep_song = __import__("test_library").keep_song
+        keep_song(db, "c", "Gone Quest")                                    # a song an earlier DELETE kept
+        db.close()
+        b._load_packs()
+        self.assertEqual(b.keptSongs, [{"game": "Gone Quest", "songs": 1}])
+        b.forgetSongs("Gone Quest")                                         # while the count runs: counted once more after it
+        self.assertEqual(b.notice, "forgot 1 song of Gone Quest; counting your library again…")
+        self.assertEqual((b.keptSongs, len(runs)), ([], 1))
+        self.assertTrue(self.pump(10, lambda: not b.libraryCounting))
+        timer.stop()
+        self.assertEqual(len(runs), 2)
+        self.assertGreater(time.monotonic() - began, 2.9)                   # the two counts, one after the other
+        gaps = [y - x for x, y in zip(ticks, ticks[1:])]
+        self.assertGreater(len(ticks), 30)
+        self.assertLess(max(gaps), 0.5)                                     # the window's thread answered throughout
+        self.assertEqual(b.notice, "your library counted again: 67 songs of 1 game")   # the file as it stands (the stand-in count wrote none)
+        b.forgetSongs("Gone Quest")
+        self.assertEqual(b.notice, "no songs of Gone Quest to forget")
+        self.assertEqual(len(runs), 2)
+
+    def test_library_s_delete_asks_about_its_songs_and_forget_takes_those_kept(self):
+        """LIBRARY: DELETE asks "DELETE IT?" YES / YES, AND ITS SONGS / NO, and says what each keeps; YES keeps the
+        songs, which are then listed under SONGS KEPT FROM DELETED GAMES with FORGET, and a confirm; FORGET and YES,
+        AND ITS SONGS take them out, and "your library" is counted again by the worker (here over no song: its file
+        goes), its card on WRITE and in LIBRARY going with it."""
+        import json
+        from bitcomposer import vocabularies
+        from bitcomposer.packs import library
+        from bitcomposer.translate import store
+        from PySide6.QtCore import QPointF
+        b = self._songs_of_a_game()
+        warnings = []
+        eng, win = self._window(b, warnings)
+        win.show()
+        win.setProperty("tab", 2)
+        self.pump(0.5)
+        flick = _item(win, "scroll")
+        said = []
+        b.noticeChanged.connect(lambda: said.append(b.notice))
+
+        def into_view(item):                                                # the screen scrolled to it: the footer covers what is under the view
+            flick.setProperty("contentY", 0)
+            self.pump(0.1)
+            top = item.mapToItem(flick, QPointF(0, 0)).y()
+            flick.setProperty("contentY", max(0.0, top - 60))
+            self.pump(0.2)
+        kept = _item(win, "keptSongs")
+        self.assertFalse(kept.isVisible())                                  # every song is the pack's
+        self.assertTrue(_item(win, "librarySongs").isVisible())
+        into_view(_item(win, "delete:test_quest"))
+        _click(self, win, _item(win, "delete:test_quest"))
+        self.pump(0.2)
+        yes, songs, says = (_item(win, n + ":test_quest") for n in ("deleteYes", "deleteSongs", "deleteSays"))
+        self.assertTrue(yes.isVisible() and songs.isVisible() and says.isVisible())
+        self.assertEqual((yes.property("text"), songs.property("text")), ("YES", "YES, AND ITS SONGS"))
+        self.assertTrue(yes.property("hot"))
+        self.assertFalse(songs.property("hot"))                             # keeping the songs is the default
+        self.assertIn("keeps its songs", says.property("text"))
+        _click(self, win, yes)
+        self.pump(0.3)
+        self.assertEqual(b.packs, [])
+        self.assertEqual(b.keptSongs, [{"game": "Test Quest", "songs": 2}])
+        self.assertTrue(kept.isVisible())
+        self.assertFalse(b.libraryCounting)                                 # YES counts nothing: the songs are all there
+        into_view(_item(win, "forget:Test Quest"))
+        _click(self, win, _item(win, "forget:Test Quest"))
+        self.pump(0.2)
+        forget = _item(win, "forgetYes:Test Quest")
+        self.assertTrue(forget.isVisible())
+        _click(self, win, forget)
+        self.assertTrue(self.pump(60, lambda: not b.libraryCounting))       # the real worker, over no song
+        self.assertEqual(said[-2:], ["forgot 2 songs of Test Quest; counting your library again…",
+                                     "your library is empty: no song is left to count, and its vocabulary is gone"])
+        self.assertFalse(vocabularies.library_path().exists())
+        self.pump(0.3)
+        self.assertFalse(kept.isVisible())
+        self.assertFalse(_item(win, "librarySongs").isVisible())
+        win.setProperty("tab", 1)
+        self.pump(0.3)
+        self.assertIsNone(_item(win, "writtenFrom:library"))                # WRITE's card for it is gone too
+        self.assertIsNotNone(_item(win, "writtenFrom:default"))
+        # the same pack again, and YES, AND ITS SONGS
+        db = store.connect()
+        for sid in ("a", "b"):
+            __import__("test_library").keep_song(db, sid, "Test Quest")
+        db.close()
+        b.add_path(str(__import__("pathlib").Path(self.tmp.name) / "made"))
+        (library.packs_dir() / "test_quest" / library.WHY).write_text(json.dumps({"game": "Test Quest", library.SONG_IDS: ["a", "b"]}))
+        win.setProperty("tab", 2)
+        self.pump(0.3)
+        into_view(_item(win, "delete:test_quest"))
+        _click(self, win, _item(win, "delete:test_quest"))
+        self.pump(0.2)
+        _click(self, win, _item(win, "deleteSongs:test_quest"))
+        self.assertTrue(self.pump(60, lambda: not b.libraryCounting))
+        self.assertEqual(said[-2], "deleted test_quest and its 2 songs; counting your library again…")
+        self.assertTrue(said[-1].startswith("your library is empty"))
+        self.assertEqual((b.packs, b.keptSongs), ([], []))
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
     def test_library_s_rename_and_replace(self):
         """LIBRARY: RENAME's field takes the keys as it opens, its text selected to type over; RENAME stays where it is,
         where DELETE slid into its place, so a double click on RENAME asked to delete. ADD's "replace?" says CANCEL for
@@ -3130,22 +3699,122 @@ class WindowHeadless(unittest.TestCase):
         del eng, win
 
 
-    def test_closing_to_the_tray_says_what_the_player_is_doing(self):
-        """The first close to the tray says where the player went, once. It said "still playing" whatever the player
-        was doing; stopped or paused it says so."""
-        b = self.b
+    class Tray:
+        """A stand-in for the tray icon (QSystemTrayIcon): whether the desktop shows notifications, and those shown."""
+
+        def __init__(self, messages=True):
+            self.messages, self.shown = messages, []
+
+        def supportsMessages(self):
+            return self.messages
+
+        def icon(self):
+            return "the tray's icon"
+
+        def showMessage(self, title, text, icon=None, msecs=10000):
+            self.shown.append((title, text, icon))
+
+    def test_every_close_to_the_tray_says_what_the_player_is_doing(self):
+        """The line was said at the first close of a session only, in the footer of a window already hidden: it was seen
+        only on reopening, and a later close while paused could show the first close's "in the tray". Every close says
+        it now, as it is then, in a notification from the tray icon; the footer is left alone."""
+        b, tray = self.b, self.Tray()
+        b.set_tray(True, tray)
+        self.assertTrue(b.trayNote)                                     # on unless turned off
         for start, said in ((lambda: None, "in the tray; quit from its menu"),
                             (lambda: b.player.play(0), "still playing in the tray; quit from its menu"),
-                            (lambda: (b.player.play(0), b.player.pause()), "paused in the tray; quit from its menu")):
+                            (lambda: (b.player.play(0), b.player.pause()), "paused in the tray; quit from its menu"),
+                            (lambda: None, "in the tray; quit from its menu")):
             b.player.stop()
             start()
-            b._told_tray = False                                        # a player that has not been to the tray yet
             b.hiddenToTray()
-            self.assertEqual(b.notice, said)
-            b._set_notice("")
-            b.hiddenToTray()                                            # once only
-            self.assertEqual(b.notice, "")
+            b.hiddenToTray()                                            # and again: every close
+            self.assertEqual(tray.shown[-2:], [("bitComposer", said, "the tray's icon")] * 2)
+        self.assertEqual(len(tray.shown), 8)
+        self.assertNotIn("in the tray", b.notice)
         b.player.stop()
+
+    def test_the_tray_note_can_be_turned_off_and_stays_off(self):
+        """SET > TRAY NOTE off: a close to the tray says nothing at all. Saved with the other settings, and read back
+        at the next start."""
+        import json
+        from bitcomposer.player.backend import Backend
+        from bitcomposer.player.engine import state_file
+        b, tray = self.b, self.Tray()
+        b.set_tray(True, tray)
+        b.setTrayNote(False)
+        self.assertFalse(b.trayNote)
+        self.assertEqual(b.notice, "closes to the tray without a word")
+        with open(state_file()) as fh:
+            self.assertFalse(json.load(fh)["tray_note"])
+        b._set_notice("")
+        b.player.play(0)
+        b.hiddenToTray()
+        self.assertEqual((tray.shown, b.notice), ([], ""))
+        again = Backend(music_dir=self.music, quiet=True, output_kind="null")   # the player started again
+        try:
+            self.assertFalse(again.trayNote)
+            again.setTrayNote(True)
+            self.assertEqual(again.notice, "says what it is doing at each close to the tray")
+        finally:
+            again.shutdown()
+        with open(state_file()) as fh:
+            self.assertTrue(json.load(fh)["tray_note"])
+
+    def test_where_the_desktop_shows_no_notifications_the_footer_says_it(self):
+        """A desktop that shows no notifications (supportsMessages() false), or no tray icon to show one from: the
+        footer line stands in, at every close, as it is then, and TRAY NOTE off stops it too."""
+        b = self.b
+        for icon in (self.Tray(messages=False), None):
+            b.set_tray(True, icon)
+            b.player.play(0)
+            b.player.pause()
+            b.hiddenToTray()
+            self.assertEqual(b.notice, "paused in the tray; quit from its menu")
+            b.player.stop()
+            b.hiddenToTray()                                            # a later close, stopped: its own words
+            self.assertEqual(b.notice, "in the tray; quit from its menu")
+            if icon is not None:
+                self.assertEqual(icon.shown, [])
+            b.setTrayNote(False)
+            b._set_notice("")
+            b.hiddenToTray()
+            self.assertEqual(b.notice, "")
+            b.setTrayNote(True)
+
+    def test_the_tray_note_is_a_switch_under_set(self):
+        """TRAY NOTE sits under SET with LOGIN and UPDATES, an on/off row with its line, shown where there is a tray."""
+        b, warnings = self.b, []
+        b.set_tray(True, self.Tray())
+        eng, win = self._window(b, warnings, 1100, 1600)
+        win.show()
+        win.setProperty("showSettings", True)
+        self.pump(0.3)
+        row = _item(win, "trayNoteRow")
+        self.assertTrue(row.property("visible"))
+        self.assertEqual((row.property("label"), row.property("value")), ("TRAY NOTE", "on"))
+
+        def button(item, text):
+            if item.property("text") == text:
+                return item
+            for kid in item.childItems():
+                got = button(kid, text)
+                if got is not None:
+                    return got
+            return None
+        _click(self, win, button(row, "OFF"))
+        self.pump(0.2)
+        self.assertFalse(b.trayNote)
+        self.assertEqual(row.property("value"), "off")
+        _click(self, win, button(row, "ON"))
+        self.pump(0.2)
+        self.assertTrue(b.trayNote)
+        b.set_tray(False)
+        self.pump(0.2)
+        self.assertFalse(row.property("visible"))                      # no tray: closing quits, nothing to say
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
 
     def test_the_update_check_leaves_a_try_update_offer_in_place(self):
         """--try-update offers a file on this machine; the check, answering a few seconds after the start, put

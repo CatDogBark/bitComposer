@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -67,6 +68,7 @@ class Backend(QObject):
     packImportRequested = Signal()
     packAddRequested = Signal()
     packExportRequested = Signal(str)
+    countingChanged = Signal()        # "your library" being counted again after songs were forgotten, or done
 
     def __init__(self, music_dir=None, quiet=False, output_kind=None):
         super().__init__()
@@ -102,6 +104,7 @@ class Backend(QObject):
         self._purpose = ""
         self._emu_release = None
         self._tray = False
+        self._tray_icon = None            # app.py's tray icon (QSystemTrayIcon), for the note at a close to the tray
         self._dirty = False
         self.restart_after_quit = False
         self.mpris = None                 # app.py starts one on Linux
@@ -119,6 +122,10 @@ class Backend(QObject):
         self._levels = []
         self._pending_add = ""
         self._pending_name = ""
+        # The songs kept from games no pack has any more (library.kept), and "your library" counted again in the
+        # worker after songs are forgotten: one count at a time, another after it where songs went meanwhile.
+        self._kept = []
+        self._counting = self._count_again = False
         self._previews = None
         self._can_import = None
         # What an import stopped by a quit or a crash left beside the packs. Only the player itself (app.py hands a
@@ -185,8 +192,8 @@ class Backend(QObject):
                 # The deck's line beside the title (key, tempo, form) and what MORE opens.
                 "facts": m["facts"], "details": m["details"],
             })
-        if p.status == "Playing":
-            self._clear_notice(self._said_audio)        # the output works again
+        if p.status == "Playing" and not p.opening:
+            self._clear_notice(self._said_audio)        # the output works again (opened: playing while it opens, it may not)
         if not st["unreachableDir"]:
             self._clear_notice(self._said_folder)       # FOLDER chose another folder ("is back" says itself)
         old_title = self._state.get("title", "")
@@ -305,6 +312,9 @@ class Backend(QObject):
     def _get_prereleases(self): return self.player.prereleases
     prereleases = Property(bool, _get_prereleases, notify=updateChanged)
 
+    def _get_tray_note(self): return self.player.tray_note
+    trayNote = Property(bool, _get_tray_note, notify=trayChanged)
+
     def _get_media_keys(self): return self._media_keys
     mediaKeys = Property(str, _get_media_keys, notify=mediaKeysChanged)
 
@@ -329,6 +339,12 @@ class Backend(QObject):
     # parsed several times) and build LIBRARY's panels anew, which also wiped a name being typed into RENAME.
     def _get_import_state(self): return dict(self._import_state, pendingAdd=self._pending_name)
     importState = Property("QVariantMap", _get_import_state, notify=importChanged)
+
+    def _get_kept(self): return self._kept
+    keptSongs = Property("QVariantList", _get_kept, notify=packsChanged)
+
+    def _get_counting(self): return self._counting
+    libraryCounting = Property(bool, _get_counting, notify=countingChanged)
 
     def _get_can_import(self):
         if self._can_import is None:
@@ -357,8 +373,10 @@ class Backend(QObject):
         m = self.player.module
         return m.filepath if m is not None else ""
 
-    def set_tray(self, on: bool):
+    def set_tray(self, on: bool, icon=None):
+        """The window closes to the tray (on), and the tray icon that says so at each close (hiddenToTray)."""
         self._tray = on
+        self._tray_icon = icon
         self.trayChanged.emit()
 
     def load_first(self):
@@ -671,14 +689,30 @@ class Backend(QObject):
         self._set_notice(err or ("starts at login, in the tray" if on else "no longer starts at login"))
         self.autostartChanged.emit()
 
+    @Slot(bool)
+    def setTrayNote(self, on):
+        """SET > TRAY NOTE: a close to the tray says what the player is doing there, or says nothing."""
+        self.player.tray_note = bool(on)
+        self.player.persist()
+        self._set_notice("says what it is doing at each close to the tray" if on else "closes to the tray without a word")
+        self.trayChanged.emit()
+
     @Slot()
     def hiddenToTray(self):
-        """The window closed to the tray: said once, the first time, as it is. It said "still playing" whatever the
-        player was doing, stopped or paused too."""
-        if not getattr(self, "_told_tray", False):
-            self._told_tray = True
-            doing = {"Playing": "still playing in the tray", "Paused": "paused in the tray"}
-            self._set_notice(f"{doing.get(self.player.status, 'in the tray')}; quit from its menu")
+        """The window closed to the tray: what the player is doing there is said at every close, in a desktop
+        notification from the tray icon, unless SET > TRAY NOTE is off. It was a footer line said at the first close
+        of a session only, set while the window was already hidden, so it was seen only on reopening, and a later close
+        could show the first close's words under a paused song. Where the desktop shows no notifications, the footer
+        line stands in, said at every close."""
+        if not self.player.tray_note:
+            return
+        doing = {"Playing": "still playing in the tray", "Paused": "paused in the tray"}
+        text = f"{doing.get(self.player.status, 'in the tray')}; quit from its menu"
+        icon = self._tray_icon
+        if icon is not None and icon.supportsMessages():
+            icon.showMessage("bitComposer", text, icon.icon())
+        else:
+            self._set_notice(text)
 
     # ── LIBRARY and SOUNDS ──
     def _load_packs(self):
@@ -691,6 +725,10 @@ class Backend(QObject):
         if left_out and left_out != getattr(self, "_left_out", None):
             self._set_notice(f"a pack left out: {_short(left_out[0])}" + (f" (and {len(left_out) - 1} more)" if len(left_out) > 1 else ""))
         self._left_out = left_out
+        try:
+            self._kept = library.kept()
+        except (OSError, sqlite3.Error):                     # the readings unreadable: nothing to offer to forget
+            self._kept = []
         self.packsChanged.emit()
 
     def _pack_action(self, fn, done: str = ""):
@@ -747,7 +785,10 @@ class Backend(QObject):
         job, self._import = self._import, None
         self._import_state = {"busy": False, "done": 0, "total": 0, "name": "", "error": error or "", "stage": "", "step": 0, "steps": 0, "bar": -1.0}
         if name:
-            self._set_notice(f"imported {name}: {job.songs} songs read")
+            # What the import could not do (the lead pass, the vocabulary's count) is said beside it: the worker said it
+            # only on its standard output, which nothing reads, and a game's first import left "your library" uncounted
+            # without a word.
+            self._set_notice("; ".join([f"imported {name}: {job.songs} songs read", *job.notes]))
         else:
             self._set_notice(f"import stopped: {error}")
         self.importChanged.emit()
@@ -795,6 +836,84 @@ class Backend(QObject):
     @Slot(str)
     def deletePack(self, name):
         self._pack_action(lambda: library.delete(name), f"deleted {name}")
+
+    @Slot(str)
+    def deletePackAndSongs(self, name):
+        """DELETE's YES, AND ITS SONGS: the pack, and the songs that are its own taken out of the readings
+        (library.delete); "your library" is then counted again in the worker, the window answering meanwhile."""
+        def delete():
+            gone, why = library.delete(name, songs=True, recount=False)
+            if why:
+                return f"deleted {name}, and kept its songs: {why}"
+            if not gone:
+                return f"deleted {name}; no song in your library was its own alone"
+            self._count_library()
+            return f"deleted {name} and its {gone} {'song' if gone == 1 else 'songs'}; counting your library again…"
+        self._forget_action(delete)
+
+    @Slot(str)
+    def forgetSongs(self, game):
+        """FORGET on a game no pack has any more: its songs kept by an earlier DELETE taken out of the readings, and
+        "your library" counted again as after a DELETE with its songs."""
+        def forget():
+            gone = library.forget_game(game, recount=False)
+            if not gone:
+                return f"no songs of {game or 'that game'} to forget"
+            self._count_library()
+            return f"forgot {gone} {'song' if gone == 1 else 'songs'} of {game or 'a game with no name'}; counting your library again…"
+        self._forget_action(forget)
+
+    def _forget_action(self, fn):
+        """Run a change that forgets songs, say what it did, and show the packs and the songs kept as they are now.
+        Not while an import runs: its worker is adding songs to the readings, and the pack it is making records them
+        only at its end, so a song it has just read could be taken for no pack's."""
+        if self._import is not None:
+            self._set_notice("an import is running: forget songs once it has ended")
+            return
+        try:
+            self._set_notice(fn())
+        except (PackError, OSError) as e:
+            self._set_notice(said(e))
+        except sqlite3.Error as e:
+            self._set_notice(f"the readings could not be changed: {e}")
+        self._load_packs()
+
+    def _count_library(self):
+        """Count "your library" again in the worker (library.count_library_apart), off the window's thread, and say in
+        the footer when it is done or why it failed; the WRITE screen's card is read again then (packsChanged). Asked
+        again while one runs, it counts once more after it, over the readings as they are by then."""
+        if self._counting:
+            self._count_again = True
+            return
+        self._counting = True
+        self.countingChanged.emit()
+
+        def done(error):
+            words = f"your library was not counted: {error}" if error else self._library_said()   # here: it reads the file
+            self._dispatch.call.emit(lambda: self._library_counted(words))
+        library.count_library_apart(done)
+
+    @staticmethod
+    def _library_said() -> str:
+        from .. import vocabularies
+        try:
+            source = vocabularies.source(vocabularies.LIBRARY)
+        except KeyError:
+            return "your library is empty: no song is left to count, and its vocabulary is gone"
+        except (OSError, ValueError) as e:
+            return f"your library was counted, but cannot be read: {said(e)}"
+        n, games = int(source.get("songs") or 0), len(source.get("games") or [])
+        return f"your library counted again: {n} {'song' if n == 1 else 'songs'} of {games} {'game' if games == 1 else 'games'}"
+
+    def _library_counted(self, words: str):
+        self._counting = False
+        if self._count_again:
+            self._count_again = False
+            self._count_library()
+        else:
+            self._set_notice(words)
+            self.countingChanged.emit()
+        self._load_packs()                    # the vocabularies read again: the WRITE screen's "your library" card
 
     @Slot(str, str)
     def renamePack(self, name, new):

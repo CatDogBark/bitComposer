@@ -452,6 +452,43 @@ class Pack(unittest.TestCase):
             self.assertEqual(out["sounds"], name)
             self.assertTrue(out["score"].notes)
 
+    def test_an_import_records_the_songs_its_pack_was_made_from(self):
+        """An import writes the reading ids of the songs it made the pack from into the pack's WHY file (SONG_IDS), in
+        the order read, a snapshot the set holds twice once, a song that could not be read not at all: DELETE's YES, AND
+        ITS SONGS forgets by them, since the game's name in the songs' tags is one two packs can share. Here with the
+        reading, the counting and the later stages stood in for: no emulator, no game files."""
+        import json
+        import os
+        import tempfile
+        import types
+        from multiprocessing.pool import ThreadPool
+        from pathlib import Path
+        from unittest import mock
+        from bitcomposer import vocabularies
+        from bitcomposer.translate import lead, pack, packtables, store
+        song = lambda sid: types.SimpleNamespace(id=sid, game="Test Quest")
+        read = {"a.spc": song("id_a"), "b.spc": RuntimeError("b.spc: not an SPC file"), "c.spc": song("id_c"), "d.spc": song("id_a")}
+
+        def gather_song(g, r, snap):                        # the import counts each song as it is read (import-memory)
+            if not g.songs:
+                vars(g).update(vars(self.gathered()), songs=0)
+            g.songs += 1
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"BITCOMPOSER_DATA_DIR": d}), \
+                mock.patch("multiprocessing.Pool", ThreadPool), \
+                mock.patch.object(pack, "_read", lambda path: (read[Path(path).name], None)), \
+                mock.patch.object(store, "known", lambda db, sid: True), \
+                mock.patch.object(pack, "gather_song", gather_song), \
+                mock.patch.object(pack, "build", lambda g, decode, name: ({"name": name, "voices": {}, "samples": {}}, {})), \
+                mock.patch.object(lead, "run", lambda *a, **k: {}), mock.patch.object(packtables, "into", lambda *a, **k: None), \
+                mock.patch.object(vocabularies, "refit_library", lambda *a, **k: None):
+            files = [Path(d) / "Test Quest" / f for f in read]
+            path = pack._make(files, [str(Path(d) / "Test Quest")], Path(d) / "out", "test_quest_spc", 1, lambda *a: None, None)
+            why = json.loads((path.parent / pack.WHY).read_text(encoding="utf-8"))
+        self.assertEqual(why[pack.SONG_IDS], ["id_a", "id_c"])
+        self.assertEqual(why["game"], "Test Quest")
+        from bitcomposer.packs import library
+        self.assertEqual((library.WHY, library.SONG_IDS), (pack.WHY, pack.SONG_IDS))   # what the library reads it by
+
 
 class Archives(unittest.TestCase):
     """A game's SPC files from a folder, a zip, or a set an archive program unpacks."""
@@ -608,13 +645,12 @@ class Archives(unittest.TestCase):
         took the focus. The flag is Windows' (0 elsewhere, where subprocess has no such name)."""
         import subprocess
         from unittest import mock
-        from bitcomposer.translate import archives, lead
+        from bitcomposer.translate import archives
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
                 mock.patch.object(subprocess, "run", return_value=done) as run:
             archives._run(["7z", "l", "set.7z"], "set.7z")
-            lead.lufs("song.it")                                     # ffmpeg, in the lead pass the import runs
-        self.assertEqual([c[1]["creationflags"] for c in run.call_args_list], [0x08000000, 0x08000000])
+        self.assertEqual([c[1]["creationflags"] for c in run.call_args_list], [0x08000000])
 
     def test_an_error_names_no_path_as_a_repr(self):
         # str() of an OSError gives its path as a repr, every backslash doubled on Windows: the message names the file

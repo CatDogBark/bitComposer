@@ -8,6 +8,12 @@ Importing a game again starts fresh: the pack is made anew, and changes
 made to the old one go with it (decided 2026-10-20). To keep them, export
 the pack first, one zip file of its folder, and add it back.
 
+An import also keeps its songs' readings (translate/store.py), which "your
+library" is counted over. Deleting a pack keeps them by default (decided
+2026-12-07); DELETE's YES, AND ITS SONGS forgets those that are the pack's
+own, and FORGET those a pack deleted earlier left (delete, kept,
+forget_game).
+
 A pack is data only (packfile.py); a pack added from a zip is checked like
 any pack file, and the zip itself may hold nothing but plain files, no
 paths out of it."""
@@ -27,6 +33,7 @@ from .packfile import KIT, POOLS, TABLES, PackError, check_name, check_voices, p
 
 PACK = "pack.json"
 WHY = "translator.json"              # translate.pack.WHY, kept beside an imported pack
+SONG_IDS = "song_ids"                # translate.pack.SONG_IDS, in WHY: the songs an import made the pack from (2.3.0)
 PARTS = ("lead", "alt_lead", "harmony", "counter", "arp", "bass")   # as the panel shows them
 BASS = ("bass_heavy", "bass_medium", "bass_light")                   # one part, three pools
 OUT = "out"                          # in the pack, in no part
@@ -192,19 +199,22 @@ def read_packs(faults: list | None = None) -> list[tuple[Path, dict]]:
     return out
 
 
+def _why(folder: Path) -> dict:
+    """A pack's WHY file (an imported pack's: the songs read, their game, why each sample is where it is), or {} where
+    it has none or it cannot be read."""
+    try:
+        why = json.loads((folder / WHY).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return why if isinstance(why, dict) else {}
+
+
 def listing(faults: list | None = None) -> list[dict]:
     """The packs here, by name: what the panel shows of each (read_packs leaves a broken one out, and says why in
     `faults`)."""
     out = []
     for folder, data in read_packs(faults):
-        why = {}
-        if (folder / WHY).is_file():
-            try:
-                why = json.loads((folder / WHY).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                why = {}
-            if not isinstance(why, dict):
-                why = {}
+        why = _why(folder)
         tonal, kit, left = parts(data)
         samples = data.get("samples") or {}
         out.append({"name": folder.name, "label": data.get("label", folder.name), "path": str(folder / PACK),
@@ -271,12 +281,163 @@ def rename(name: str, new: str) -> None:
     unload(name)
 
 
-def delete(name: str) -> None:
+def delete(name: str, songs: bool = False, recount: bool = True) -> tuple[int, str]:
+    """Remove a pack. Its songs' readings stay, and "your library" goes on counting them (the default, decided
+    2026-12-07); with `songs`, the songs that are its own (own_songs) are forgotten as well, and the library is counted
+    again (count_library; recount=False leaves the count to the caller: the player runs it in a process of its
+    own). Returns (how many songs were forgotten, why none were tried or ""): a pack whose own songs cannot be told is
+    removed all the same, and every song kept."""
     folder = packs_dir() / name
     if not (folder / PACK).is_file() or folder.parent != packs_dir():
         raise PackError(f"no pack named {name}")
+    ids, why = own_songs(name) if songs else ([], "")
     unload(name)
     shutil.rmtree(folder)
+    gone = _forget(ids) if ids else 0
+    if gone and recount:
+        count_library()
+    return gone, why
+
+
+def _records(skip: str | None = None) -> list[tuple[str, list | None, str]]:
+    """What each pack here (but `skip`) says of the songs it was made from: [(its name, the reading ids it records or
+    None, its game or "")]. Every folder with a pack file, a broken one too: it still stands for its songs."""
+    root = packs_dir()
+    out = []
+    for folder in sorted(root.iterdir()) if root.is_dir() else []:
+        if folder.name.startswith(".") or folder.name == skip or not (folder / PACK).is_file():
+            continue
+        why = _why(folder)
+        ids = why.get(SONG_IDS)
+        game = why.get("game")
+        out.append((folder.name, [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else None,
+                    game if isinstance(game, str) else ""))
+    return out
+
+
+def _readings(write: bool = False):
+    """The readings (translate/store.py) as a connection, or None where none are kept here. Read only unless `write`:
+    store.connect writes as it opens (the schema's mark), and the window asks what is kept while an import's worker may
+    be writing."""
+    import sqlite3
+    from ..translate import store
+    path = store.default_path()
+    if not path.is_file():
+        return None
+    return store.connect(path) if write else sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+
+
+def own_songs(name: str) -> tuple[list[str], str]:
+    """The songs in the readings that are a pack's own, by reading id, and why none can be told, or "". A pack imported
+    since 2.3.0 records the songs it was made from (SONG_IDS); one imported before has no record and falls back to its
+    game's name, which two packs can share, so only where no other pack has that game. Its own are those no other pack
+    stands for: a song another pack records, or of a game another pack imported before 2.3.0 has, stays."""
+    why = _why(packs_dir() / name)
+    others = _records(skip=name)
+    ids = why.get(SONG_IDS)
+    game = why.get("game") if isinstance(why.get("game"), str) else ""
+    if not isinstance(ids, list):
+        if not game:
+            return [], "it does not say which songs it was made from (it was not imported here, or was imported before 2.3.0)"
+        shared = [n for n, _, g in others if g == game]
+        if shared:
+            return [], (f"it was imported before 2.3.0, which kept no record of its songs, and {shared[0]} has its game "
+                        f"({game}) too, so which songs are its own cannot be told")
+    db = _readings()
+    if db is None:
+        return [], ""
+    try:
+        games = dict(db.execute("SELECT id, game FROM songs"))
+    finally:
+        db.close()
+    mine = ([i for i in dict.fromkeys(x for x in ids if isinstance(x, str)) if i in games] if isinstance(ids, list)
+            else [i for i, g in games.items() if g == game])
+    claimed, old_games = _claims(others)
+    return [i for i in mine if i not in claimed and (games[i] or "") not in old_games], ""
+
+
+def _claims(records) -> tuple[set, set]:
+    """What packs stand for, from their _records: the song ids they record, and the games of those that record none
+    (imported before 2.3.0), each standing for every song of its game."""
+    return ({i for _, ids, _ in records for i in ids or ()},
+            {g for _, ids, g in records if ids is None and g})
+
+
+def kept() -> list[dict]:
+    """The songs in the readings that no pack here stands for (_claims), by game: [{"game", "songs"}], by the game's
+    name. These are the songs a DELETE kept (its default), which "your library" goes on counting; forget_game takes a
+    game's out."""
+    db = _readings()
+    if db is None:
+        return []
+    claimed, old_games = _claims(_records())
+    counts = {}
+    try:
+        for sid, game in db.execute("SELECT id, game FROM songs"):
+            if sid not in claimed and (game or "") not in old_games:
+                counts[game or ""] = counts.get(game or "", 0) + 1
+    finally:
+        db.close()
+    return [{"game": g, "songs": n} for g, n in sorted(counts.items())]
+
+
+def forget_game(game: str, recount: bool = True) -> int:
+    """Forget the songs of a game that no pack here stands for (kept's), and count the library again (recount as for
+    delete). Returns how many were forgotten."""
+    db = _readings()
+    if db is None:
+        return 0
+    claimed, old_games = _claims(_records())
+    try:
+        ids = [i for (i,) in db.execute("SELECT id FROM songs WHERE coalesce(game, '') = ?", (game or "",))
+               if i not in claimed and (game or "") not in old_games]
+    finally:
+        db.close()
+    gone = _forget(ids) if ids else 0
+    if gone and recount:
+        count_library()
+    return gone
+
+
+def _forget(ids: list[str]) -> int:
+    from ..translate import store
+    db = _readings(write=True)
+    if db is None:
+        return 0
+    try:
+        return store.forget(db, ids)
+    finally:
+        db.close()
+
+
+def count_library(say=lambda *a: None):
+    """The library's vocabulary counted again in this process (vocabularies.refit_library; the file removed where no
+    song is left): its path, or None."""
+    from .. import vocabularies
+    return vocabularies.refit_library(say=say)
+
+
+def count_library_apart(on_done) -> None:
+    """The library's vocabulary counted again in a process of its own (the import's worker, run for its last stage
+    alone: `--count-library`), and on_done(error) called from the following thread when it has ended: None, or why it
+    was not counted. A process, not a thread of the player's: the count sets the samples' loudness the readings are
+    counted with (rhythm.set_loudness), a global the writer sets and reads as it writes a song, and the player writes
+    songs in a thread of its own, so either could have changed the other; and it is seconds of Python (about ten for
+    one game's 68 songs) the window and the sound would have shared."""
+    def run():
+        try:
+            done = subprocess.run(worker_command(["--count-library"]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, env=_worker_env(),
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError) as e:
+            on_done(_said(e))
+            return
+        if done.returncode:
+            err = done.stderr.decode("utf-8", errors="replace").strip().splitlines()
+            on_done((err[-1] if err else f"the count stopped (exit {done.returncode})").removeprefix("bitcomposer.spc: "))
+        else:
+            on_done(None)
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _files(base: Path, data: dict) -> list[str]:
@@ -394,6 +555,14 @@ def worker_command(args: list[str]) -> list[str]:
     return [sys.executable, "-m", "bitcomposer.spc", *args]
 
 
+def _worker_env() -> dict:
+    """The environment for the worker: this one, with the folder holding this bitcomposer first on its path, so that the
+    child runs the same code as the player that started it."""
+    package = Path(__file__).resolve().parents[2]
+    return dict(os.environ, PYTHONPATH=os.pathsep.join(
+        [str(package)] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
+
+
 def run_worker(args: list[str]) -> int:
     """The worker mode: `python -m bitcomposer.spc ARGS` inside this program.
     A windowed executable may start with no sys.stdout or sys.stderr; where
@@ -421,7 +590,8 @@ class Import:
     stage begins, on_progress(done, total) after each song of the stage (a
     stage counts its own songs: `done` and `total` start again with it, and
     `songs` keeps how many the first one read) and on_done(name, error) are
-    called from the following thread."""
+    called from the following thread. `notes` keeps what the worker says did
+    not run (the lead pass, the vocabulary's count) without stopping."""
 
     def __init__(self, source, name: str | None = None, on_progress=None, on_done=None, on_stage=None):
         from ..translate.archives import is_archive
@@ -443,6 +613,7 @@ class Import:
         self.done = self.total = 0                          # the songs of the stage the worker is at
         self.songs = 0                                      # the songs read: the first stage's that counted any
         self.doing = ""                                     # the stage the worker says it is at
+        self.notes = []                                     # the steps it says did not run, in its words
         self._reading = None                                # that first stage
         self.proc = None
         self._cancelled = False
@@ -459,9 +630,7 @@ class Import:
         shutil.rmtree(self.temp, ignore_errors=True)
         self.temp.mkdir()
         self.progress.write_text("", encoding="utf-8")
-        package = Path(__file__).resolve().parents[2]     # the folder holding this bitcomposer, for the child
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join(
-            [str(package)] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
+        env = _worker_env()
         env.update({name: str(self.temp) for name in ("TMPDIR", "TEMP", "TMP")})   # Python's tempfile reads them in turn
         quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # Windows: a console python.exe opens no console
         with open(self.errors, "w", encoding="utf-8") as errors:
@@ -475,8 +644,8 @@ class Import:
 
     def _read_progress(self, seen: int) -> tuple[int, str]:
         """Lines added to the progress file since `seen` characters: the
-        stages and their songs are passed on; the last error line, if any,
-        is returned."""
+        stages and their songs are passed on, the notes kept; the last error
+        line, if any, is returned."""
         try:
             text = self.progress.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -494,6 +663,8 @@ class Import:
                 self.doing = line[6:]
                 self.done = self.total = 0
                 self.on_stage(self.doing)
+            elif line.startswith("note "):
+                self.notes.append(line[5:])
             elif line.startswith("error "):
                 error = line[6:]
         return max(seen, end), error
