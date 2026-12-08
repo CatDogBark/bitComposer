@@ -12,7 +12,7 @@ else the most varied heard voice (pitch-class entropy, then loudness) among thos
 the tune's ceiling. The voice that was the melody becomes a counter-line, or an accompaniment where the song has a
 counter already. The rule matched 12 of the Lead Check's 14 picks and relabels 9 FFVI songs of 66.
 
-This pass renders each tonal voice of each song alone (the emulator and ffmpeg's libopenmpt needed), keeps every voice's
+This pass renders each tonal voice of each song alone (the emulator and libopenmpt needed), keeps every voice's
 loudness as a readings feature (source "render", name "voice_lufs_<voice>"), and rewrites the voices' roles in the
 readings; the roles it changed are kept too (source "lead", name "was_melody" / "now_melody"), so the pass is repeatable
 and reversible. A song read again by a newer translator loses the relabel: run the pass again after a re-read, before
@@ -20,13 +20,12 @@ the tables are counted. `passed` says whether a game's readings have been throug
 answer (packtables.build), so a vocabulary counted without the pass says so.
 """
 import argparse
+import array
 import glob
 import math
 import os
-import re
 import shutil
 import statistics
-import subprocess
 import tempfile
 from collections import Counter
 from multiprocessing import Pool
@@ -39,18 +38,147 @@ LEAD_VARIETY = 2.0                    # pitch-class entropy a heard voice needs 
 LEAD_PRESENT = 0.25                   # share of the song's beats a heard voice needs a note on
 LEAD_CEILING = 84                     # the tune's highest median pitch (roles.MELODY_CEILING)
 SECONDS = 60.0
+RATE = 48000                          # Hz: a render is heard at this rate, in stereo
+READ = 256                            # frames a read (libopenmpt's samples follow the reads' size in their last bits)
+PIECE = 150 * READ                    # frames read before they are measured: 0.8 s, eight steps of 100 ms
+STEP = 0.1                            # s: the energy is summed a step at a time, and a block starts at each
+BLOCK_STEPS = 4                       # a block is 400 ms (four steps): 75 % overlap
+ABSOLUTE_GATE = -70.0                 # LUFS: a block under this is silence, and the loudness of nothing heard
+RELATIVE_GATE = -10.0                 # LU: a block this far under the mean of the blocks heard is a rest or a tail
+GRAIN = 100                           # bins a decibel in the blocks' histogram
+BINS = int((10.0 - ABSOLUTE_GATE) * GRAIN) + 1   # -70 to +10 LUFS
+AT_REST = 1e-20                       # a filter whose memory has rung down under this (of full scale) is put at rest
+
+
+def k_weighting(rate: int = RATE) -> tuple:
+    """BS.1770's K-weighting at `rate`: the pre-filter (a shelf, +4 dB above about 1.7 kHz) as (b0, b1, b2, a1, a2), and
+    the RLB filter (a high-pass at 38 Hz; its numerator 1, -2, 1) as (a1, a2): the standard's 48 kHz biquads, their
+    poles and gains derived again for the rate."""
+    f0, gain, q = 1681.974450955533, 3.999843853973347, 0.7071752369554196
+    k = math.tan(math.pi * f0 / rate)
+    vh = 10.0 ** (gain / 20.0)
+    vb = vh ** 0.4996667741545416
+    a0 = 1.0 + k / q + k * k
+    pre = ((vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0,
+           2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0)
+    f0, q = 38.13547087602444, 0.5003270373238773
+    k = math.tan(math.pi * f0 / rate)
+    return pre, (2.0 * (k * k - 1.0) / (1.0 + k / q + k * k), (1.0 - k / q + k * k) / (1.0 + k / q + k * k))
+
+
+def _energy(xs, memory: list, pre: tuple, rlb: tuple) -> float:
+    """One channel's samples `xs` K-weighted, the sum of their squares. `memory` holds the two filters' last two samples
+    in and out (x1, x2, y1, y2, z1, z2), carried from the samples before and left for those after. A sample at a time in
+    plain Python (about 0.4 s for a minute of stereo), each output summed in the difference equation's order as round
+    64's meter summed it. Silence into filters at rest is silence out, and is not filtered: a voice alone rests often."""
+    x1, x2, y1, y2, z1, z2 = memory
+    if not (x1 or x2 or y1 or y2 or z1 or z2) and not any(xs):
+        return 0.0
+    b0, b1, b2, a1, a2 = pre
+    c1, c2 = rlb
+    total = 0.0
+    for x in xs:
+        y = x * b0 + x1 * b1 + x2 * b2 - y1 * a1 - y2 * a2
+        z = y - 2.0 * y1 + y2 - z1 * c1 - z2 * c2
+        total += z * z
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        z2 = z1
+        z1 = z
+    if max(abs(x1), abs(x2), abs(y1), abs(y2), abs(z1), abs(z2)) < AT_REST:
+        x1 = x2 = y1 = y2 = z1 = z2 = 0.0     # rung down to nothing: what it would add is under a block's floor (1e-12)
+    memory[:] = (x1, x2, y1, y2, z1, z2)
+    return total
+
+
+_ENERGY = [10.0 ** ((i / GRAIN + ABSOLUTE_GATE + 0.691) / 10.0) for i in range(BINS)]   # a bin's floor as energy
+
+
+class Loudness:
+    """The integrated loudness of stereo audio fed to it in pieces, by ITU-R BS.1770 as round 64 measured it (ffmpeg's
+    ebur128 filter, which the pass was built and checked on), to its detail: each channel K-weighted and its energy
+    summed every 100 ms; a block of 400 ms every 100 ms, the two channels' energy together (each weighted 1) and 1e-12,
+    over the block's samples; the blocks under -70 LUFS left out, then those more than 10 LU under the mean energy of
+    the rest. The blocks are counted in bins of 0.01 LU, each in the bin at or under its loudness (the bin's floor, not
+    the nearest: 0.005 LU louder otherwise, and a block beside the gate kept or dropped the other way), and the loudness
+    is the mean energy of the bins counted. A step of 100 ms not complete at the end is not counted."""
+
+    def __init__(self, rate: int = RATE):
+        self.step = int(rate * STEP)
+        self.pre, self.rlb = k_weighting(rate)
+        self.memory = ([0.0] * 6, [0.0] * 6)
+        self.steps = ([], [])                                # each channel's energy in each step
+        self.held = array.array("f")                         # frames short of a whole step, kept for the next piece
+
+    def feed(self, frames) -> None:
+        """Interleaved stereo samples (left, right, left...), full scale 1.0, in an array of 32-bit floats ("f"): any
+        number of frames."""
+        frames = self.held + frames
+        whole = len(frames) // (2 * self.step) * 2 * self.step
+        self.held = frames[whole:]
+        for ch in (0, 1):
+            xs = frames[ch:whole:2]
+            for i in range(0, len(xs), self.step):
+                self.steps[ch].append(_energy(xs[i:i + self.step], self.memory[ch], self.pre, self.rlb))
+
+    def integrated(self) -> float:
+        """The loudness in LUFS; ABSOLUTE_GATE where no block is heard."""
+        left, right = self.steps
+        samples = BLOCK_STEPS * self.step
+        counts = [0] * BINS
+        kept, heard = 0.0, 0
+        for j in range(BLOCK_STEPS - 1, len(left)):
+            power = (1e-12 + (left[j - 3] + left[j - 2] + left[j - 1] + left[j])
+                     + (right[j - 3] + right[j - 2] + right[j - 1] + right[j])) / samples
+            loud = -0.691 + 10.0 * math.log10(power)
+            if loud >= ABSOLUTE_GATE:
+                counts[min(BINS - 1, int((loud - ABSOLUTE_GATE) * GRAIN))] += 1
+                kept += power
+                heard += 1
+        if not heard:
+            return ABSOLUTE_GATE
+        gate = -0.691 + 10.0 * math.log10(kept / heard) + RELATIVE_GATE
+        energy, counted = 0.0, 0
+        for i in range(min(BINS - 1, max(0, int((gate - ABSOLUTE_GATE) * GRAIN))), BINS):
+            energy += counts[i] * _ENERGY[i]
+            counted += counts[i]
+        return -0.691 + 10.0 * math.log10(energy / counted)
 
 
 def lufs(path: str, seconds: float = SECONDS) -> float | None:
-    """A module's K-weighted integrated loudness over its first `seconds` (ffmpeg's ebur128), or None. ffmpeg's report,
-    which prints the module's metadata too, is read as UTF-8 whatever the machine's locale, a byte that is not replaced
-    rather than raised on: the number read is ASCII. On Windows ffmpeg gets no console window: an import runs this in
-    the windowed player's helpers, where each call would open one."""
-    o = subprocess.run(["ffmpeg", "-nostats", "-t", str(seconds), "-i", path, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stderr
-    m = re.search(r"I:\s+(-?[\d.]+) LUFS", o)
-    return float(m.group(1)) if m else None
+    """A module's K-weighted integrated loudness over its first `seconds` (Loudness), to a tenth of a decibel as the
+    readings have always kept it; None for a file libopenmpt cannot read. The module plays through the player's
+    libopenmpt with its defaults (interpolation, stereo separation, ramping, no repeat) at 48 kHz in stereo, in floats,
+    READ frames a read: the samples round 64's meter heard, to the bit, from the same libopenmpt. A missing libopenmpt
+    is raised, not taken for silence: it says itself in every song's turn."""
+    from ..player.openmpt import LibraryMissing, Module
+    try:
+        module = Module(path)
+    except LibraryMissing:
+        raise
+    except (OSError, RuntimeError):
+        return None
+    meter = Loudness(RATE)
+    piece = array.array("f", bytes(PIECE * 2 * 4))
+    address = piece.buffer_info()[0]
+    left = int(round(seconds * RATE))
+    try:
+        while left > 0:
+            want, got = min(PIECE, left), 0
+            while got < want:
+                n = module.read_float_stereo(READ, address + got * 8, RATE)
+                got += n
+                if n < READ:                                 # the song's end
+                    break
+            meter.feed(piece[:2 * min(got, left)])
+            left -= got
+            if got < want:
+                break
+    finally:
+        module.destroy()
+    return round(meter.integrated(), 1)
 
 
 def features_of(notes: list, nbeats: int) -> dict:

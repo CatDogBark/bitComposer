@@ -120,6 +120,8 @@ def _bind(L):
     L.openmpt_module_get_render_param.argtypes = [_VP, ctypes.c_int32, ctypes.POINTER(ctypes.c_int32)]
     L.openmpt_module_read_interleaved_stereo.restype = ctypes.c_size_t
     L.openmpt_module_read_interleaved_stereo.argtypes = [_VP, ctypes.c_int32, ctypes.c_size_t, _VP]
+    L.openmpt_module_read_interleaved_float_stereo.restype = ctypes.c_size_t
+    L.openmpt_module_read_interleaved_float_stereo.argtypes = [_VP, ctypes.c_int32, ctypes.c_size_t, _VP]
     L.openmpt_free_string.restype = None
     L.openmpt_free_string.argtypes = [_VP]
 
@@ -197,6 +199,10 @@ class Module:
 
     def read_stereo(self, frames: int, buf, rate: int = SAMPLE_RATE) -> int:
         return lib().openmpt_module_read_interleaved_stereo(self._mod, rate, frames, buf)
+
+    def read_float_stereo(self, frames: int, buf, rate: int = SAMPLE_RATE) -> int:
+        """As read_stereo, in 32-bit floats, full scale 1.0 and nothing clipped (the lead pass's loudness)."""
+        return lib().openmpt_module_read_interleaved_float_stereo(self._mod, rate, frames, buf)
 
     def channel_vu(self, ch: int) -> float:
         """The channel's level in the audio last rendered (libopenmpt's mono VU: about 0 to 1, louder past it)."""
