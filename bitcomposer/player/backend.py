@@ -943,7 +943,8 @@ class Backend(QObject):
     @Slot(result=str)
     def vocabularies(self):
         """The vocabularies on this machine for the window's STYLE row beside Classic: JSON [{name, label, songs, ready,
-        kind}]; the row offers the ready ones (a fitted vocabulary needs vocabularies.MIN_SONGS songs)."""
+        kind}]; every one is offered, one that is not ready (fewer than vocabularies.MIN_SONGS songs behind it) as small,
+        behind a warning the listener accepts."""
         from ..vocabularies import listing
         try:
             return json.dumps(listing())

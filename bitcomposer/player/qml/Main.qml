@@ -93,7 +93,7 @@ ApplicationWindow {
 
     // ── The screens ──
     property int tab: 0                                  // 0 PLAY, 1 WRITE, 2 LIBRARY, 3 SOUNDS
-    onTabChanged: { root._save(); flick.contentY = 0 }
+    onTabChanged: { if (root.tab !== 1) root.smallAsk = ""; root._save(); flick.contentY = 0 }   // a small vocabulary's warning is asked under WRITE: left, it is taken back
     property bool showSettings: false                    // SET, a panel over the screen
     property bool showMaster: false                      // MIX, the same
     property bool showPacks: false                       // the 1.x name for the library: setting it opens LIBRARY
@@ -223,6 +223,23 @@ ApplicationWindow {
         if (comes !== "") root.settSound = comes
         else if (came !== "" && root.settSound === came) root.settSound = "random"
         root.settVocabulary = vocabulary
+    }
+    // A card or WRITE FROM IT pressed. A vocabulary with fewer songs behind it than the count asks for (not `ready`) is
+    // offered all the same, behind a warning the listener accepts: its card says what to expect and waits for WRITE
+    // FROM IT ANYWAY (smallAsk names the card that is asking). Picked once, it stays picked, saved with the settings;
+    // picked again after another, it asks again.
+    property string smallAsk: ""
+    function askWriteFrom(vocabulary) {
+        if (vocabulary === root.settVocabulary) { root.smallAsk = ""; return }
+        var v = vocabularyOf(vocabulary)
+        if (v && !v.ready) { root.smallAsk = vocabulary; return }
+        root.smallAsk = ""
+        writeFrom(vocabulary)
+    }
+    function acceptSmall() {
+        var vocabulary = root.smallAsk
+        root.smallAsk = ""
+        if (vocabulary !== "" && vocabularyOf(vocabulary)) writeFrom(vocabulary)
     }
     onPackNamesChanged: {
         if (!root._loading && builtinSounds.indexOf(root.settSound) < 0 && !isLibraryPack(root.settSound)) root.settSound = "random"
@@ -398,8 +415,12 @@ ApplicationWindow {
     property string settSeed: ""                    // a seed names one song; blank draws one
     property var vocabularies: JSON.parse(backend.vocabularies())     // read again whenever the packs change: an import adds one
     Connections { target: backend; function onPacksChanged() { root.vocabularies = JSON.parse(backend.vocabularies()) } }
-    readonly property var vocabularyOptions: vocabularies.filter(function(v) { return v.ready }).map(function(v) { return v.name })
-    onVocabularyOptionsChanged: if (!root._loading && vocabularyOptions.indexOf(root.settVocabulary) < 0) root.settVocabulary = "default"
+    // Every vocabulary here can be written from: a small one (not `ready`) behind its warning (askWriteFrom).
+    readonly property var vocabularyOptions: vocabularies.map(function(v) { return v.name })
+    onVocabularyOptionsChanged: {
+        if (!root._loading && vocabularyOptions.indexOf(root.settVocabulary) < 0) root.settVocabulary = "default"
+        if (root.smallAsk !== "" && vocabularyOptions.indexOf(root.smallAsk) < 0) root.smallAsk = ""
+    }
     property string settDrumDensity: "random"
     property bool settDrumFills: true
     property string settDrumSwing: "random"
@@ -1514,30 +1535,45 @@ ApplicationWindow {
                                 objectName: "writtenFrom:" + modelData.name
                                 required property var modelData
                                 readonly property bool picked: root.settVocabulary === modelData.name
+                                readonly property bool asking: root.smallAsk === modelData.name
                                 hot: picked
                                 pad: Math.round(12 * root.ui)
                                 width: Math.round(250 * root.ui)
-                                opacity: modelData.ready ? 1 : 0.6
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Math.round(4 * root.ui)
                                     PxLabel {
-                                        text: modelData.kind === "shipped" ? "THE DEFAULT" : modelData.ready ? "YOURS · READY" : "YOURS · NOT YET"
-                                        color: modelData.kind === "shipped" ? root.accentPink : modelData.ready ? root.accentGreen : root.dimText
+                                        text: modelData.kind === "shipped" ? "THE DEFAULT" : modelData.ready ? "YOURS · READY" : "YOURS · SMALL"
+                                        color: modelData.kind === "shipped" ? root.accentPink : modelData.ready ? root.accentGreen : root.warn
                                     }
                                     Text { Layout.fillWidth: true; text: modelData.kind === "shipped" ? "bitComposer" : modelData.label; color: root.textColor; font.family: root.mono; font.bold: true; font.pixelSize: Math.round(14 * root.ui); elide: Text.ElideRight }
                                     Body {
                                         font.pixelSize: Math.round(9 * root.ui); color: root.dimText
                                         text: modelData.kind === "shipped" ? "its own vocabulary, as far as the writing has gone; the README says where it was learned"
-                                            : modelData.kind === "library" ? modelData.songs + " songs of every game you have read, together"
+                                            : modelData.kind === "library" ? modelData.songs + " songs of every game you have read, together" + (modelData.ready ? "" : " · under 40, a small vocabulary")
                                             : modelData.ready ? modelData.songs + " songs · its own sounds come with it"
-                                            : modelData.songs + " songs read; a vocabulary needs 40"
+                                            : modelData.songs + " songs · under 40, a small vocabulary · its own sounds come with it"
+                                    }
+                                    // The warning a small vocabulary is picked behind: shown on its card once pressed, until accepted or cancelled.
+                                    Body {
+                                        objectName: "smallSays:" + modelData.name
+                                        visible: card.asking
+                                        font.pixelSize: Math.round(9 * root.ui); color: root.warn
+                                        text: "Only " + modelData.songs + (modelData.songs === 1 ? " song stands" : " songs stand") + " behind this vocabulary. Under 40 the songs written from it can come out thin, the drums most of all."
+                                    }
+                                    Flow {
+                                        visible: card.asking
+                                        Layout.fillWidth: true
+                                        spacing: Math.round(8 * root.ui)
+                                        PButton { objectName: "smallYes:" + modelData.name; small: true; hot: true; text: "WRITE FROM IT ANYWAY"; onClicked: root.acceptSmall() }
+                                        PButton { objectName: "smallNo:" + modelData.name; small: true; text: "CANCEL"; onClicked: root.smallAsk = "" }
                                     }
                                 }
                                 // The whole card is the button. A panel's children go inside its padding, in an item with no height
                                 // of its own, so the area is given the card as its parent: filling that item, it was 0 px tall
                                 // and no card could be clicked.
-                                MouseArea { parent: card; anchors.fill: parent; enabled: card.modelData.ready; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: root.writeFrom(card.modelData.name) }
+                                // While the card asks, the area stands down so the two buttons under it take the press.
+                                MouseArea { parent: card; anchors.fill: parent; enabled: !card.asking; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: root.askWriteFrom(card.modelData.name) }
                             }
                         }
                         Panel {
@@ -1799,7 +1835,7 @@ ApplicationWindow {
                         }
                     }
 
-                    Body { visible: backend.packs.length === 0 && !root.importBusy; text: "No games read yet. The default vocabulary writes without any; a game you read adds its own sounds and, with 40 songs, its own vocabulary." }
+                    Body { visible: backend.packs.length === 0 && !root.importBusy; text: "No games read yet. The default vocabulary writes without any; a game you read adds its own sounds and its own vocabulary." }
 
                     // Each game: its songs, its vocabulary, its sounds, and what you can do with it.
                     Repeater {
@@ -1822,8 +1858,8 @@ ApplicationWindow {
                                     Text { text: packItem.p.label; color: root.textColor; font.family: root.mono; font.bold: true; font.pixelSize: Math.round(13 * root.ui) }
                                     Text { text: (packItem.p.songs ? packItem.p.songs + " songs · " : "") + (packItem.p.moved !== undefined && packItem.p.moved !== null ? packItem.p.moved + " led by another voice · " : "") + packItem.p.samples + " samples" + (Object.keys(packItem.p.kit).length ? " · a kit of " + Object.keys(packItem.p.kit).length : ""); color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(10 * root.ui); elide: Text.ElideRight; Layout.fillWidth: true }
                                     PxLabel {
-                                        text: packItem.voc ? (packItem.voc.ready ? "■ VOCABULARY READY" : "VOCABULARY NEEDS 40 · " + packItem.voc.songs + " READ") : "NO VOCABULARY YET"
-                                        color: packItem.voc && packItem.voc.ready ? root.accentGreen : root.dimText
+                                        text: packItem.voc ? (packItem.voc.ready ? "■ VOCABULARY READY" : "SMALL VOCABULARY · " + packItem.voc.songs + " OF 40 SONGS") : "NO VOCABULARY YET"
+                                        color: packItem.voc ? (packItem.voc.ready ? root.accentGreen : root.warn) : root.dimText
                                     }
                                 }
                                 Flow {
@@ -1831,7 +1867,7 @@ ApplicationWindow {
                                     spacing: Math.round(8 * root.ui)
                                     PButton { small: true; text: packItem.inUse ? "ITS SOUNDS IN USE" : "USE ITS SOUNDS"; on: packItem.inUse; onClicked: root.settSound = packItem.inUse ? "random" : packItem.p.name }
                                     PButton { small: true; text: "SOUNDS"; onClicked: { root.packOpen = packItem.p.name; root.packVoice = ""; root.tab = 3 } }
-                                    PButton { small: true; visible: !!packItem.voc && packItem.voc.ready; text: root.settVocabulary === "pack:" + packItem.p.name ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "pack:" + packItem.p.name; onClicked: { root.settGenerator = "bitcomposer"; root.writeFrom("pack:" + packItem.p.name); root.tab = 1 } }
+                                    PButton { objectName: "writeFromIt:" + packItem.p.name; small: true; visible: !!packItem.voc; text: root.settVocabulary === "pack:" + packItem.p.name ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "pack:" + packItem.p.name; onClicked: { root.settGenerator = "bitcomposer"; root.askWriteFrom("pack:" + packItem.p.name); root.tab = 1 } }   // a small one asks on its card under WRITE
                                     PButton { small: true; text: "EXPORT"; onClicked: backend.exportPack(packItem.p.name) }
                                     // RENAME stays where it is while the name is edited, lit, so DELETE does not slide under the pointer
                                     // (a double click on RENAME asked to delete); the field takes the keys, its text selected.
@@ -1898,8 +1934,8 @@ ApplicationWindow {
                             spacing: Math.round(12 * root.ui)
                             Text { text: "your library"; color: root.textColor; font.family: root.mono; font.bold: true; font.pixelSize: Math.round(13 * root.ui) }
                             Text { objectName: "librarySongs"; Layout.fillWidth: true; text: (root.vocabularyOf("library") ? root.vocabularyOf("library").songs : 0) + " songs of every game together" + (backend.libraryCounting ? " · counting again…" : ""); color: root.dimText; font.family: root.mono; font.pixelSize: Math.round(10 * root.ui) }
-                            PxLabel { text: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? "■ VOCABULARY READY" : "VOCABULARY NEEDS 40"; color: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? root.accentGreen : root.dimText }
-                            PButton { small: true; visible: !!root.vocabularyOf("library") && root.vocabularyOf("library").ready; text: root.settVocabulary === "library" ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "library"; onClicked: { root.settGenerator = "bitcomposer"; root.writeFrom("library"); root.tab = 1 } }
+                            PxLabel { text: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? "■ VOCABULARY READY" : "SMALL VOCABULARY · UNDER 40 SONGS"; color: root.vocabularyOf("library") && root.vocabularyOf("library").ready ? root.accentGreen : root.warn }
+                            PButton { objectName: "writeFromIt:library"; small: true; visible: !!root.vocabularyOf("library"); text: root.settVocabulary === "library" ? "WRITING FROM IT" : "WRITE FROM IT"; on: root.settVocabulary === "library"; onClicked: { root.settGenerator = "bitcomposer"; root.askWriteFrom("library"); root.tab = 1 } }
                         }
                     }
 
