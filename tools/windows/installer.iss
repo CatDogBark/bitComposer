@@ -105,14 +105,25 @@ Filename: "{app}\bitComposer.exe"; Description: "Start bitComposer"; Flags: nowa
 Filename: "{app}\bitComposer.exe"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 [Code]
-// The player holds this mutex while it runs (bitcomposer/player/app.py,
-// RUNNING_MUTEX). Uninstalling under it left the player running and its
+// The player holds a mutex while it runs (bitcomposer/player/app.py,
+// hold_running_mutex). Uninstalling under it left the player running and its
 // files behind, so the uninstaller asks for it to be quit first. Setup does
 // not ask (no AppMutex): during UPDATE the player quits only after it has
 // started the installer, and with message boxes suppressed that check could
 // cancel the update.
+//
+// The mutex's name carries the folder the player runs from, so a player holds
+// up the uninstall of its own folder and of no other (one user's copy never
+// blocks another user's), and the player makes it in its session's namespace
+// and as Global\, where an uninstaller started from another session (a remote
+// shell, a deployment tool, another user) finds it. Players before 2.3.0 held
+// bitComposer-player-running alone, in their session; that name is not
+// checked: UPDATE puts this uninstaller in with the new player, the old one
+// having quit, so an older player still running when this uninstaller runs
+// is one from another folder (the zip copy, the other install mode), which
+// must not block it.
 const
-  PlayerMutex = 'bitComposer-player-running';
+  PlayerMutexPrefix = 'bitComposer-player-running-';
 
 // The player's UPDATE button asks for the player back after a quiet install;
 // any other silent install (a script, a package manager) does not get one.
@@ -121,13 +132,36 @@ begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
+// The name of the mutex a player running from {app} holds, as app.py's
+// running_mutex_name makes it: the folder spelt with backslashes, none at the
+// end, A to Z in lower case (LowerCase changes those letters alone, and
+// app.py no others), then the SHA-256 of that string as UTF-16LE.
+function PlayerMutexName: String;
+var
+  Folder: String;
+begin
+  Folder := ExpandConstant('{app}');
+  StringChangeEx(Folder, '/', '\', True);
+  Folder := LowerCase(RemoveBackslash(Folder));
+  Result := PlayerMutexPrefix + GetSHA256OfUnicodeString(Folder);
+end;
+
 // Retry until the player is gone; Cancel ends the uninstall. With message
 // boxes suppressed the answer is Cancel, so a quiet uninstall never waits
-// for an answer nobody can give.
+// for an answer nobody can give. Found by its Global\ name alone, the player
+// runs in another session, whose tray is not on this desktop.
 function InitializeUninstall: Boolean;
+var
+  Mutex, Where: String;
 begin
+  Mutex := PlayerMutexName;
   Result := True;
-  while Result and CheckForMutexes(PlayerMutex) do
-    Result := SuppressibleMsgBox('bitComposer is running. Quit it from its icon in the taskbar''s tray (the ^ by the clock), then press Retry.',
+  while Result and CheckForMutexes(Mutex + ',Global\' + Mutex) do begin
+    if CheckForMutexes(Mutex) then
+      Where := 'Quit it from its icon in the taskbar''s tray (the ^ by the clock), then press Retry.'
+    else
+      Where := 'It runs for another user or in another session: quit it there, then press Retry.';
+    Result := SuppressibleMsgBox('bitComposer is running. ' + Where,
       mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+  end;
 end;
