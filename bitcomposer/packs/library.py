@@ -381,6 +381,20 @@ def kept() -> list[dict]:
     return [{"game": g, "songs": n} for g, n in sorted(counts.items())]
 
 
+def outdated() -> list[dict]:
+    """The songs in the readings that an older version read, by game: [{"game", "songs"}], by the game's name
+    (store.outdated). They are left out of every count until the game is imported again, which reads them as this
+    version does; LIBRARY says so."""
+    from ..translate import store
+    db = _readings()
+    if db is None:
+        return []
+    try:
+        return [{"game": g, "songs": n} for g, n in sorted(store.outdated(db).items())]
+    finally:
+        db.close()
+
+
 def forget_game(game: str, recount: bool = True) -> int:
     """Forget the songs of a game that no pack here stands for (kept's), and count the library again (recount as for
     delete). Returns how many were forgotten."""

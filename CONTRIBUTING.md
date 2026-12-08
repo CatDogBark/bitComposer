@@ -104,6 +104,19 @@ the signing environment, and only those release tags the PyPI one.
 
 4. Keep it dependency-free. The generator must run with a bare `python3`.
 
+5. Move the reader's version with the reader. A song's reading is kept
+   with the version of the code that read it (`VERSION` in
+   `bitcomposer/translate/store.py`): an import reads again a song another
+   version read, and the counts take only this version's songs.
+   `tests/test_reader_lock.py` holds the files that decide what a reading
+   is to that version, each to its checksum. If your change to one of
+   them can alter what a song is read as, move `VERSION` and say in the
+   changelog that games are to be imported again; if it cannot (a
+   comment, a refactor with the same readings), say so in the pull
+   request. Either way write the lock again
+   (`python tests/test_reader_lock.py --write`), never to make a failing
+   change pass without that answer.
+
 ## Where things live
 
 | path | what |

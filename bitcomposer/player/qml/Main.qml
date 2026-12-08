@@ -1939,6 +1939,30 @@ ApplicationWindow {
                         }
                     }
 
+                    // The songs an older version read: kept, and left out of every count until their game is imported again.
+                    Panel {
+                        objectName: "outdatedSongs"
+                        Layout.fillWidth: true
+                        shadow: false
+                        visible: backend.outdatedSongs.length > 0
+                        pad: Math.round(12 * root.ui)
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: Math.round(8 * root.ui)
+                            PxLabel { text: "SONGS READ BY AN OLDER VERSION"; color: root.warn }
+                            Body { color: root.dimText; font.pixelSize: Math.round(10 * root.ui); text: "An older bitComposer read these songs, and this one reads a song differently. They are left out when your library and a game's vocabulary are counted. IMPORT the game again to read them as this version does." }
+                            Repeater {
+                                model: backend.outdatedSongs
+                                Text {
+                                    required property var modelData
+                                    objectName: "outdated:" + (modelData.game || "")
+                                    text: (modelData.game || "a game with no name") + " · " + modelData.songs + (modelData.songs === 1 ? " song" : " songs")
+                                    color: root.textColor; font.family: root.mono; font.pixelSize: Math.round(11 * root.ui)
+                                }
+                            }
+                        }
+                    }
+
                     // The songs a DELETE kept, from games no pack has any more: still in your library until forgotten.
                     Panel {
                         objectName: "keptSongs"

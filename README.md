@@ -168,7 +168,11 @@ or a pack file, back. Importing a game again
 starts its pack fresh. A game imported under an earlier version is
 written the new way only once it is imported again: the newer reader
 reads its songs again, and its vocabulary is counted with the words an
-older import lacks.
+older import lacks. Until then its songs are left out when your library
+is counted, since a newer reader reads a song differently, and LIBRARY
+lists them by game under SONGS READ BY AN OLDER VERSION. The reader's
+version moved after 2.3.0: games imported with 2.3.0 or before are to be
+imported again.
 
 Deleting a game asks what goes with it. YES takes its sounds away and
 keeps its songs' readings, so your library goes on counting them; YES,

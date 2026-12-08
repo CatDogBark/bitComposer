@@ -178,7 +178,7 @@ def refit_library(db=None, say=lambda *a: None, also=()) -> Path | None:
     if not n:
         library_path().unlink(missing_ok=True)
         return None
-    games = sorted({r[0] for r in db.execute("SELECT DISTINCT game FROM songs")})
+    games = sorted({r[0] for r in db.execute(f"SELECT DISTINCT game FROM songs WHERE {store.CURRENT}", (store.VERSION,))})   # the games counted
     data["source"].update({"game": LIBRARY, "label": "My library", "songs": n, "games": games})
     library_dir().mkdir(parents=True, exist_ok=True)
     library_path().write_text(json.dumps(data, separators=(",", ":")) + "\n", encoding="utf-8")

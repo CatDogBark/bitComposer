@@ -3678,6 +3678,33 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(b.notice, "no songs of Gone Quest to forget")
         self.assertEqual(len(runs), 2)
 
+    def test_library_lists_the_songs_an_older_version_read(self):
+        """LIBRARY says which games hold songs an older version of the reader read: they are left out of the counts,
+        and only importing the game again reads them as this version does. Nothing is listed while every song is
+        this version's."""
+        from bitcomposer.translate import store
+        from test_library import keep_song
+        b = self._songs_of_a_game()
+        warnings = []
+        eng, win = self._window(b, warnings, 1100, 900)
+        win.show()
+        win.setProperty("tab", 2)
+        self.pump(0.5)
+        self.assertEqual(b.outdatedSongs, [])
+        self.assertFalse(_item(win, "outdatedSongs").isVisible())
+        db = store.connect()
+        keep_song(db, "o1", "Old Quest", version="14")
+        keep_song(db, "o2", "Old Quest", version="14")
+        db.close()
+        b._load_packs()                                                     # what an import's end, a delete and the window's start do
+        self.pump(0.5)
+        self.assertEqual(b.outdatedSongs, [{"game": "Old Quest", "songs": 2}])
+        self.assertTrue(_item(win, "outdatedSongs").isVisible())
+        self.assertEqual(_item(win, "outdated:Old Quest").property("text"), "Old Quest · 2 songs")
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
     def test_library_s_delete_asks_about_its_songs_and_forget_takes_those_kept(self):
         """LIBRARY: DELETE asks "DELETE IT?" YES / YES, AND ITS SONGS / NO, and says what each keeps; YES keeps the
         songs, which are then listed under SONGS KEPT FROM DELETED GAMES with FORGET, and a confirm; FORGET and YES,

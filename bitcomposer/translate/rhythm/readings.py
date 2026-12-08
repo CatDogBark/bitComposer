@@ -351,8 +351,8 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
     (MISREAD) is left out whole, that part's pitch being misread: Star Fox's Boss (Space Armada), its whole bass line
     near MIDI -12, or a sound effect kept as a song (Super Metroid's Samus Aran's Final Cry, a "bass" from -32 to -4)."""
     songs, out = [], Counter()
-    where, args = ("WHERE game = ?", (game,)) if game else ("", ())
-    for sid, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game_name, tonic, mode in db.execute(
+    where, args = (f"WHERE game = ? AND {store.CURRENT}", (game, store.VERSION)) if game else (f"WHERE {store.CURRENT}", (store.VERSION,))
+    for sid, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game_name, tonic, mode in db.execute(   # read by this version (store.outdated)
             f"SELECT id, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game, key_tonic, key_mode "
             f"FROM songs {where}", args):
         row = db.execute("SELECT beats, bars FROM beats WHERE song = ?", (sid,)).fetchone()

@@ -368,8 +368,8 @@ def passed(db, game: str | None = None) -> dict:
     """Whether the pass has run on a game's readings as they are now (None: every game's): {"heard": the songs with a
     voice's loudness kept, "relabelled": the songs whose lead it moved}. Nothing heard: the pass has not run, or the
     game was read again since, and every song's tune is the reader's label."""
-    game_is = " AND s.game = ?" if game else ""
-    args = (game,) if game else ()
+    game_is = (" AND s.game = ?" if game else "") + f" AND s.{store.CURRENT}"   # of the songs this version read: the others are not counted
+    args = ((game,) if game else ()) + (store.VERSION,)
     def count(source: str, name: str) -> int:
         return db.execute("SELECT COUNT(DISTINCT f.song) FROM features f JOIN songs s ON s.id = f.song "
                           f"WHERE f.source = ? AND f.name LIKE ?{game_is}", (source, name) + args).fetchone()[0]
