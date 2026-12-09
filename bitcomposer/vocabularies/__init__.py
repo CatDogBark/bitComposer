@@ -17,7 +17,9 @@ Three kinds, one namespace (`names()`):
 
 A vocabulary is `ready()` with MIN_SONGS songs behind it (measured 2026-10-30:
 fitted on fewer than 40 of FFVI's songs the written drums are not the game's);
-a shipped one always is."""
+a shipped one always is. One that is not ready is small, not withheld: the
+window offers it behind a warning the listener accepts, and the command line
+takes any."""
 from __future__ import annotations
 
 import gzip
@@ -29,7 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT = "default"                   # the shipped vocabulary GENERATE writes from without a choice
 LIBRARY = "library"                   # the vocabulary over everything imported
 PACK_PREFIX = "pack:"                 # an imported pack's own tables
-MIN_SONGS = 40                        # songs a library or pack vocabulary needs before the window offers it
+MIN_SONGS = 40                        # songs under which a library or pack vocabulary is small: the window offers it behind a warning
 _shipped: dict[str, dict] = {}
 
 
@@ -128,7 +130,8 @@ def label(name: str, tabled: dict | None = None) -> str:
 
 
 def ready(name: str, tabled: dict | None = None) -> bool:
-    """Whether the window offers it: a shipped vocabulary always, a fitted one with MIN_SONGS songs behind it."""
+    """Whether the window offers it without a warning: a shipped vocabulary always, a fitted one with MIN_SONGS songs
+    behind it. One that is not ready is offered as small, to be accepted before it is written from."""
     return name in shipped() or songs(name, tabled) >= MIN_SONGS
 
 

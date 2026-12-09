@@ -2909,6 +2909,111 @@ class WindowHeadless(unittest.TestCase):
         win.close()
         del eng, win
 
+    def test_a_small_vocabulary_is_offered_behind_a_warning(self):
+        """A vocabulary with fewer songs behind it than the count asks for was not offered at all: its card under WRITE
+        could not be pressed and LIBRARY had no WRITE FROM IT, so a game of 34 songs could be read and never written
+        from. It is offered now as small: the card says so, a press shows the warning on the card and changes nothing,
+        CANCEL takes the warning back, WRITE FROM IT ANYWAY picks it with its sounds, LIBRARY's WRITE FROM IT goes to
+        the card and asks there, and once picked it stays picked when the window opens again."""
+        import json
+        from pathlib import Path
+        from PySide6.QtCore import QUrl, Slot
+        from PySide6.QtQml import QQmlApplicationEngine
+        import bitcomposer.player as pkg
+        from bitcomposer.packs import packfile
+        from bitcomposer.player.backend import Backend
+        from test_library import make_pack
+        old = os.environ.get("BITCOMPOSER_DATA_DIR")
+        os.environ["BITCOMPOSER_DATA_DIR"] = os.path.join(self.tmp.name, "data")
+        self.addCleanup(lambda: os.environ.__setitem__("BITCOMPOSER_DATA_DIR", old) if old is not None
+                        else os.environ.pop("BITCOMPOSER_DATA_DIR", None))
+        self.addCleanup(packfile.unload, "test_quest")
+
+        class Reading(Backend):                                 # a game of 34 songs and a library of 34: both small
+            @Slot(result=str)
+            def vocabularies(self):
+                return json.dumps([{"name": "default", "label": "bitComposer", "songs": 68, "ready": True, "kind": "shipped"},
+                                   {"name": "library", "label": "your library", "songs": 34, "ready": False, "kind": "library"},
+                                   {"name": "pack:test_quest", "label": "Test Quest", "songs": 34, "ready": False, "kind": "pack"}])
+        b = Reading(music_dir=self.music, quiet=True, output_kind="null")
+        self.addCleanup(b.shutdown)
+        src = Path(self.tmp.name) / "made"
+        src.mkdir()
+        make_pack(src)
+        b.add_path(str(src / "pack.json"))
+        self.assertEqual([p["name"] for p in b.packs], ["test_quest"])
+        warnings = []
+
+        def window():
+            eng = QQmlApplicationEngine()
+            eng.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+            eng.rootContext().setContextProperty("backend", b)
+            eng.setInitialProperties({"still": True})
+            eng.load(QUrl.fromLocalFile(str(Path(pkg.__file__).parent / "qml" / "Main.qml")))
+            win = eng.rootObjects()[0]
+            win.setWidth(1100)
+            win.setHeight(900)
+            win.show()
+            return eng, win
+
+        def state(win):
+            return win.property("settVocabulary"), win.property("settSound"), win.property("smallAsk")
+
+        def shown(win, name):
+            item = _item(win, name)
+            return item is not None and bool(item.property("visible"))
+
+        def press(win, name):
+            _click(self, win, _item(win, name))
+            self.pump(0.3)
+
+        eng, win = window()
+        self.assertEqual(win.property("vocabularyOptions").toVariant(), ["default", "library", "pack:test_quest"])
+        win.setProperty("tab", 1)                               # WRITE
+        self.pump(0.5)
+        self.assertFalse(shown(win, "smallSays:pack:test_quest"))
+        press(win, "writtenFrom:pack:test_quest")               # the card: nothing is picked, the warning shows on it
+        self.assertEqual(state(win), ("default", "random", "pack:test_quest"))
+        self.assertTrue(shown(win, "smallSays:pack:test_quest"))
+        self.assertIn("34 songs", _item(win, "smallSays:pack:test_quest").property("text"))
+        self.assertNotIn("--vocabulary", b.autoFlags())
+        press(win, "smallNo:pack:test_quest")                   # CANCEL: as it was
+        self.assertEqual(state(win), ("default", "random", ""))
+        self.assertFalse(shown(win, "smallSays:pack:test_quest"))
+        press(win, "writtenFrom:pack:test_quest")
+        press(win, "smallYes:pack:test_quest")                  # WRITE FROM IT ANYWAY: picked, its sounds with it
+        self.assertEqual(state(win), ("pack:test_quest", "test_quest", ""))
+        self.assertIn("--vocabulary pack:test_quest", b.autoFlags())
+        press(win, "writtenFrom:pack:test_quest")               # the card it is writing from asks nothing
+        self.assertEqual(state(win), ("pack:test_quest", "test_quest", ""))
+        press(win, "writtenFrom:default")                       # a ready one is picked at once
+        self.assertEqual(state(win), ("default", "random", ""))
+
+        win.setProperty("tab", 2)                               # LIBRARY: WRITE FROM IT is there for a small one, and asks under WRITE
+        self.pump(0.5)
+        press(win, "writeFromIt:library")
+        self.assertEqual(win.property("tab"), 1)
+        self.assertEqual(state(win), ("default", "random", "library"))
+        self.assertTrue(shown(win, "smallSays:library"))
+        win.setProperty("tab", 0)                               # WRITE left with the warning unanswered: taken back
+        self.pump(0.3)
+        self.assertEqual(state(win), ("default", "random", ""))
+        win.setProperty("tab", 2)
+        self.pump(0.5)
+        press(win, "writeFromIt:test_quest")
+        self.assertEqual((win.property("tab"), win.property("smallAsk")), (1, "pack:test_quest"))
+        press(win, "smallYes:pack:test_quest")
+        self.assertEqual(state(win), ("pack:test_quest", "test_quest", ""))
+        win.close()
+        del eng, win
+
+        eng, win = window()                                     # opened again: the small vocabulary accepted is still the one written from
+        self.assertEqual(state(win), ("pack:test_quest", "test_quest", ""))
+        self.assertIn("--vocabulary pack:test_quest", b.autoFlags())
+        self.assertEqual(warnings, [])
+        win.close()
+        del eng, win
+
     def test_generate_writes_by_default_and_classic_is_a_setting(self):
         """GENERATE writes from the shipped vocabulary with no choice made: the flags carry only the sounds and the two
         switches, none of Classic's; WRITER set to classic adds --classic and Classic's options come back (phase 6)."""

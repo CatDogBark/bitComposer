@@ -28,8 +28,8 @@ styled sets, or on a game's own samples. More under [What GENERATE
 writes](#what-generate-writes).
 
 Your own games too: the player's LIBRARY screen reads a game's SPC files
-into a pack of its samples and, with 40 songs or more, a vocabulary of its
-own to write from ([Packs from your games](#packs-from-your-games)).
+into a pack of its samples and a vocabulary of its own to write from
+([Packs from your games](#packs-from-your-games)).
 
 The 1.x generator stays as [Classic](#classic), with its own knobs and
 eight sounds, the chip and Genesis palettes among them.
@@ -142,8 +142,8 @@ are drawn from the counts over all of them. It is as far as the writing
 has gone; vocabularies fitted on more games follow. Importing a game
 (below) fits that game's own vocabulary beside its samples and recounts
 one over everything you have imported; WRITE offers each under WRITTEN
-FROM once 40 songs stand behind it (`--vocabulary pack:NAME`,
-`--vocabulary library`).
+FROM, one with fewer than 40 songs behind it as a small vocabulary, after
+a warning (`--vocabulary pack:NAME`, `--vocabulary library`).
 
 Every word in the vocabulary, what it counts and why it exists, is in
 [the vocabulary](docs/idiom/VOCABULARY.md), and [the vocabulary's
@@ -176,16 +176,19 @@ AND ITS SONGS forgets the songs it was made from too (all but those
 another of your games was made from) and counts your library again.
 Songs a DELETE kept stay listed in LIBRARY, by game, with FORGET.
 
-An import also counts the game's own tables into its pack. With 40 songs
-or more behind it the game has a vocabulary of its own: WRITE FROM IT in
+An import also counts the game's own tables into its pack, so the game
+has a vocabulary of its own: WRITE FROM IT in
 LIBRARY, or its card under WRITE's WRITTEN FROM, writes the next songs the
 way that game's are put together, and a library vocabulary recounted over
 everything you have imported sits beside them (`--vocabulary pack:NAME`,
 `--vocabulary library`). A game's own vocabulary plays on that game's
 samples, and WRITE shows it: picking the game under WRITTEN FROM lights it
 under PLAYED ON, where BITCOMPOSER plays the same writing on bitComposer's
-own voices instead (`--pack bit`). Under 40 songs a fitted vocabulary's drums are
-not yet the game's, so none is offered.
+own voices instead (`--pack bit`). Under 40 songs a fitted vocabulary is
+small: its card reads SMALL and, pressed, says what to expect (the songs
+written from it can come out thin, the drums most of all) and waits for
+WRITE FROM IT ANYWAY. Once picked it stays picked. The command line takes
+any vocabulary and asks nothing.
 
 The emulator, `bitcomposer-emu`, is a compiled package of its own with a
 wheel for Linux (x86_64 and aarch64) and Windows, so no toolchain is
@@ -239,7 +242,7 @@ program, an application of four screens under one header:
   switch at the bottom, with its own knobs (sound, tempo, energy, scale,
   form, echo, bass, drums, harmony) and presets.
 - **LIBRARY**: the games you have read. IMPORT reads a game's SPC set
-  into its sounds and, at 40 songs, its own vocabulary; ADD A PACK brings
+  into its sounds and its own vocabulary; ADD A PACK brings
   in an exported pack; each game can lend its sounds, be written from,
   be exported, renamed or deleted, with its songs or without them.
 - **SOUNDS**: a game's samples by part, each heard with a click and moved
