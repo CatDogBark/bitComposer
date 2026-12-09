@@ -254,7 +254,9 @@ counted (`python -m bitcomposer.translate.packtables --db READINGS
   whether the lead pass had run on the readings (`lead`: how many songs it
   heard voice by voice, and in how many it moved the tune to another
   voice; `heard` is 0 where the pass had not run on the readings as they
-  were, `translate/lead.py`).
+  were, `translate/lead.py`). `reader` is the version of the reader whose
+  readings were counted (`translate/store.py`); tables an older release
+  counted do not carry it.
 - **`tables`**: by name, the tables `translate/packtables.py` keeps
   (`KEPT`: `rhythm`, `bass`, `chords`, `balance`, `echo` and the rest;
   `docs/idiom/VOCABULARY.md` names and explains every one, and CI checks

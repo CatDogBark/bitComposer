@@ -170,7 +170,8 @@ written the new way only once it is imported again: the newer reader
 reads its songs again, and its vocabulary is counted with the words an
 older import lacks. Until then its songs are left out when your library
 is counted, since a newer reader reads a song differently, and LIBRARY
-lists them by game under SONGS READ BY AN OLDER VERSION. The reader's
+lists them by game under SONGS READ BY AN OLDER VERSION; a library an
+older version counted is not offered until it is counted again. The reader's
 version moved after 2.3.0: games imported with 2.3.0 or before are to be
 imported again.
 

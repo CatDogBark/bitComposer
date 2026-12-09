@@ -3619,7 +3619,8 @@ class WindowHeadless(unittest.TestCase):
         tables = dict(vocabularies.raw("default"))
         vocabularies.library_dir().mkdir(parents=True, exist_ok=True)
         vocabularies.library_path().write_text(json.dumps({"source": dict(tables["source"], game="library", label="My library",
-                                                                           songs=67, games=["Test Quest"]), "tables": tables["tables"]}))
+                                                                           songs=67, games=["Test Quest"], reader=store.VERSION),
+                                                           "tables": tables["tables"]}))
         b._load_packs()
         return b
 
@@ -3701,6 +3702,20 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(b.outdatedSongs, [{"game": "Old Quest", "songs": 2}])
         self.assertTrue(_item(win, "outdatedSongs").isVisible())
         self.assertEqual(_item(win, "outdated:Old Quest").property("text"), "Old Quest · 2 songs")
+        # a library an older release counted is over those songs and is not offered: after an upgrade the window had
+        # shown "your library, 41 songs, VOCABULARY READY" above the list of the same songs as left out
+        import json
+        from bitcomposer import vocabularies
+        self.assertIn("library", [v["name"] for v in json.loads(b.vocabularies())])
+        self.assertTrue(_item(win, "librarySongs").isVisible())
+        old = json.loads(vocabularies.library_path().read_text())
+        del old["source"]["reader"]                                         # as 2.3.0 and before wrote it: no reader named
+        vocabularies.library_path().write_text(json.dumps(old))
+        b._load_packs()
+        self.pump(0.5)
+        self.assertNotIn("library", [v["name"] for v in json.loads(b.vocabularies())])
+        self.assertFalse(_item(win, "librarySongs").isVisible())
+        self.assertIsNone(_item(win, "writtenFrom:library"))
         self.assertEqual(warnings, [])
         win.close()
         del eng, win

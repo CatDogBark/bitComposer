@@ -202,8 +202,11 @@ def build(db, game: str | None, say=lambda *a: None) -> dict:
     if left.get(rhythm.BELOW_RANGE):                        # said: a game's song the vocabulary is counted without
         say(f"  {left[rhythm.BELOW_RANGE]} songs left out: a part read {rhythm.BELOW_RANGE}")
     heard = lead.passed(db, game)                           # the tune's voice by ear (round 64): a game read again loses it, and its tables count the label
+    from . import store
     out = {"source": {"game": game or "library", "songs": len(songs["rhythm"]), "version": VERSION,
-                      "votes": VOTES, "discount": DISCOUNT, "lead": heard}, "tables": {}}
+                      "votes": VOTES, "discount": DISCOUNT, "lead": heard,
+                      "reader": store.VERSION},             # the reader whose readings were counted: `version` is the tables' layout
+           "tables": {}}
     say(f"  the lead pass: {heard['heard']} songs heard voice by voice, {heard['relabelled']} with the tune moved" if heard["heard"]
         else "  the lead pass has not run on these readings: every tune is the reader's label (python -m bitcomposer.translate.lead)")
     for name, (module, builder, kwargs, *_) in KEPT.items():
