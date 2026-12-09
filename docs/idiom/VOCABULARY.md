@@ -1220,7 +1220,9 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   has a form and a chord part's voice with struck facts
   (`struck_places_field`): the part's letter and the voice's number
   (the line 1), `~` and the voice's median note length in hundredths of
-  a beat, `:` and for each letter of the form the places its notes fall
+  a beat (of its notes that have a length: a note cut off where the
+  song's recording stops has none, and a voice with no length at all
+  says no word), `:` and for each letter of the form the places its notes fall
   at in its usual bar of that part, in twelfths of a beat from the bar's
   start, `-` where it rests (`a3~45:A-+B0.6.18.24.30.36.42+C...` for
   The Day After's plucked voice: none in A, seven notes a bar after

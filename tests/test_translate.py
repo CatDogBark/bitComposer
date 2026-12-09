@@ -1139,6 +1139,49 @@ class Rhythm(unittest.TestCase):
         self.assertEqual({float(k): v for k, v in m.lengths.items()}, {0.5: 2, 1: 2, 2: 2})
         self.assertEqual(m.sounded, [1, 1, 1, 1, 0.5, 1])
 
+    def test_a_note_read_under_the_lowest_is_left_out_and_a_part_of_them_leaves_the_song_out(self):
+        """A pitch read under MIDI 0 is no note of the music (a slide's tail, a sample's fundamental read octaves low).
+        Counted, a part's register and a sample's range read "-16--4", which no reader of a low-high span takes, and
+        a song written on that token stopped with a ValueError (Donkey Kong Country 2 and 3, Star Fox, Super
+        Metroid). A stray one is left out of its part, a kit's hit stays a hit with no pitch, and a song with a part
+        most of whose notes were read there is left out whole, for the reason BELOW_RANGE."""
+        import math
+        from array import array
+        from bitcomposer.translate import rhythm, store
+        db = store.connect(":memory:")
+        row = lambda sid: (sid, "", "", "Test Quest", sid, "", None, 8.0, store.VERSION, 120.0, 4, 2,
+                           1.0, 0.5, 0, "major", 0.8, 0, None, None, None)
+        nan = float("nan")
+
+        def voice(notes):                                     # (start, midi) a note, each a beat long
+            return array("f", [x for start, midi in notes for x in (start, 1, midi, 0.5, 0.5, -1, nan)]).tobytes()
+        for sid in ("stray", "misread", "half"):
+            db.execute("INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row(sid))
+            db.execute("INSERT INTO beats VALUES (?,?,?)", (sid, array("d", [b / 2 for b in range(16)]).tobytes(),
+                                                           array("d", [0.0, 2.0, 4.0, 6.0]).tobytes()))
+            for a, b, root in ((0, 4, 0), (4, 8, 5), (8, 12, 7), (12, 16, 0)):
+                db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", (sid, a, b, root, "", 0.9))
+            db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", (sid, 0, "melody", None, None, voice([(k, 60 + k) for k in range(8)])))
+        db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("stray", 1, "bass", None, None, voice([(0, 36), (2, -3), (4, 41), (6, 43)])))
+        db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("stray", 2, "drums", None, None, voice([(0, nan), (2, -14), (4, 30)])))
+        db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("stray", 203, "bass", None, None, voice([(0, -19), (4, 29)])))   # a second instrument
+        db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("misread", 1, "bass", None, None, voice([(0, -12), (2, -12), (4, -14), (6, 36)])))
+        db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("half", 1, "bass", None, None, voice([(0, -12), (2, -12), (4, 36), (6, 36)])))
+        songs, left = rhythm.load(db)
+        self.assertEqual(left, {rhythm.BELOW_RANGE: 1})
+        by = {s.title: s for s in songs}
+        self.assertEqual(sorted(by), ["half", "stray"])                                   # most of a part, not half of it
+        s = by["stray"]
+        self.assertEqual([n[2] for n in s.notes["bass"]], [36, 41, 43])                    # the stray note is not the bass's
+        self.assertEqual(rhythm.part_register(s.notes["bass"] * 4), (36, 44))              # and its register is said of the others
+        drums = [n[2] for n in s.notes["drums"]]
+        self.assertEqual((len(drums), drums[2]), (3, 30))                                  # the kit's hit is still a hit,
+        self.assertTrue(math.isnan(drums[0]) and math.isnan(drums[1]))                     # with no pitch
+        self.assertEqual([n[2] for n in s.second_voices[203][1]], [29])
+        self.assertEqual([n[2] for n in by["half"].notes["bass"]], [36, 36])
+        for song in songs:                                                                 # nothing counted is under the lowest note
+            self.assertFalse([n for ns in song.notes.values() for n in ns if n[2] < rhythm.LOWEST_NOTE])
+
     def test_songs_load_once_through_with_their_bars_and_drums(self):
         from array import array
         from bitcomposer.translate import store
