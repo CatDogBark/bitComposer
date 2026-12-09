@@ -5,7 +5,7 @@
   "bitcomposer/spc/emulate.py": "91562f74632282fd04762981dae0b7167376527490821e71ef6553764f8e499d",
   "bitcomposer/spc/notes.py": "e645d3e9077b33d221dfbe4eaecb91b3da9920a48ed20b0dc85fa0ebf300dffd",
   "bitcomposer/spc/snes_chip.py": "ca68e9692a35858b9029f9c9990aa494fc4909ad55b8a9847a90bb390286c3ad",
-  "bitcomposer/spc/tuning.py": "4f2a459732f29d231d4551b1925280a91ee80156bf6eee2732bb6e0574766e45",
+  "bitcomposer/spc/tuning.py": "1aae71be67cf2e6ef69a421ee9272304eaccc4b5d2982b4ac3ef6a10dc82fe99",
   "bitcomposer/translate/beat.py": "235d2c14faa9dbee2196bea898b0adaba4c0b553e8eefba38145456cab92d208",
   "bitcomposer/translate/drums.py": "0a783ef2a04145563f8efbe369b37ef211cb259ce7ad7ec12370ce19107aa7b2",
   "bitcomposer/translate/events.py": "6f7acecb1c766c9278be697a16646aa5a91402868cad5c07061c642f081cabad",
