@@ -182,7 +182,9 @@ def build_parser():
         choices=["bit", "ffvi", "mana", "evermore", "megamanx", "none", "random"],
         default="random",
         help="Style pack: an instrument set with the habits of the scores it imitates "
-             "(random: bitComposer's own set; with --classic, half of snes songs)",
+             "(random: bitComposer's own set, or with --vocabulary library the samples of the game each song's band "
+             "is taken from, where a pack of it is here; bit plays the library's songs on bitComposer's own too; with "
+             "--classic, half of snes songs)",
     )
     parser.add_argument(
         "--pack-file",

@@ -2877,9 +2877,24 @@ class WindowHeadless(unittest.TestCase):
         self.assertEqual(heard(win), ("default", "random"))
         self.assertNotIn("--pack", b.autoFlags())
         choose(win, eng, "pack:test_quest")
-        choose(win, eng, "library")                             # leaving the game's vocabulary with PLAYED ON still on it: back to bitComposer's
-        self.assertEqual(heard(win), ("library", "random"))
+        choose(win, eng, "library")                             # your library: each song on the sounds of the game its band is taken from
+        self.assertEqual(heard(win), ("library", "each-game"))
+        flags = b.autoFlags()
+        self.assertIn("--vocabulary library", flags)
+        self.assertNotIn("--pack", flags)                       # no set named: the writer finds each song's own game's pack
+        self.assertEqual((lit("playedOnBuiltIn"), lit("playedOnGames")), ([], ["EACH SONG'S OWN GAME"]))
+        self.assertIn("on each song's own game's sounds", summary(win, eng))
+        win.setProperty("settSound", "random")                  # BITCOMPOSER under PLAYED ON: the library's songs on bitComposer's voices
+        self.pump(0.3)
+        self.assertIn("--pack bit", b.autoFlags())
+        self.assertEqual((lit("playedOnBuiltIn"), lit("playedOnGames")), (["BITCOMPOSER"], []))
+        self.assertIn("on bitComposer's own voices", summary(win, eng))
+        win.setProperty("settSound", "each-game")
+        self.pump(0.3)
+        choose(win, eng, "default")                             # leaving your library with PLAYED ON still on its own: back to bitComposer's
+        self.assertEqual(heard(win), ("default", "random"))
         self.assertNotIn("--pack", b.autoFlags())
+        choose(win, eng, "library")
         win.setProperty("settSound", "test_quest")              # the game's sounds chosen for another vocabulary are that choice: they stay
         self.pump(0.3)
         choose(win, eng, "default")
@@ -2897,6 +2912,22 @@ class WindowHeadless(unittest.TestCase):
         b.saveUi(json.dumps({"settGenerator": "classic", "settVocabulary": "pack:test_quest", "settSound": "genesis"}))
         eng, win = window()                                     # Classic's own pick of a sound is left as it was
         self.assertEqual(heard(win), ("pack:test_quest", "genesis"))
+        win.close()
+        del eng, win
+        b.saveUi(json.dumps({"savedRev": 1, "settVocabulary": "library", "settSound": "random"}))
+        eng, win = window()                                     # your library saved before it had its own sounds: on bitComposer's, and stays
+        self.assertEqual(heard(win), ("library", "random"))
+        win.setProperty("settSeed", "7")
+        self.pump(0.3)
+        self.assertIn("--pack bit", b.autoFlags())
+        win.close()
+        del eng, win
+        b.saveUi(json.dumps({"savedRev": 1, "settVocabulary": "library", "settSound": "each-game"}))
+        eng, win = window()                                     # and saved on its own: its own when the window opens again
+        self.assertEqual(heard(win), ("library", "each-game"))
+        win.setProperty("settSeed", "7")
+        self.pump(0.3)
+        self.assertNotIn("--pack", b.autoFlags())
         win.close()
         del eng, win
         b.saveUi(json.dumps({"savedRev": 1, "settVocabulary": "pack:test_quest", "settSound": "random"}))

@@ -312,6 +312,30 @@ class LibraryVocabularyTests(unittest.TestCase):
         self.assertEqual(out["sounds"], "mana")
         out = written.compose_written("default", None, 3, pack_file=folder / "pack.json")
         self.assertEqual(out["sounds"], "test_quest")
+        # written from the library's vocabulary: each song on the samples of the game its band is taken from. The plan
+        # says which song its balance token is of, and the pack that stands for that song is the sound set
+        from unittest import mock
+        asked = []
+        with mock.patch.object(library, "pack_of_song", lambda sid: (asked.append(sid), folder / "pack.json")[1]):
+            out = written.compose_written("library", None, 3)
+            self.assertEqual((out["sounds"], out["info"]["sounds"]), ("test_quest", "test_quest"))
+            self.assertEqual(asked, [out["plan"].token_song])                  # asked once, of the plan's own song
+            self.assertTrue(asked[0])
+            self.assertIn("sounds: test_quest, the pack that stands for the balance's song: its game's own samples", out["plan"].log)
+            self.assertIn("on the test_quest sounds", "\n".join(out["score"].message))
+            self.assertEqual(written.compose_written("library", "bit", 3)["sounds"], "bit")    # a set named: bitComposer's own, and
+            self.assertEqual(len(asked), 1)                                                     # no pack is looked for
+            out = written.compose_written("library", None, 3, pack_file=folder / "pack.json")  # a pack named is that pack
+            self.assertEqual((out["sounds"], len(asked)), ("test_quest", 1))
+        with mock.patch.object(library, "pack_of_song", lambda sid: None):     # no pack here stands for the song (its game deleted,
+            out = written.compose_written("library", None, 3)                  # its songs kept): bitComposer's voices
+            self.assertEqual(out["sounds"], "bit")
+            self.assertIn("sounds: no pack here stands for the balance's song; bitComposer's own voices", out["plan"].log)
+        with mock.patch.object(library, "pack_of_song", lambda sid: folder / "gone.json"):   # a pack that cannot be loaded: said, and
+            out = written.compose_written("library", None, 3)                  # bitComposer's voices
+            self.assertEqual(out["sounds"], "bit")
+            self.assertTrue(any(line.startswith("sounds: the pack of the balance's song's game could not be loaded") for line in out["plan"].log))
+        self.assertEqual(written.compose_written("default", None, 3)["sounds"], "bit")       # the default vocabulary looks for none
 
     def test_each_pack_is_read_once_a_question(self):
         """The listing had read every library pack twice for the names and twice again for each fact of each name (its

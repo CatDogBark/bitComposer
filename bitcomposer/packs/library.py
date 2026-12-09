@@ -363,6 +363,30 @@ def _claims(records) -> tuple[set, set]:
             {g for _, ids, g in records if ids is None and g})
 
 
+def pack_of_song(song_id: str | None) -> Path | None:
+    """The pack file of the pack here that stands for a song of the readings (_claims: one that records the song among
+    those it was made from, else one imported before 2.3.0, with no record, whose game is the song's); None where no
+    pack here does: the song's game was deleted with its songs kept, or the readings do not hold it. For a song written
+    from the library's vocabulary, which takes its band from one song of one game and names that game's samples."""
+    if not song_id:
+        return None
+    records = _records()
+    for name, ids, _ in records:
+        if ids and song_id in ids and pack_file(name).is_file():
+            return pack_file(name)
+    older = [(name, game) for name, ids, game in records if ids is None and game and pack_file(name).is_file()]
+    if not older:
+        return None
+    db = _readings()
+    if db is None:
+        return None
+    try:
+        row = db.execute("SELECT game FROM songs WHERE id = ?", (song_id,)).fetchone()
+    finally:
+        db.close()
+    return next((pack_file(name) for name, game in older if row and game == row[0]), None)
+
+
 def kept() -> list[dict]:
     """The songs in the readings that no pack here stands for (_claims), by game: [{"game", "songs"}], by the game's
     name. These are the songs a DELETE kept (its default), which "your library" goes on counting; forget_game takes a
