@@ -1207,6 +1207,9 @@ class Rhythm(unittest.TestCase):
         self.assertEqual([s.title for s in phrases.load(db)[0]], ["now"])
         self.assertEqual([s.title for s in phrases.load(db, "Test Quest")[0]], ["now"])
         self.assertEqual(phrases.load(db, song="then")[0], [])
+        from bitcomposer.translate import vocab
+        self.assertEqual([s.title for s in vocab.load(db)[0]], ["now"])                # the harmony's count too: on 2.0.0's rows it stopped
+        self.assertEqual([s.title for s in vocab.load(db, "Test Quest")[0]], ["now"])
         self.assertEqual(lead.passed(db, "Test Quest")["heard"], 1)                   # the pass is counted on the songs counted
         self.assertEqual(store.outdated(db), {"Test Quest": 3})
 

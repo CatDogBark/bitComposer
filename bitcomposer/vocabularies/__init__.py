@@ -73,10 +73,26 @@ def names(faults: list | None = None, tabled: dict | None = None) -> list[str]:
     as _tabled_packs read them, for a caller asking several things at once (otherwise every pack file is read
     again, megabytes of tables each for an imported game)."""
     out = shipped()
-    if library_path().is_file():
+    if library_current():
         out.append(LIBRARY)
     out += [PACK_PREFIX + n for n in sorted(_tabled_packs(faults) if tabled is None else tabled)]
     return out
+
+
+def library_current() -> bool:
+    """Whether the library's vocabulary is there and was counted on this reader's readings (its source says which
+    reader's: `reader`, translate/store.py's VERSION at the count). One an older release counted is over songs that
+    are not counted any more (store.outdated), and it is not offered: after an upgrade LIBRARY had shown "your
+    library, 41 songs, VOCABULARY READY" above the list of those same 41 songs as read by an older version and left
+    out. The file stays; the next count (an import, a delete, FORGET) writes it again or removes it."""
+    from ..translate import store
+    if not library_path().is_file():
+        return False
+    try:
+        source = json.loads(library_path().read_text(encoding="utf-8")).get("source") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    return source.get("reader") == store.VERSION
 
 
 def path(name: str) -> str:
@@ -95,8 +111,9 @@ def raw(name: str, tabled: dict | None = None) -> dict:
                 _shipped[name] = json.load(f)
         return _shipped[name]
     if name == LIBRARY:
-        if not library_path().is_file():
-            raise KeyError("no library vocabulary yet: import a game first")
+        if not library_current():
+            raise KeyError("no library vocabulary yet: import a game first" if not library_path().is_file() else
+                           "the library vocabulary was counted by an older version: import your games again")
         return json.loads(library_path().read_text(encoding="utf-8"))
     pn = pack_name(name)
     if pn:

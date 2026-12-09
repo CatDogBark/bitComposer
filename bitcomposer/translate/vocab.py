@@ -124,8 +124,9 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
     """The songs to count from the database (game: only that game's), and
     why the others were left out: {"free time": n, "no key": n, "unfit": n}."""
     songs, out = [], Counter()
-    where, args = ("WHERE game = ?", (game,)) if game else ("", ())
-    for sid, title, bpm, tonic, mode, seconds, loop_bar, loop_seconds in db.execute(
+    from . import store
+    where, args = (f"WHERE game = ? AND {store.CURRENT}", (game, store.VERSION)) if game else (f"WHERE {store.CURRENT}", (store.VERSION,))
+    for sid, title, bpm, tonic, mode, seconds, loop_bar, loop_seconds in db.execute(   # read by this version (store.outdated)
             f"SELECT id, title, bpm, key_tonic, key_mode, seconds, loop_bar, loop_seconds FROM songs {where}", args):
         if bpm is None:
             out["free time"] += 1
