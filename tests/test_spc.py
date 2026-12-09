@@ -198,7 +198,9 @@ class Snapshots(unittest.TestCase):
                 self.assertEqual(spc_main([path, "--notes"]), 0)             # the command line docs/SPC-IMPORT.md gives
         text = out.getvalue()
         self.assertIn("1 notes", text)
-        self.assertIn("voice 0  sample   0  B6 +21c", text)               # named on its sample's measured pitch, at 0x1000
+        self.assertIn("voice 0  sample   0  B7 +21c", text)               # named on its sample's measured pitch, at 0x1000: a
+                                                                          # square wave eight samples a cycle, 4 kHz (two cycles
+                                                                          # in its 16-sample loop were read as one, an octave low)
 
     def test_not_an_spc(self):
         with self.assertRaises(spc.SPCError):

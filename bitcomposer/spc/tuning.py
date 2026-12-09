@@ -18,6 +18,15 @@ wave smoothed to its low harmonics, the ones the ear names a pitch by: the
 noise riding on a plucked bass's cycles matches an octave down a little
 better, but does not make a cycle two cycles long. When nothing repeats (a
 drum, a noise burst) there is no pitch: None.
+
+A period found in a loop is then held against the loop's own lines
+(_confirmed). A loop laid end to end is exactly periodic, so its spectrum
+is lines at whole numbers of cycles a loop, and three things the
+similarity cannot see are plain in them: a period a few percent off the
+true one, which still repeats at 0.95 and puts every note a semitone out;
+a tone above 4 kHz, whose period is shorter than the shortest lag tried;
+and a loop of noise, which repeats perfectly at its own length and at
+nothing shorter, and was given its length as its period.
 """
 import math
 
@@ -29,6 +38,14 @@ PITCHED = 0.6                # below this, nothing repeats: no pitch
 APART = 0.5                  # a wave has moved on from itself once its similarity falls below this
 NEARLY = 0.9                 # a shorter period repeating this well, against a longer one, is the period
 HARMONICS = 8                # a shorter period is judged on the wave smoothed to this many of its harmonics
+HALF = 0.5                   # semitones: a period this far from the loop's strongest line names its notes a semitone out
+HOLDS = 0.98                 # a series of lines holds a loop's power when all but a fiftieth is on it
+LOW = 16                     # the harmonics a loop taken whole as one cycle must have power on to be one
+NOTHING = 0.125              # ... and a loop with under this share of its power on them is no cycle: noise, a hiss, a rattle.
+                             # An eighth: of the 561 loops of 39 games taken whole, the 31 under it were measured as noise
+                             # or as nothing decidable (and by ear, 2026-12-08, six of them are drums and percussion; the
+                             # highest of those has 0.114); no loop measured right has under 0.16
+RING = 0.01                  # a drum-named loop taken whole with under this share on its first two lines is a drum's ring
 
 
 def _similarity(x, lag: int) -> float:
@@ -139,19 +156,150 @@ def _peak(x, lag: int, lo: int, hi: int) -> float:
     return lag + (0.5 * (a - c) / bend if bend < 0 else 0.0)
 
 
+def _fft(re: list, im: list) -> None:
+    """The discrete Fourier transform of re + i*im in place; the length a power of two."""
+    n = len(re)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            re[i], re[j] = re[j], re[i]
+            im[i], im[j] = im[j], im[i]
+    size = 2
+    while size <= n:
+        half = size >> 1
+        step = -2.0 * math.pi / size
+        wr, wi = [math.cos(step * k) for k in range(half)], [math.sin(step * k) for k in range(half)]
+        for a in range(0, n, size):
+            for k in range(half):
+                b, c = a + k, a + k + half
+                tr, ti = re[c] * wr[k] - im[c] * wi[k], re[c] * wi[k] + im[c] * wr[k]
+                re[c], im[c] = re[b] - tr, im[b] - ti
+                re[b] += tr
+                im[b] += ti
+        size <<= 1
+
+
+def _lines(loop: list) -> list:
+    """The power of a loop's lines: at index c, the line at c cycles a loop (0 to half the loop's length), as the SNES
+    chip's interpolation colours the sample (snes_chip.GAUSS_RESPONSE: it dulls what sits near the sample's own rate, so
+    a line there is not the sound's strongest for being the wave's). The loop is laid on a power of two of points
+    between its samples, which keeps every line at its whole number of cycles; the dulling that laying does is taken
+    out again."""
+    from .snes_chip import GAUSS_RESPONSE as g
+    n = len(loop)
+    size = 1
+    while size < n:
+        size <<= 1
+    mean = sum(loop) / n
+    re = [0.0] * size
+    for j in range(size):
+        at = j * n / size
+        i = int(at)
+        f = at - i
+        re[j] = (1 - f) * loop[i] + f * loop[(i + 1) % n] - mean
+    im = [0.0] * size
+    _fft(re, im)
+    norm = g[0] + 2 * sum(g[1:])
+    out = [0.0]
+    for c in range(1, n // 2 + 1):
+        u = math.pi * c / n
+        laid = (math.sin(u) / u) ** 4                       # the points between samples: a triangle's response, squared
+        w = 2 * u
+        chip = ((g[0] + sum(2 * g[k] * math.cos(k * w) for k in range(1, len(g)))) / norm) ** 2
+        out.append((re[c] * re[c] + im[c] * im[c]) / laid * chip)
+    return out
+
+
+def _confirmed(loop: list, cycles: int, whole: bool) -> float | None:
+    """The cycles a loop holds, given the count a repeating period claims, held against the loop's own lines; None for
+    a loop that holds no cycle at all. Three corrections, each a fault found by measuring every sample of 39 games:
+
+    - a near miss. A period within a few percent of the true one still repeats at CLEAN, and only the periods
+      dividing the loop's length are tried: a loop of 1632 holding 46 cycles was read as 48 of 34 samples, 0.74 of a
+      semitone sharp, past what a sample's offset can take out, so every note it played was named a semitone out.
+      Where the strongest line sits HALF a semitone or more from the claimed count's nearest harmonic, the count is
+      the line's (the line over that harmonic, where that is a whole number).
+    - a tone too high for the lags. No period under SHORTEST samples is tried, so a 16-sample loop of two or three
+      cycles (4 and 6 kHz) was read as one (2 kHz). Where a multiple of the count HOLDS the power, the largest such
+      multiple is the count.
+    - a loop that is no cycle. A loop laid end to end repeats perfectly at its own length whatever it holds, so the
+      whole loop passed as the period where nothing shorter did (`whole`), and a loop of noise was given its length as
+      a pitch: a snare read as a bass at MIDI 16. A loop taken whole with NOTHING on its first LOW harmonics holds no
+      cycle. A bright single cycle (a buzz of 96 samples, two thirds of its power above the sixteenth harmonic) has
+      plenty there and stays."""
+    power = _lines(loop)
+    total = sum(power)
+    if total <= 0:
+        return None
+    top = max(range(1, len(power)), key=lambda c: power[c])
+    harmonic = max(1, round(top / cycles))
+    if abs(12 * math.log2(top / (harmonic * cycles))) > HALF and top % harmonic == 0:
+        cycles = top // harmonic
+    for m in range((len(power) - 1) // cycles, 1, -1):
+        if sum(power[m * cycles::m * cycles]) >= HOLDS * total:
+            cycles *= m
+            break
+    if whole and cycles == 1 and sum(power[1:LOW + 1]) < NOTHING * total:
+        return None
+    return cycles
+
+
+def _clean_period(sample) -> tuple | None:
+    """A looped sample's shortest period that divides its loop and repeats at CLEAN: (the loop, the loop laid end to
+    end, the first lag it has moved on from itself by, the period); None for a one-shot or a loop with none."""
+    if not (sample.loops and sample.loop_end - sample.loop_start >= SHORTEST):
+        return None
+    loop = list(sample.pcm[sample.loop_start:sample.loop_end])
+    n = len(loop)
+    x = (loop * (2 + 2 * LONGEST // n))[:max(2 * n, 2 * LONGEST + 256)]
+    start = _apart(x, min(LONGEST, n)) or n
+    periods = sorted({n // k for k in range(1, n // SHORTEST + 1) if n % k == 0 and start <= n // k <= LONGEST})
+    for p in periods:
+        if _similarity(x, p) >= CLEAN:
+            return loop, x, start, p
+    return None
+
+
+def ring(sample) -> bool:
+    """Whether a looped sample is a drum's ring where it was read as one long cycle: nothing shorter than its loop
+    repeats (no divisor of it cleanly, no fraction of it by _cycle), and its first two lines hold under RING of its power, so its strong lines sit many times over the loop's
+    rate and that rate is no pitch. For a sample the drum namer calls a drum (the caller's to ask): a tom's loop of
+    576 samples with its lines at four and six times its rate was read as a bass at MIDI 20 through 3,208 notes (Lufia II),
+    another's at nine times as a bass at MIDI 3 (Donkey Kong Country 2). By ear (2026-12-08) both are drums. A drum-named
+    loop with its fundamental there keeps it: the namer calls many a bass sample a tom."""
+    found = _clean_period(sample)
+    if found is None or found[3] != len(found[0]):
+        return False
+    loop, x, start, p = found
+    if round(len(loop) / _cycle(x, p, start)) != 1 or _confirmed(loop, 1, whole=True) != 1:
+        return False                                        # read as several cycles a loop: its fundamental is one of those lines
+    power = _lines(loop)
+    total = sum(power)
+    return total > 0 and sum(power[1:3]) < RING * total
+
+
 def fundamental(sample, rate: int = RATE) -> float | None:
     """The sample's fundamental in Hz at `rate`, or None when it has none."""
     pcm = sample.pcm
     if sample.loops and sample.loop_end - sample.loop_start >= SHORTEST:
-        loop = list(pcm[sample.loop_start:sample.loop_end])
+        found = _clean_period(sample)
+        if found is None:
+            loop = list(pcm[sample.loop_start:sample.loop_end])
+            n = len(loop)
+            return _autocorrelation((loop * (2 + 2 * LONGEST // n))[:max(2 * n, 2 * LONGEST + 256)], rate)[0]
+        loop, x, start, p = found
         n = len(loop)
-        x = (loop * (2 + 2 * LONGEST // n))[:max(2 * n, 2 * LONGEST + 256)]
-        start = _apart(x, min(LONGEST, n)) or n
-        periods = sorted({n // k for k in range(1, n // SHORTEST + 1) if n % k == 0 and start <= n // k <= LONGEST})
-        for p in periods:
-            if _similarity(x, p) >= CLEAN:
-                return rate / _cycle(x, p, start)
-        return _autocorrelation(x, rate)[0]
+        cycle = _cycle(x, p, start)
+        claimed = round(n / cycle)                          # a whole number of cycles a loop: p divides the loop, a cycle p
+        held = _confirmed(loop, claimed, whole=p == n)
+        if held is None:
+            return None
+        return rate / cycle if held == claimed else rate * held / n
     # a one-shot: past its attack, at 50 ms; a long one further along, where two places agree and each
     # repeats better than it did at 50 ms (a struck tone's pitch falls through its attack)
     span = 2 * LONGEST + 256
@@ -185,6 +333,8 @@ def rough_fundamental(sample, rate: int = RATE) -> float | None:
     if best < ROUGH:
         return None
     lag = next(l for s, l in sims if s >= NEARLY * best)   # the first region repeating nearly as well as the best
+    if lag == n and _confirmed(loop, 1, whole=True) is None:   # the loop's own length and nothing shorter, on a loop of noise:
+        return None                                            # no register either (fundamental()'s third correction)
     return rate / _cycle(x, _peak(x, lag, lo, hi), lo)        # climbed to its peak and placed between whole lags, as fundamental() does
 
 

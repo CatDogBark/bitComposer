@@ -1308,6 +1308,47 @@ class DrumsBySound(unittest.TestCase):
             self.assertEqual(song2.samples[(0x1000, 0x1200)].piece, "snare")
             self.assertTrue(all(p.midi is None for p in song2.notes))                                    # a one-shot drum: unpitched
 
+    def test_a_drum_s_ring_has_no_pitch_however_it_is_struck(self):
+        """By ear (2026-12-08): eight drum-like loops the reader had as basses are drums and percussion, none a bass. A tom's
+        loop repeats at nothing shorter than itself, so it was read as one long cycle and its loop's rate was its pitch:
+        a bass at MIDI 20 through 3,208 notes (Lufia II). Its strong lines sit at four and six times that rate and nothing is on its
+        first two: a drum's ring. A drum-named one has no pitch, and striking it on many rates makes it no instrument; one
+        with its fundamental there (the namer calls many a bass sample a tom) keeps its pitch."""
+        import math
+        from types import SimpleNamespace
+        from unittest import mock
+        from array import array
+        from bitcomposer.spc import brr
+        from bitcomposer.translate import events
+        n = 576
+        rung = [sum(a * math.sin(2 * math.pi * c * i / n + c) for c, a in ((4, 9000), (6, 7000), (11, 5000), (19, 4000), (21, 3500))) for i in range(n)]   # a quarter of it on odd lines: half the loop is no period
+        bass = [sum(a * math.sin(2 * math.pi * c * i / n) for c, a in ((1, 9000), (2, 5000), (3, 3000), (4, 2000))) for i in range(n)]
+        as_sample = lambda wave: brr.Sample(array("h", [int(v) for v in wave] * 2), n, 2 * n, True, 0x1000, 0x1200, 2 * n // 16)
+        tom, low = as_sample(rung), as_sample(bass)
+        self.assertTrue(events.tuning.ring(tom))
+        self.assertFalse(events.tuning.ring(low))
+        four = [sum(a * math.sin(2 * math.pi * c * i / 992) for c, a in ((4, 9000), (8, 5000), (12, 3000))) + 400 * math.sin(2 * math.pi * 7 * i / 992)
+                for i in range(992)]                                # four cycles a loop, a little off them: read as 129 Hz, its fundamental
+        self.assertFalse(events.tuning.ring(brr.Sample(array("h", [int(v) for v in four] * 2), 992, 1984, True, 0x1000, 0x1200, 124)))   # the fourth line (a tom so, in ActRaiser)
+        self.assertFalse(events.tuning.ring(brr.Sample(tom.pcm, None, None, True, 0x1000, 0x1200, 2 * n // 16)))   # a one-shot rings no loop
+        pitches = [0x1000, 0x1000, 0xE00, 0xE00, 0xC00, 0xC00, 0xB00, 0xB00, 0xAB0, 0xAB0, 0x1000, 0xC00]   # twelve hits across a fifth
+        found = [SimpleNamespace(voice=4, start=0.5 * i, end=0.5 * i + 0.3, brr=(0x1000, 0x1200), pitch=p, volume=(60, 60), noise=False)
+                 for i, p in enumerate(pitches)]
+        with mock.patch.object(events.drums_mod, "name", lambda s, profile=None: "tom"):
+            song = events.of_notes(found, lambda addr: tom, lambda addr: "tom", 6.0)
+            s = song.samples[(0x1000, 0x1200)]
+            self.assertEqual((s.piece, s.f0, s.ring, s.by_play), ("tom", None, True, False))    # a drum still, with no pitch
+            self.assertTrue(all(p.midi is None for p in song.notes))
+            song = events.of_notes(found, lambda addr: low, lambda addr: "tom", 6.0)             # a bass sample the namer calls a tom
+            s = song.samples[(0x1000, 0x1200)]
+            self.assertFalse(s.ring)
+            self.assertAlmostEqual(s.f0, 32000 / n, delta=0.1)
+            self.assertTrue(all(p.midi is not None for p in song.notes))
+        with mock.patch.object(events.drums_mod, "name", lambda s, profile=None: "other"):       # not named a drum: its reading stands
+            song = events.of_notes(found, lambda addr: tom, lambda addr: "x", 6.0)
+            self.assertFalse(song.samples[(0x1000, 0x1200)].ring)
+            self.assertIsNotNone(song.samples[(0x1000, 0x1200)].f0)
+
     def test_made_up_sounds_are_named_by_what_they_are(self):
         from bitcomposer.translate import drums
         kick = drums.measure(tone(55, 0.3, decay=0.08), 32000)                 # a low decaying tone

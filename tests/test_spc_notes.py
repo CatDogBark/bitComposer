@@ -176,6 +176,39 @@ class Tuning(unittest.TestCase):
                for i in range(5840)]
         self.assertAlmostEqual(tuning.fundamental(sample(pcm, (0, 5840))), 71.2, delta=0.5)
 
+    def test_a_tone_above_4_khz_in_a_short_loop(self):
+        # no period under eight samples is tried, so a 16-sample loop of two or three cycles was read as one cycle,
+        # 2 kHz, an octave or more low (Star Fox, Terranigma): its lines say how many cycles it holds
+        for cycles in (1, 2, 3):
+            pcm = [12000 * math.sin(2 * math.pi * cycles * i / 16) for i in range(32)]
+            self.assertAlmostEqual(tuning.fundamental(sample(pcm, (16, 32))), 2000.0 * cycles, delta=1.0)
+
+    def test_a_period_a_few_percent_off_is_not_the_period(self):
+        # a loop of 1632 samples holding 46 cycles: 48 cycles of 34 samples divides it and repeats at 0.95, and was the
+        # period, 0.74 of a semitone sharp, every note named a semitone out (Secret of Evermore); the strongest line is at 46
+        for n, cycles, was in ((1632, 46, 48), (432, 29, 31), (3648, 118, 114)):
+            pcm = [12000 * math.sin(2 * math.pi * cycles * i / n) + 1500 * math.sin(4 * math.pi * cycles * i / n) for i in range(n)]
+            got = tuning.fundamental(sample(pcm, (0, n)))
+            self.assertAlmostEqual(got, 32000 * cycles / n, delta=0.5, msg=f"{cycles} cycles in {n} (read as {was})")
+
+    def test_a_loop_of_noise_is_no_cycle(self):
+        # a loop laid end to end repeats perfectly at its own length whatever it holds: a snare's loop of hiss was given
+        # its length as a period and read as a bass at MIDI 16 (Donkey Kong Country 2). With nothing on its low harmonics
+        # it holds no cycle; a bright single cycle and a bass's long one keep theirs
+        r = random.Random(7)
+        rough = [r.uniform(-9000, 9000) for _ in range(833)]
+        for _ in range(3):                                   # hiss: what is left of noise with its low end taken out
+            rough = [b - a for a, b in zip(rough, rough[1:] + rough[:1])]
+        hiss = rough[:832]
+        self.assertIsNone(tuning.fundamental(sample(hiss + hiss, (832, 1664))))
+        flat = [r.uniform(-9000, 9000) for _ in range(832)]                # and noise with its low end left in
+        self.assertIsNone(tuning.fundamental(sample(flat + flat, (832, 1664))))
+        self.assertIsNone(tuning.rough_fundamental(sample(hiss[:736] * 2, (736, 1472))))   # nor a register by the rough way
+        buzz = [sum(3000 * math.sin(2 * math.pi * h * i / 96 + h * h) for h in range(1, 40)) / 6 for i in range(96)]
+        self.assertAlmostEqual(tuning.fundamental(sample(buzz * 2, (96, 192))), 32000 / 96, delta=0.5)
+        bass = [sum(a * math.sin(2 * math.pi * (h + 1) * i / 384) for h, a in enumerate((9000, 5000, 3000, 2000, 1000))) for i in range(384)]
+        self.assertAlmostEqual(tuning.fundamental(sample(bass * 2, (384, 768))), 32000 / 384, delta=0.5)
+
     def test_noise_has_no_pitch(self):
         r = random.Random(3)
         self.assertIsNone(tuning.fundamental(sample([r.uniform(-20000, 20000) for _ in range(6000)])))
