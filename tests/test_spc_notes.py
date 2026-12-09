@@ -201,6 +201,8 @@ class Tuning(unittest.TestCase):
             rough = [b - a for a, b in zip(rough, rough[1:] + rough[:1])]
         hiss = rough[:832]
         self.assertIsNone(tuning.fundamental(sample(hiss + hiss, (832, 1664))))
+        flat = [r.uniform(-9000, 9000) for _ in range(832)]                # and noise with its low end left in
+        self.assertIsNone(tuning.fundamental(sample(flat + flat, (832, 1664))))
         self.assertIsNone(tuning.rough_fundamental(sample(hiss[:736] * 2, (736, 1472))))   # nor a register by the rough way
         buzz = [sum(3000 * math.sin(2 * math.pi * h * i / 96 + h * h) for h in range(1, 40)) / 6 for i in range(96)]
         self.assertAlmostEqual(tuning.fundamental(sample(buzz * 2, (96, 192))), 32000 / 96, delta=0.5)

@@ -243,20 +243,51 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   an imported game's vocabulary.** A pitch is read from a sample's
   fundamental and the rate the SNES chip plays it at. Where the
   fundamental is read octaves low, every note of the part comes out
-  octaves low with it: Star Fox's Boss (Space Armada) has its whole
-  bass line near MIDI -12, and a sound effect kept as a song reads
-  lower still (Super Metroid's Samus Aran's Final Cry, a "bass" from
-  -32 to -4). No song can be written with a note under MIDI 0, so a
-  song with a part most of whose pitched notes were read there is not
-  counted (`rhythm.load`, the reason "below the note range"; the
-  import's log says how many), and a stray note read there, a slide's
-  tail, is left out of its part. Of nine games looked at it leaves out
-  ten songs: five of EarthBound's 160, two of Star Fox's 45, one each
-  of Donkey Kong Country 2's 88, Donkey Kong Country 3's 69 and Super
-  Metroid's 27. Final Fantasy VI has no such note. A part read low
-  but above MIDI 0 is still counted as read (Super Metroid's Tourian,
-  a bass near MIDI 8). What would change it: the reader finding such a
-  sample's fundamental, which is the reader's work and not a word.
+  octaves low with it. No song can be written with a note under MIDI
+  0, so a song with a part most of whose pitched notes were read there
+  is not counted (`rhythm.load`, the reason "below the note range";
+  the import's log says how many), and a stray note read there, a
+  slide's tail, is left out of its part. Before the reader's loops
+  were put right (next entry) this left out ten songs of 39 games'
+  1,836 (Star Fox's Boss (Space Armada), its whole bass line near MIDI
+  -12, a loop of noise given a pitch); since, one, an EarthBound
+  piece. Final Fantasy VI has no such note. A part read low but above
+  MIDI 0 is still counted as read (Super Metroid's Tourian, a bass
+  near MIDI 8, which the game does play nearly three octaves under the
+  sample's own rate).
+- **What the reader's pitch still gets wrong.** Every sample of 39
+  games (1,736) was measured against its own spectrum: 1,000 agree
+  with the reader, carrying nine notes in ten of the pitched parts;
+  223 cannot be decided either way (ensembles, bells, sounds too
+  short); 84 were faults. The faults in looped samples are put right
+  (`spc/tuning.py`, `_confirmed` and `ring`): a period a few percent
+  off the true one, a tone above 4 kHz read an octave or more low, a
+  loop of noise given its own length as a period, and a drum's ring
+  read as one long cycle. That last is by ear: eight drum-like loops
+  the reader had as basses were heard on a listening page and all
+  eight are drums or percussion, none a bass. Read again, 196 songs of
+  17 games change and the parts read implausibly low fall from 62 in
+  50 songs to 15 in 14. What stands:
+  - a sample with no loop is measured by autocorrelation alone, as
+    before. Final Fantasy VI's snare reads 1.1 semitones sharp (497
+    of its notes are in pitched parts, all at one rate), Romancing
+    SaGa 3's kick an octave low, and seventeen noisy one-shots (hats,
+    snares, toms) are named by a narrow resonance in them, which is
+    there but is not what a listener would call the sound's note;
+  - eleven sounds with a clear tone get no pitch from the reader, ten
+    of them drums no pitched part plays; Super Turrican 2's looped
+    "cymbal" is an instrument in three songs and is read at its rate,
+    about an octave off;
+  - whether a drum-named sample is a drum follows the drum namer, and
+    the namer names a sample by how each song plays it: Seiken
+    Densetsu 3's kick is a ring with no pitch in the songs where it is
+    named a kick and a bass at MIDI 12 where it is named "other";
+  - the two thresholds are chosen from the measurement, not derived:
+    a loop taken whole is no cycle with under an eighth of its power
+    on its first sixteen harmonics (the highest loop heard as
+    percussion has 0.114, the lowest measured right 0.16), and a
+    drum-named one is a ring with under a hundredth on its first two
+    lines (the rings have 0.002 or less, the lowest kept 0.022).
 - **A song is written in bars of four at the beat its token song was
   read at.** Three of FFVI's songs come back at a lag no bar of four
   fits: Dancing Mad (part 5) (bars of 4/4 and 7/8 in turn, by

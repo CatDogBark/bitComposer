@@ -33,6 +33,9 @@ class Sample:
                                      # drum-named sound with no clean fundamental, struck across the chords; its f0 is the loop's
                                      # rough one (tuning.rough_fundamental), else its notes take the rate as their pitch, 60 at the
                                      # recording's, as the kit rates are kept
+    ring: bool = False               # a drum's ring (tuning.ring): a drum-named loop that repeats at nothing shorter than itself
+                                     # with nothing on its first two lines. Its loop's rate was its pitch; it has none, and no
+                                     # song's striking makes it an instrument
 
 
 @dataclass
@@ -136,10 +139,16 @@ def of_notes(found: list, decoded, key, seconds: float, source: str = "", tags=N
                 samples[addr].piece = drums_mod.name(sound)
         except Exception:
             pass
+    # a drum's ring has no pitch (by ear, 2026-12-08: eight drum-like loops read as basses are drums and percussion, none a
+    # bass). A looped drum-named sample read as one long cycle, its strong lines many times over its loop's rate: a tom's
+    # loop was a bass at MIDI 20 through 3,208 notes (Lufia II), another's at MIDI 3 (Donkey Kong Country 2)
+    for addr, s in samples.items():
+        if s.piece in ("kick", "snare", "hat", "tom", "cymbal") and s.f0 and s.loops and addr in pcms and tuning.ring(pcms[addr]):
+            s.f0, s.ring = None, True
     # a looped drum-named sample with no fundamental, struck across the chords, is an instrument the namer took for a drum
     # (round 102: FFVI's distorted guitar read as a snare in five songs, so the written kits had struck a guitar as one)
     for addr, s in samples.items():
-        if s.piece in ("kick", "snare", "hat", "tom", "cymbal") and s.f0 is None and s.loops:
+        if s.piece in ("kick", "snare", "hat", "tom", "cymbal") and s.f0 is None and s.loops and not s.ring:
             struck = [12.0 * math.log2(n.pitch / 0x1000) for n in found if n.brr == addr and not n.noise and n.pitch and n.pitch > 0]
             if drums_mod.instrument_by_play(struck, s.loops):
                 s.piece, s.by_play = "other", True
