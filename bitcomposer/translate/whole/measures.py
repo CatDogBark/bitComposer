@@ -83,14 +83,22 @@ def measures(song: rhythm.Song) -> dict:
 def compose(models: dict, pack: dict, own: set, pack_name: str, seed: int, game: str = "", title: str | None = None,
             max_bars: int | None = None, loops: int = 2, reference=None, read: bool = True, fade: float = 2.0,
             min_bars: int | None = None, tail_bars: int = 0, themed: bool = False, band_returns: bool = False,
-            echo="habit") -> dict:
+            echo="habit", sounds=None) -> dict:
     """One whole song: the plan, the parts written, the score (and {role: first voice}), the song read back and its
     measures; {"plan", "song", "written", "score", "first", "samples", "echo", "read", "measures"}. `echo`: "habit"
     (the default, the tools' way) draws it: the vocabulary's echo word where it has one, else the sound set's habits; a
     dict is used as given; None is a dry song.
     The caller may hand in a function of the plan too, called once the plan is drawn (the product's policy lives
-    outside this package: bitcomposer.performance)."""
+    outside this package: bitcomposer.performance).
+    `sounds`: a function of the plan as well, called as soon as the plan is drawn and before anything is chosen from
+    the sound set: (pack, own, pack_name) to play this song on in place of the three given, or None to keep them. A
+    plan says which song its balance token is of, and a vocabulary counted over several games' songs has each of its
+    songs on its own game's samples only if the sounds are chosen after the plan (bitcomposer.written)."""
     p = plan_mod.plan(models, seed, game, title, max_bars, min_bars, themed=themed, band_returns=band_returns)
+    if sounds is not None:
+        got = sounds(p)
+        if got is not None:
+            pack, own, pack_name = got
     kit = (pack.get("voices") or {}).get("drums") or {}
     song = plan_mod.song_of(p, kit)
     rng = random.Random(f"whole:{seed}:render")

@@ -692,6 +692,21 @@ class Songs(unittest.TestCase):
         make_pack(src)
         return src
 
+    def test_the_pack_that_stands_for_a_song(self):
+        """A song written from the library's vocabulary plays on the samples of the game its band is taken from: the pack
+        that records the song among those it was made from, else one imported before 2.3.0 (no record) whose game is the
+        song's; none where the game was deleted and its songs kept."""
+        self.assertIsNone(library.pack_of_song("a"))                         # no pack yet
+        self.assertIsNone(library.pack_of_song(None))
+        imported("test_quest", "Test Quest", ["a", "b"])
+        imported("quest_two", "Test Quest", ["c"])                           # the same game read as a second pack: its own song
+        self.assertEqual(library.pack_of_song("a"), library.pack_file("test_quest"))
+        self.assertEqual(library.pack_of_song("c"), library.pack_file("quest_two"))
+        self.assertIsNone(library.pack_of_song("x"))                         # Other Quest's song: no pack stands for it
+        imported("old_quest", "Other Quest", None)                           # imported before 2.3.0: it stands for its game's songs
+        self.assertEqual(library.pack_of_song("x"), library.pack_file("old_quest"))
+        self.assertIsNone(library.pack_of_song("not a song"))
+
     def test_songs_an_older_version_read_are_listed_by_game(self):
         """A song is kept with the version of the reader that read it. One another version read is not counted, and
         LIBRARY lists it by its game until the game is imported again (library.outdated)."""

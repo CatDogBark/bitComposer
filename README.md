@@ -189,7 +189,14 @@ everything you have imported sits beside them (`--vocabulary pack:NAME`,
 `--vocabulary library`). A game's own vocabulary plays on that game's
 samples, and WRITE shows it: picking the game under WRITTEN FROM lights it
 under PLAYED ON, where BITCOMPOSER plays the same writing on bitComposer's
-own voices instead (`--pack bit`). Under 40 songs a fitted vocabulary is
+own voices instead (`--pack bit`). Your library's vocabulary is counted
+over every game, and each song written from it takes its band from one
+song of one of them: it plays on that game's samples, so two songs in a
+row may sound like two different games (EACH SONG'S OWN GAME under PLAYED
+ON, lit when your library is picked; with no set named the command line
+does the same). A song whose game you have deleted, keeping its songs,
+plays on bitComposer's voices; BITCOMPOSER there plays them all on those,
+and one of your games plays them all on its sounds. Under 40 songs a fitted vocabulary is
 small: its card reads SMALL and, pressed, says what to expect (the songs
 written from it can come out thin, the drums most of all) and waits for
 WRITE FROM IT ANYWAY. Once picked it stays picked. The command line takes

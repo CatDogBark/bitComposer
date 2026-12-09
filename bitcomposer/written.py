@@ -50,7 +50,8 @@ def compose_written(vocabulary: str = vocabularies.DEFAULT, pack: str | None = N
     """One song from a vocabulary (shipped, the library's, or an imported pack's): {"score", "title", "seed", "sounds",
     "vocabulary", "info", "plan"}; the score renders through the SNES back end (`spc.convert.render`). The sounds: the
     built-in set `pack` names, the imported pack `pack_file` names, else an imported pack's own samples for its own
-    vocabulary, else bitComposer's own (`bit`). A seed names one song; without one, a seed is drawn. The
+    vocabulary, else for the library's vocabulary the samples of the game each song's band is taken from (own_game,
+    below), else bitComposer's own (`bit`). A seed names one song; without one, a seed is drawn. The
     `performance` is the player's unless given (Performance.none() is the writer bare); `carry_theme` and
     `band_returns` override its two switches where not None."""
     seed = random.randrange(1, 1_000_000) if seed is None else int(seed)
@@ -71,11 +72,38 @@ def compose_written(vocabulary: str = vocabularies.DEFAULT, pack: str | None = N
     models = vocabularies.load(vocabulary)
     label = vocabularies.label(vocabulary)
     from .translate import harmony, whole
-    habits = table.get("habits") or {}
-    echo = (lambda plan: performance_mod.echo_for(plan, seed, models, habits)) if perf.echo == "song" else None if perf.echo == "off" else perf.echo
+    chosen = {"sounds": sounds, "table": table}
+
+    def own_game(plan):
+        """The library's song on its own game's samples. The library's vocabulary is counted over every game read, and
+        a song written from it takes its band from one song of one of them (the balance token) and names that game's
+        samples: on bitComposer's voices, which stand for the default vocabulary's game's, a part of another game found
+        no voice of its own (none of Mega Man X's 95) and took whichever sat in its register. Once the plan says which
+        song the token is of, the pack that stands for that song is the sound set; where no pack here does (the game
+        deleted, its songs kept) the song keeps bitComposer's voices. The plan's log says which."""
+        from .packs import library
+        from .packs.packfile import PackError
+        path = library.pack_of_song(getattr(plan, "token_song", None))
+        if path is not None:
+            try:
+                name, ids = pack_sounds(path)
+            except (PackError, OSError, ValueError) as e:
+                plan.log.append(f"sounds: the pack of the balance's song's game could not be loaded ({e}); bitComposer's own voices")
+            else:
+                chosen.update(sounds=name, table=PACKS[name])
+                plan.log.append(f"sounds: {name}, the pack that stands for the balance's song: its game's own samples")
+                return PACKS[name], ids, name
+        else:
+            plan.log.append("sounds: no pack here stands for the balance's song; bitComposer's own voices")
+        return None
+
+    follows = pack_file is None and pack not in SOUND_SETS and vocabulary == vocabularies.LIBRARY   # no sounds named: each song its game's
+    echo = ((lambda plan: performance_mod.echo_for(plan, seed, models, chosen["table"].get("habits") or {})) if perf.echo == "song"
+            else None if perf.echo == "off" else perf.echo)
     out = whole.compose(models, table, own, sounds, seed, game=label, title=f"{label} {seed}", max_bars=perf.max_bars,
                         min_bars=perf.min_bars, tail_bars=perf.tail_bars, themed=perf.themed, band_returns=perf.band_returns, read=False,
-                        fade=perf.fade, loops=perf.loops, echo=echo)
+                        fade=perf.fade, loops=perf.loops, echo=echo, sounds=own_game if follows else None)
+    sounds = chosen["sounds"]
     p, score = out["plan"], out["score"]
     done = performance_mod.perform(out, perf, models, seed)
     key = f"{harmony.NAMES[p.tonic]} {p.mode}"

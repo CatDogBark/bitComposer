@@ -208,9 +208,17 @@ ApplicationWindow {
     readonly property var partOrder: ["lead", "alt_lead", "harmony", "counter", "arp", "bass"]
     readonly property var kitPieces: ["kick", "snare", "hihat", "tom", "crash", "open_hihat", "rim"]
     function isLibraryPack(name) { return packNames.indexOf(name) >= 0 }
-    // The game whose samples come with a vocabulary: one of your games' own vocabulary brings that game's; the default
-    // and the library's bring none, and play on bitComposer's own voices.
+    // The sounds that come with a vocabulary: one of your games' own vocabulary brings that game's samples; your
+    // library's brings each song the samples of the game its band is taken from (OWN: the library is counted over
+    // every game, and a song from it is one game's song in its band); the default brings none, and plays on
+    // bitComposer's own voices.
+    readonly property string own: "each-game"           // PLAYED ON's value for "each song its own game's": no pack is named so (a hyphen)
+    readonly property bool ownSounds: isOwn()
+    // Asked as a function where a setting's change handler builds the flags: a handler can run before the property
+    // above has followed the change, and the flags had named bitComposer's set for a library just picked.
+    function isOwn() { return settSound === own && settVocabulary === "library" && packNames.length > 0 && !isLibraryPack(own) }
     function soundsWith(vocabulary) {
+        if (vocabulary === "library") return packNames.length > 0 ? own : ""
         var n = vocabulary.indexOf("pack:") === 0 ? vocabulary.slice(5) : ""
         return isLibraryPack(n) ? n : ""
     }
@@ -242,7 +250,7 @@ ApplicationWindow {
         if (vocabulary !== "" && vocabularyOf(vocabulary)) writeFrom(vocabulary)
     }
     onPackNamesChanged: {
-        if (!root._loading && builtinSounds.indexOf(root.settSound) < 0 && !isLibraryPack(root.settSound)) root.settSound = "random"
+        if (!root._loading && builtinSounds.indexOf(root.settSound) < 0 && !isLibraryPack(root.settSound) && !root.isOwn()) root.settSound = "random"
         if (root.packOpen !== "" && !isLibraryPack(root.packOpen)) root.packOpen = ""
     }
     // RENAME's SAVE: what used the pack's old name goes with it to the new one. Run here, not in the pack's panel: the
@@ -478,7 +486,8 @@ ApplicationWindow {
                 for (var i = 0; i < _savedKeys.length; i++) if (o[_savedKeys[i]] !== undefined) root[_savedKeys[i]] = o[_savedKeys[i]]
                 // Settings saved before PLAYED ON said so: a game's vocabulary played on its game's samples with
                 // BITCOMPOSER lit. The game is lit instead, so the songs play on what they did.
-                if (o.savedRev === undefined && root.settGenerator !== "classic" && soundsWith(root.settVocabulary) !== "" && !isLibraryPack(root.settSound))
+                if (o.savedRev === undefined && root.settGenerator !== "classic" && soundsWith(root.settVocabulary) !== "" && root.settVocabulary !== "library"
+                    && !isLibraryPack(root.settSound))            // (the library's own sounds came later: settings saved with it played on bitComposer's, and stay)
                     root.settSound = soundsWith(root.settVocabulary)
                 root.savedRev = 1
                 // A game's vocabulary deleted or renamed since (outside the player, or with it closed): the default, as
@@ -528,7 +537,8 @@ ApplicationWindow {
         if (settGenerator !== "classic") {                   // the writer: what it writes from, the sounds and the two switches; Classic's options do not apply
             if (settVocabulary !== "default") flags += " --vocabulary " + settVocabulary
             if (isLibraryPack(settSound)) flags += backend.packFlags(settSound)
-            else if (soundsWith(settVocabulary) !== "") flags += " --pack bit"     // a game's vocabulary plays on its game's samples unless a set is named: BITCOMPOSER names bitComposer's
+            else if (isOwn()) flags += ""                                           // your library with no set named: each song on its own game's samples
+            else if (soundsWith(settVocabulary) !== "") flags += " --pack bit"     // a game's vocabulary, and your library's, play on their games' samples unless a set is named: BITCOMPOSER names bitComposer's
             flags += settCarryTheme ? " --carry-theme" : " --no-carry-theme"       // the saved switch wins over the performance's default
             flags += settBandReturns ? " --band-returns" : " --no-band-returns"
             if (/^\d{1,9}$/.test(settSeed)) flags += " -s " + settSeed
@@ -564,7 +574,7 @@ ApplicationWindow {
             prefix = (playbackStatus === "Playing" ? "AUTO: the next song is written when this one ends" : "AUTO: written when playback stops") + "   |   "
         if (settGenerator !== "classic") {
             var parts = ["Written by bitComposer" + (settVocabulary !== "default" ? " from " + vocabularyLabel(settVocabulary) : "")]
-            parts.push("on " + (isLibraryPack(settSound) ? soundLabel(settSound) + "'s sounds" : settVocabulary !== "default" ? "bitComposer's own voices" : "its own sounds"))
+            parts.push("on " + (isLibraryPack(settSound) ? soundLabel(settSound) + "'s sounds" : isOwn() ? "each song's own game's sounds" : settVocabulary !== "default" ? "bitComposer's own voices" : "its own sounds"))
             if (settCarryTheme) parts.push("carrying a theme")
             if (settBandReturns) parts.push("the band returning")
             if (/^\d{1,9}$/.test(settSeed)) parts.push("seed " + settSeed)
@@ -1653,7 +1663,7 @@ ApplicationWindow {
                                 label: "BUILT IN"
                                 options: ["bit"]
                                 labels: ({ bit: "BITCOMPOSER" })
-                                value: root.isLibraryPack(root.settSound) ? "" : "bit"
+                                value: root.isLibraryPack(root.settSound) || root.ownSounds ? "" : "bit"
                                 onPicked: function(c) { root.settSound = "random" }
                             }
                             OptionRow {
@@ -1667,15 +1677,16 @@ ApplicationWindow {
                                 visible: root.settGenerator !== "classic" && root.packNames.length > 0   // Classic plays its own sounds only
                                 objectName: "playedOnGames"
                                 label: "YOUR GAMES"
-                                options: root.packNames
-                                labels: { var m = {}; for (var i = 0; i < backend.packs.length; i++) m[backend.packs[i].name] = backend.packs[i].label; return m }
-                                value: root.isLibraryPack(root.settSound) ? root.settSound : ""
+                                // written from your library, the first choice is each song's own game; then one game's sounds for every song
+                                options: (root.settVocabulary === "library" ? [root.own] : []).concat(root.packNames)
+                                labels: { var m = {}; m[root.own] = "EACH SONG'S OWN GAME"; for (var i = 0; i < backend.packs.length; i++) m[backend.packs[i].name] = backend.packs[i].label; return m }
+                                value: root.ownSounds ? root.own : root.isLibraryPack(root.settSound) ? root.settSound : ""
                                 onPicked: function(c) { root.settSound = (root.settSound === c) ? "random" : c }
                             }
                             Body {
                                 color: root.dimText; font.pixelSize: Math.round(10 * root.ui)
                                 text: root.settGenerator !== "classic"
-                                    ? "BITCOMPOSER is its own voices: sounds synthesised here from short descriptions, one for each instrument the default vocabulary's songs play, so a part gets the instrument its song gave it. A game you have read lends its own samples instead. Writing from one of your games starts on that game's sounds, and either can be picked here after. The chip, Genesis and styled SNES sets belong to Classic. The player's performance adds the echo and the vibrato as the vocabulary counted them, and plays the loop twice."
+                                    ? "BITCOMPOSER is its own voices: sounds synthesised here from short descriptions, one for each instrument the default vocabulary's songs play, so a part gets the instrument its song gave it. A game you have read lends its own samples instead. Writing from one of your games starts on that game's sounds, and writing from your library starts each song on the sounds of the game its band is taken from (EACH SONG'S OWN GAME; a song whose game is no longer here plays on bitComposer's voices); any of them can be picked here after. The chip, Genesis and styled SNES sets belong to Classic. The player's performance adds the echo and the vibrato as the vocabulary counted them, and plays the loop twice."
                                     : "Classic's sounds: the chip, the Genesis and the SNES sets. Classic plays its own sounds only; your games' sounds are for bitComposer's writing."
                             }
                         }
