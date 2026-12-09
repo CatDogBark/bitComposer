@@ -277,7 +277,14 @@ class LibraryVocabularyTests(unittest.TestCase):
         self.assertEqual(vocabularies.names(), vocabularies.shipped())
         tables = dict(vocabularies.raw("default"))
         vocabularies.library_dir().mkdir(parents=True)
+        from bitcomposer.translate import store
         thin = {"source": dict(tables["source"], game="library", label="My library", songs=10), "tables": tables["tables"]}
+        vocabularies.library_path().write_text(json.dumps(thin), encoding="utf-8")
+        self.assertNotIn("library", vocabularies.names())                    # counted by an older release (its source names no reader):
+        with self.assertRaises(KeyError) as older:                           # over songs no longer counted, and not offered
+            vocabularies.raw("library")
+        self.assertIn("older version", str(older.exception))
+        thin["source"]["reader"] = store.VERSION
         vocabularies.library_path().write_text(json.dumps(thin), encoding="utf-8")
         self.assertIn("library", vocabularies.names())
         self.assertEqual((vocabularies.label("library"), vocabularies.songs("library"), vocabularies.ready("library")), ("your library", 10, False))

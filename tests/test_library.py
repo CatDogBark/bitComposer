@@ -580,9 +580,11 @@ class Library(unittest.TestCase):
 
 
 
-def keep_song(db, sid: str, game: str) -> None:
-    """A song in the readings as a stand-in: a row of it in every table that holds a song's (no notes worth reading)."""
-    db.execute("INSERT INTO songs (id, file, game) VALUES (?,?,?)", (sid, f"{sid}.spc", game))
+def keep_song(db, sid: str, game: str, version: str | None = None) -> None:
+    """A song in the readings as a stand-in: a row of it in every table that holds a song's (no notes worth reading),
+    read by this version of the reader unless another is named."""
+    from bitcomposer.translate import store
+    db.execute("INSERT INTO songs (id, file, game, version) VALUES (?,?,?,?)", (sid, f"{sid}.spc", game, version or store.VERSION))
     db.execute("INSERT INTO samples (song, idx, key) VALUES (?,?,?)", (sid, 0, "k"))
     db.execute("INSERT INTO voices (song, voice, role) VALUES (?,?,?)", (sid, 0, "melody"))
     db.execute("INSERT INTO beats VALUES (?,?,?)", (sid, b"", b""))
@@ -689,6 +691,21 @@ class Songs(unittest.TestCase):
         src.mkdir()
         make_pack(src)
         return src
+
+    def test_songs_an_older_version_read_are_listed_by_game(self):
+        """A song is kept with the version of the reader that read it. One another version read is not counted, and
+        LIBRARY lists it by its game until the game is imported again (library.outdated)."""
+        from bitcomposer.translate import store
+        self.assertEqual(library.outdated(), [])                             # the fixture's songs are this version's
+        keep_song(self.db, "o1", "Old Quest", version="14")
+        keep_song(self.db, "o2", "Old Quest", version="8")
+        keep_song(self.db, "t9", "Test Quest", version="14")
+        self.db.execute("INSERT INTO songs (id, file, game) VALUES ('n', 'n.spc', 'Old Quest')")   # and one that says no version
+        self.db.commit()
+        self.assertEqual(library.outdated(), [{"game": "Old Quest", "songs": 3}, {"game": "Test Quest", "songs": 1}])
+        self.assertEqual(store.outdated(self.db), {"Old Quest": 3, "Test Quest": 1})
+        self.assertFalse(store.known(self.db, "o1"))                         # an import reads it again
+        self.assertTrue(store.known(self.db, "a"))
 
     def test_forget_takes_the_songs_a_delete_kept(self):
         imported("test_quest", "Test Quest", ["a", "b", "c"])

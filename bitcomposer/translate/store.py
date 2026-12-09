@@ -14,10 +14,13 @@ from array import array
 from pathlib import Path
 
 SCHEMA = 5                           # 2: songs.loose; 3: songs.loop_*, form; 4: form.level; 5: samples.piece
-VERSION = "14"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
+VERSION = "15"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
                                      # 11: round 82's echo send a sample; 12: round 83's melodic kit pieces as voices; 13: round 89's second
                                      # instruments as voices, and the pad on a drum-named sample no kit; 14: round 90, a voice doubling
-                                     # the tune or parallel with it for half its notes, stretch by stretch, is the melody's)
+                                     # the tune or parallel with it for half its notes, stretch by stretch, is the melody's; 15: the readers
+                                     # as 2.3.0 has them. 14 stood from 2026-11-07 while rounds 102, 105, 107, 175 and 179 and the
+                                     # translator's edges changed what is read, so a "14" may be any of them). It moves whenever a
+                                     # reader's change can alter a reading: tests/test_reader_lock.py holds the readers' files to it.
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -73,6 +76,18 @@ def known(db, song_id: str) -> bool:
     """Whether the song is kept, read by this version."""
     row = db.execute("SELECT version FROM songs WHERE id = ?", (song_id,)).fetchone()
     return bool(row) and row[0] == VERSION
+
+
+CURRENT = "version = ?"              # the condition, on the songs table, that a song was read by this version; its argument is VERSION
+
+
+def outdated(db) -> dict:
+    """The songs kept that another version read, by game: {game: how many}. They are not counted (rhythm.load,
+    phrases.load): a newer reader reads a song otherwise, its rows may not even be this version's shape (2.0.0's hold
+    six fields a note where seven are read now, and the count stopped on them), and nothing here can read them again,
+    since the game's files are not kept. An import of the game reads them again and replaces them (known)."""
+    return {game or "": n for game, n in db.execute(
+        "SELECT game, COUNT(*) FROM songs WHERE version IS NULL OR version != ? GROUP BY game ORDER BY game", (VERSION,))}
 
 
 def pack(notes, grid, sample_index: dict) -> bytes:

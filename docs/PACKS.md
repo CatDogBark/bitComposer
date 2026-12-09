@@ -38,6 +38,13 @@ folder's `readings.db`, so the pack is a vocabulary the writer draws from
 as well as a set of sounds (`bitcomposer --vocabulary pack:NAME`; the
 README's "Packs from your games").
 
+A reading is kept with the version of the reader that made it
+(`translate/store.py`, `VERSION`). An import reads again a song another
+version read and leaves alone one this version read; the counts (a
+game's tables, the library's) take only this version's songs, and
+LIBRARY lists the others by game until their game is imported again.
+Nothing can read them again by itself: a game's SPC files are not kept.
+
 The readings outlive the pack. DELETE in LIBRARY asks "DELETE IT?" with
 three answers: YES removes the pack's folder and keeps its songs'
 readings, which the library's vocabulary goes on counting; YES, AND ITS
@@ -247,7 +254,9 @@ counted (`python -m bitcomposer.translate.packtables --db READINGS
   whether the lead pass had run on the readings (`lead`: how many songs it
   heard voice by voice, and in how many it moved the tune to another
   voice; `heard` is 0 where the pass had not run on the readings as they
-  were, `translate/lead.py`).
+  were, `translate/lead.py`). `reader` is the version of the reader whose
+  readings were counted (`translate/store.py`); tables an older release
+  counted do not carry it.
 - **`tables`**: by name, the tables `translate/packtables.py` keeps
   (`KEPT`: `rhythm`, `bass`, `chords`, `balance`, `echo` and the rest;
   `docs/idiom/VOCABULARY.md` names and explains every one, and CI checks

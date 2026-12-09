@@ -125,6 +125,7 @@ class Backend(QObject):
         # The songs kept from games no pack has any more (library.kept), and "your library" counted again in the
         # worker after songs are forgotten: one count at a time, another after it where songs went meanwhile.
         self._kept = []
+        self._outdated = []                                 # the songs an older version read, by game (library.outdated): not counted
         self._counting = self._count_again = False
         self._previews = None
         self._can_import = None
@@ -342,6 +343,9 @@ class Backend(QObject):
 
     def _get_kept(self): return self._kept
     keptSongs = Property("QVariantList", _get_kept, notify=packsChanged)
+
+    def _get_outdated(self): return self._outdated
+    outdatedSongs = Property("QVariantList", _get_outdated, notify=packsChanged)   # the songs an older version read, by game: not counted
 
     def _get_counting(self): return self._counting
     libraryCounting = Property(bool, _get_counting, notify=countingChanged)
@@ -729,6 +733,10 @@ class Backend(QObject):
             self._kept = library.kept()
         except (OSError, sqlite3.Error):                     # the readings unreadable: nothing to offer to forget
             self._kept = []
+        try:
+            self._outdated = library.outdated()             # read by an older version: left out of the counts until imported again
+        except (OSError, sqlite3.Error):
+            self._outdated = []
         self.packsChanged.emit()
 
     def _pack_action(self, fn, done: str = ""):

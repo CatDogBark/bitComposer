@@ -136,7 +136,8 @@ def load(db, game: str | None = None, song: str | None = None) -> tuple[list[Son
     why the others were left out: {"free time": n, "no key": n, "unfit": n,
     "no form": n}."""
     songs, out = [], Counter()
-    where, args = ("WHERE id = ?", (song,)) if song else ("WHERE game = ?", (game,)) if game else ("", ())
+    where, args = ("WHERE id = ?", (song,)) if song else ("WHERE game = ?", (game,)) if game else ("WHERE 1", ())
+    where, args = f"{where} AND {store.CURRENT}", args + (store.VERSION,)   # read by this version (store.outdated)
     for sid, title, bpm, meter, tonic, mode, seconds, loop_bar, loop_seconds, game_name in db.execute(
             f"SELECT id, title, bpm, meter, key_tonic, key_mode, seconds, loop_bar, loop_seconds, game FROM songs {where}", args):
         row = db.execute("SELECT beats, bars FROM beats WHERE song = ?", (sid,)).fetchone()

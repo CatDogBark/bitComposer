@@ -1182,6 +1182,37 @@ class Rhythm(unittest.TestCase):
         for song in songs:                                                                 # nothing counted is under the lowest note
             self.assertFalse([n for ns in song.notes.values() for n in ns if n[2] < rhythm.LOWEST_NOTE])
 
+    def test_only_the_songs_this_version_read_are_counted(self):
+        """A song another version of the reader read is not counted, by the rhythm's load or the phrases': a newer
+        reader reads a song otherwise, and 2.0.0's rows (six fields a note) stopped the count."""
+        from array import array
+        from bitcomposer.translate import lead, phrases, rhythm, store
+        db = store.connect(":memory:")
+        row = lambda sid, version: (sid, "", "", "Test Quest", sid, "", None, 8.0, version, 120.0, 4, 2,
+                                    1.0, 0.5, 0, "major", 0.8, 0, None, None, None)
+        nan = float("nan")
+        tune = array("f", [x for k in range(8) for x in (k, 1, 60 + k, 0.5, 0.5, -1, nan)]).tobytes()
+        old = array("f", [x for k in range(8) for x in (k, 1, 60 + k, 0.5, 0.5, -1)]).tobytes()   # six fields a note, as 2.0.0 kept them
+        for sid, version, notes in (("now", store.VERSION, tune), ("then", "14", tune), ("long ago", "8", old), ("unsaid", None, tune)):
+            db.execute("INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row(sid, version))
+            db.execute("INSERT INTO beats VALUES (?,?,?)", (sid, array("d", [b / 2 for b in range(16)]).tobytes(),
+                                                           array("d", [0.0, 2.0, 4.0, 6.0]).tobytes()))
+            for a, b, root in ((0, 4, 0), (4, 8, 5), (8, 12, 7), (12, 16, 0)):
+                db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", (sid, a, b, root, "", 0.9))
+            db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", (sid, 0, "melody", None, None, notes))
+            db.execute("INSERT INTO form VALUES (?,?,?,?,?,?,?,?)", (sid, 0, "A", 0, 4, 0.0, None, "part"))
+            db.execute("INSERT INTO features VALUES (?,?,?,?)", (sid, "render", "voice_lufs_0", -20.0))   # the lead pass's mark
+        self.assertEqual([s.title for s in rhythm.load(db)[0]], ["now"])
+        self.assertEqual([s.title for s in rhythm.load(db, "Test Quest")[0]], ["now"])
+        self.assertEqual([s.title for s in phrases.load(db)[0]], ["now"])
+        self.assertEqual([s.title for s in phrases.load(db, "Test Quest")[0]], ["now"])
+        self.assertEqual(phrases.load(db, song="then")[0], [])
+        from bitcomposer.translate import vocab
+        self.assertEqual([s.title for s in vocab.load(db)[0]], ["now"])                # the harmony's count too: on 2.0.0's rows it stopped
+        self.assertEqual([s.title for s in vocab.load(db, "Test Quest")[0]], ["now"])
+        self.assertEqual(lead.passed(db, "Test Quest")["heard"], 1)                   # the pass is counted on the songs counted
+        self.assertEqual(store.outdated(db), {"Test Quest": 3})
+
     def test_songs_load_once_through_with_their_bars_and_drums(self):
         from array import array
         from bitcomposer.translate import store

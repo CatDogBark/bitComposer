@@ -235,7 +235,10 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   that. A game imported with a version before round 179
   holds its vibrato as that version read it, three times too fast
   where the pitch crossed a high-byte boundary, until it is imported
-  again.
+  again. (Until the reader's version moved to 15 an import made again
+  did not read again a song it took for its own version's: the version
+  had stood at 14 through round 179. Readings of another version are
+  now left out of the counts and listed in LIBRARY.)
 - **A song whose part was read below the lowest note is left out of
   an imported game's vocabulary.** A pitch is read from a sample's
   fundamental and the rate the SNES chip plays it at. Where the
