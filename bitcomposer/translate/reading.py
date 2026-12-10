@@ -146,7 +146,9 @@ def vibrato_of_notes(notes) -> dict:
 def echo_of_notes(notes, sample_keys: dict | None = None) -> dict:
     """The song's echo from its decoded notes (spc.notes.Note: the echo registers as they stood at key-on), round 70:
     {"volume": the echo volume of full (EVOL, the louder side's magnitude, the median over the notes that send),
-    "delay_ms": the delay (EDL x 16 ms, the most common), "feedback": the feedback's magnitude (EFB, the median), and
+    "delay_ms": the delay (EDL x 16 ms, the most common), "feedback": the feedback's magnitude (EFB, the median),
+    "opposite": 1.0 where most of the notes that send found the echo volume's two sides of opposite signs (the wide
+    echo: Mega Man X's is -0.56 on the left and +0.56 on the right in every song; the volume keeps the magnitude), and
     "voice_N": each voice's share of its notes that send (EON with echo writes on and a delay), and since round 82
     "sample_K": each sample's, K its key (`sample_keys`: the SNES chip's source number -> the sample's key, the BRR hash the
     readings key notes by; the source number itself without), as the game toggles a channel's echo note by note (Wild
@@ -170,8 +172,9 @@ def echo_of_notes(notes, sample_keys: dict | None = None) -> dict:
         out["volume"] = statistics.median(max(abs(x) for x in n.echo_volume) for n in sending)
         out["delay_ms"] = float(Counter(round(n.echo_delay * 1000) for n in sending).most_common(1)[0][0])
         out["feedback"] = statistics.median(abs(n.echo_feedback) for n in sending)
+        out["opposite"] = float(2 * sum(1 for n in sending if n.echo_volume[0] * n.echo_volume[1] < 0) > len(sending))
     else:
-        out.update(volume=0.0, delay_ms=0.0, feedback=0.0)
+        out.update(volume=0.0, delay_ms=0.0, feedback=0.0, opposite=0.0)
     return out
 
 

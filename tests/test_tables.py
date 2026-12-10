@@ -900,6 +900,10 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertIn("echo=0.20:80:0.78:drums+melody:-", token)                                      # one of two drum voices sends: half, so the part sends
         self.assertLess(token.index("echo=0.20:80:0.78:drums+melody:-"), token.index("key=4:minor"))
         self.assertEqual(rhythm.echo_outcome(s), "0.20:80:0.78:drums+melody:-")
+        s.echo_opposite = True                                                                        # the wide echo: a sixth field, in the word
+        self.assertEqual(rhythm.echo_outcome(s), "0.20:80:0.78:drums+melody:-:opposite")              # and in the token
+        self.assertIn("echo=0.20:80:0.78:drums+melody:-:opposite", rhythm.balance_units([s])[0].outcome.split())
+        s.echo_opposite = False
         s.echo_sends[2] = 1.0
         self.assertEqual(rhythm.kit_echo(s), {"K", "o"})
         self.assertEqual(rhythm.echo_outcome(s), "0.20:80:0.78:drums+melody:-")
@@ -948,8 +952,14 @@ class BalanceLevelTests(unittest.TestCase):
         echo = reading.echo_of_notes(notes)
         self.assertEqual((echo["volume"], echo["delay_ms"], echo["feedback"]), (0.2, 80.0, 0.78))
         self.assertEqual({k: v for k, v in echo.items() if k.startswith("voice_")}, {"voice_0": 1.0, "voice_1": 0.0, "voice_2": 0.25, "voice_3": 1.0})
-        self.assertEqual(reading.echo_of_notes([note(0, False)]), {"voice_0": 0.0, "volume": 0.0, "delay_ms": 0.0, "feedback": 0.0})
+        self.assertEqual(reading.echo_of_notes([note(0, False)]), {"voice_0": 0.0, "volume": 0.0, "delay_ms": 0.0, "feedback": 0.0, "opposite": 0.0})
         self.assertEqual(reading.echo_of_notes([note(0, True, 0.2, 0.0)])["volume"], 0.0)          # no delay: nothing sends
+        # the echo volume's two sides of opposite signs (Mega Man X's -0.56 and +0.56): kept beside the magnitude, by
+        # what most of the sending notes found, and the echo word's sixth field
+        self.assertEqual(echo["opposite"], 1.0)
+        same = lambda v, send: SimpleNamespace(voice=v, echo=send, echo_writes=True, echo_delay=0.08, echo_volume=(0.2, 0.2), echo_feedback=0.78)   # noqa: E731
+        self.assertEqual(reading.echo_of_notes([same(0, True), same(0, True), note(0, True)])["opposite"], 0.0)
+        self.assertEqual(reading.echo_of_notes([same(0, True), note(0, True), note(0, True)])["opposite"], 1.0)
         chords = [Span(0.0, 8.0, 0, "", 1.0)]
         s = rhythm.Song("t", 4, 4, [(0.0, 4.0), (4.0, 8.0)], chords, bpm=100.0, sid="id", game="G", numbers=[0, 1], parts=[(0, 2)])
         s.notes["melody"] = [(float(i), 1.0, 72.0, "sa") for i in range(8)]

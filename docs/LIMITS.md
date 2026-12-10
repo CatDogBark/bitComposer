@@ -516,10 +516,17 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   `o`, struck through the kit at the degree it played most, where the game
   pumps two notes. A pitch word for the clause (percussion at the driver's
   own pitch) would separate them; a count first.
-- **No surround, no leaning echo.** FFVI never inverts a voice's or the
-  echo's sides and sets the echo's two volumes equal in every song, so
-  the FFVI vocabulary has no such word ([ROADMAP.md](ROADMAP.md)); a pack
-  from a game that uses them would bring it.
+- **No surround on a voice, no leaning echo.** FFVI never inverts a
+  voice's or the echo's sides and sets the echo's two volumes equal in
+  every song, so the FFVI vocabulary has no such word
+  ([ROADMAP.md](ROADMAP.md)). An echo whose two sides have opposite
+  signs is read and written (the echo word's sixth field: every song of
+  Mega Man X, 45 of Dragon Quest V's 50), by the echo volume's own
+  signs: the converter plays it as surround for a voice near the middle
+  and in phase for one panned aside, as it does for the game's song. A
+  voice or a master inverted on one side (Seiken Densetsu 3's, Romancing
+  SaGa 3's) and an echo louder on one side (Axelay's, Contra III's) are
+  not read: a pack from such a game plays them in phase and level.
 - **Hard pans on headphones.** A written song's voices sit where its
   token's FFVI song put them, by amplitude alone as the SNES pans for a
   television; a lead held at 0.25 all song sits far to one side on

@@ -3063,6 +3063,7 @@ def balance_units(songs) -> list:
 
 ECHO_PART = "echo"                   # the echo word's part value (a song-level word, as the balance's ARRANGEMENT is)
 ECHO_SEND = 0.5                      # a voice sends when this share of its notes or more do; a part when half its voices or more send
+ECHO_OPPOSITE = "opposite"           # the echo word's sixth field where the echo volume's two sides are of opposite signs
 
 
 def echo_units(songs) -> list:
@@ -3081,8 +3082,10 @@ def echo_units(songs) -> list:
 
 def echo_outcome(s) -> str:
     """A song's echo word as the echo table's outcome ("0.20:80:0.78:accompaniment+melody:bass+drums"; see echo_units): the
-    volume of full, the delay in ms, the feedback, the parts that send, the parts that stay dry. Since round 82 the
-    balance token carries it too (`echo=...`), so a written song sits in its token song's room."""
+    volume of full, the delay in ms, the feedback, the parts that send, the parts that stay dry, and a sixth field
+    ECHO_OPPOSITE where the echo volume's two sides are of opposite signs (the wide echo; no field where they are not,
+    so a song without it keeps its word). Since round 82 the balance token carries it too (`echo=...`), so a written
+    song sits in its token song's room."""
     by_role = {}
     for v, (role, ns) in s.voice_notes.items():
         if role in readings_mod.PARTS and ns and v in s.echo_sends:
@@ -3090,7 +3093,7 @@ def echo_outcome(s) -> str:
     sends = sorted(role for role, flags in by_role.items() if sum(flags) * 2 >= len(flags))
     dry = sorted(role for role in by_role if role not in sends)
     volume, ms, feedback = s.echo
-    return f"{volume:.2f}:{ms:.0f}:{feedback:.2f}:{'+'.join(sends) or '-'}:{'+'.join(dry) or '-'}"
+    return f"{volume:.2f}:{ms:.0f}:{feedback:.2f}:{'+'.join(sends) or '-'}:{'+'.join(dry) or '-'}" + (f":{ECHO_OPPOSITE}" if s.echo_opposite else "")
 
 
 def kit_echo(s) -> set:
