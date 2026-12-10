@@ -973,6 +973,11 @@ def score_of(plan: plan_mod.Plan, written: dict, samples: dict, loops: int = 2, 
         return played, played / factor
 
     def put(voice, role, t0, t1, midi, name, sample, j, bar=None, piece=None, letter=None):
+        lag = plan_mod.lag_at(plan, role, j, bar) if role != R.DRUMS else 0.0   # a voice that plays behind the line it follows (a
+        if lag:                                             # double of the tune's, a second lead's echo): written on the line's onsets,
+            t0, t1 = t0 + lag * beat_s, t1 + lag * beat_s   # played its lag later (or sooner)
+            if t0 < 0:
+                return
         idx, addr, c5 = instrument(name, sample)
         pan = pan_of(plan, role, j, letter, bar)            # the token song's own pan for the voice or the kit piece (round 84), at this bar (85)
         send = piece_sends(plan, echo, role, letter)        # the echo word's parts (round 70), a kit piece's own mark (round 82), the upper parts without

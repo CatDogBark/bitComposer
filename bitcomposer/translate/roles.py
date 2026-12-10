@@ -240,6 +240,12 @@ STRETCH_COVER = 0.5                   # and either way the stretch strikes with 
 TUNE_LAYER = 0.5                      # a voice whose stretches double the tune or run parallel with it for this share of its notes or more is
 TUNE_LAYER_OF = (COUNTER, ACCOMP, ARP, HARMONY)   # a layer of the melody, from these parts (the bass stays the song's floor whatever it doubles),
                                       # with SECOND_NOTES pitched notes at least (Good Night's three-note chord voices had become its tune's)
+SHADOW_NEAR = 0.07                    # beats: a second lead's note is with the tune's note this near it (bar by bar: shadow_bars)
+SHADOW_LAGS = tuple(k / 12 for k in range(1, 13))   # the lags a second lead may echo the tune at, either way: twelfths of a beat up to one
+SHADOW_HELD = 0.8                     # the share of a bar's notes (of the busier of the two voices) that must be the tune's for the bar to be
+SHADOW_APART = 2                      # semitones a parallel bar's distance from the tune may vary by (a third is 3 or 4 semitones)
+SHADOW_BARS = 8                       # the bars a voice must play (two notes or more each) to be asked, and
+TUNE_SHADOW = 0.5                     # the share of them that must be the tune's for it to be the tune's second lead
 GENERIC = (0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6)   # semitones within an octave as scale steps, key-free: a second 1 or 2, a third 3 or 4, a fourth
                                       # 5, a fifth 6 or 7, a sixth 8 or 9, a seventh 10 or 11
 
@@ -408,6 +414,87 @@ def voice_relations(by_voice: dict) -> dict:
             rows.append((st["a"], st["b"], st["key"], kind, of, semi, len(st["notes"])))
         out[v] = rows
     return out
+
+
+def _shadow_hits(x: list, y: list, lag: float = 0.0, pitch: bool = True) -> float:
+    """The share of the busier bar's notes at which x has a note of y's, `lag` beats after it (at its pitch, or at any)."""
+    if not x or not y:
+        return 0.0
+    return sum(1 for t, m in x if any(abs(t - lag - u) <= SHADOW_NEAR and (m == v or not pitch) for u, v in y)) / max(len(x), len(y))
+
+
+def shadow_bar(x: list, y: list, earlier: list, prefer: int = 0) -> tuple:
+    """What one bar of a voice is to the tune's bar: (kind, semitones, lag in beats, bars back). x, y: the voice's and
+    the tune's notes in the bar, [(beats from the bar line, midi)]; earlier: the tune's bars before this one, the same
+    way, the nearest last. "double": the tune's notes in place (lag 0) or all a fixed lag off (an echo: the lag that
+    holds the most of them, of SHADOW_LAGS either way); "parallel": the tune's rhythm at a distance that varies by
+    SHADOW_APART semitones at the most (its median the semitones); "again": an earlier bar of the tune's notes, in
+    place or a lag off (bars back: as many as `prefer`, the bar before's, where that bar holds, so a passage kept
+    going reads as one; else the nearest that holds); else "own". SHADOW_HELD of the busier voice's notes must hold
+    each time."""
+    if _shadow_hits(x, y) >= SHADOW_HELD:
+        return "double", 0, 0.0, 0
+    best = max(((_shadow_hits(x, y, s * lag), -lag, s * lag) for lag in SHADOW_LAGS for s in (1, -1)), default=(0.0, 0.0, 0.0))
+    if best[0] >= SHADOW_HELD:
+        return "double", 0, best[2], 0
+    if _shadow_hits(x, y, 0.0, pitch=False) >= SHADOW_HELD:
+        apart = sorted(m - v for t, m in x for u, v in y if abs(t - u) <= SHADOW_NEAR)
+        if len(apart) >= 3 and apart[-1] - apart[0] <= SHADOW_APART and any(apart):
+            return "parallel", apart[len(apart) // 2], 0.0, 0
+        return "own", 0, 0.0, 0
+    backs = list(enumerate(reversed(earlier), start=1))
+    if 0 < prefer <= len(backs):
+        backs.insert(0, backs[prefer - 1])
+    for back, prev in backs:
+        if len(prev) < 2:
+            continue
+        if _shadow_hits(x, prev) >= SHADOW_HELD:
+            return "again", 0, 0.0, back
+        best = max(((_shadow_hits(x, prev, s * lag), -lag, s * lag) for lag in SHADOW_LAGS for s in (1, -1)), default=(0.0, 0.0, 0.0))
+        if best[0] >= SHADOW_HELD:
+            return "again", 0, best[2], back
+    return "own", 0, 0.0, 0
+
+
+def shadow_bars(notes: list, tune: list, bars: list) -> list:
+    """A voice bar by bar against the tune's voice (a second lead: the tune's notes echoed, harmonised, or its earlier
+    bars kept going while it moves on): for each bar of `bars` ((first beat, the beat after)), None where the voice
+    plays under two notes, else shadow_bar's reading. notes, tune: [(beat, midi, ...)], sorted. The stretch reading
+    (stretch_relation) asks a whole run of notes on one sample to be one thing, and counts notes together only within
+    STRETCH_NEAR: Mega Man X's Spark Mandrill has a second lead guitar on the tune's own sample that echoes the tune a
+    third of a beat off for seven bars, keeps that riff for six more under the tune's long notes, and runs a third
+    or a fourth over it for nine, the loudest voice of the song; as one stretch it is its own line, and it was read
+    as accompaniment."""
+    def cut(ns, a, b):
+        return sorted((n[0] - a, round(n[1])) for n in ns if a - STRETCH_NEAR <= n[0] < b - STRETCH_NEAR)
+    theirs = [cut(tune, a, b) for a, b in bars]
+    mine = [cut(notes, a, b) for a, b in bars]
+
+    def run(k: int, back: int) -> int:
+        """The bars from k on that are the tune's bars `back` before them, one after another."""
+        n = 0
+        while k + n < len(bars) and len(mine[k + n]) >= 2 and shadow_bar(mine[k + n], [], theirs[k + n - back:k + n - back + 1])[0] == "again":
+            n += 1
+        return n
+    out = []
+    for k in range(len(bars)):
+        if len(mine[k]) < 2:
+            out.append(None)
+            continue
+        before = out[-1][3] if out and out[-1] is not None and out[-1][0] == "again" else 0
+        row = shadow_bar(mine[k], theirs[k], theirs[:k], before)
+        if row[0] == "again" and row[3] != before:          # a passage kept going: the bars back that hold the longest from here
+            best = max(range(1, k + 1), key=lambda back: (run(k, back), -back))
+            if run(k, best) > run(k, row[3]):
+                row = shadow_bar(mine[k], [], theirs[k - best:k - best + 1])[:3] + (best,)
+        out.append(row)
+    return out
+
+
+def shadow_share(rows: list) -> tuple:
+    """(the bars a voice plays, the share of them that are the tune's) over shadow_bars' rows."""
+    played = [r for r in rows if r is not None]
+    return len(played), (sum(1 for r in played if r[0] != "own") / len(played) if played else 0.0)
 
 
 def _beat_notes(notes, grid) -> list:
@@ -596,4 +683,27 @@ def assign(song, grid, echoed: dict | None = None) -> list[Role]:
             with_tune = sum(len(st["notes"]) for st in stretches_of(mine) if stretch_relation(st, {top: tune})[0] != "own")
             if with_tune >= TUNE_LAYER * len(mine):
                 roles[v] = Role(v, MELODY, of=top, evidence={"with_tune": round(with_tune / len(mine), 2), "was": roles[v].role})
+                continue
+            # a second lead: a voice on the tune's own sample that is the tune's, bar by bar, for half its bars or more (its
+            # notes in place or a lag off, its rhythm in parallel, its earlier bars again: shadow_bars). Asked of a voice on
+            # the tune's sample alone: a part of another sound that strikes with the tune is its backing
+            bars = _bars_in_beats(grid)
+            if not bars or _main_key(mine) != _main_key(tune):
+                continue
+            played, share = shadow_share(shadow_bars(mine, tune, bars))
+            if played >= SHADOW_BARS and share >= TUNE_SHADOW:
+                roles[v] = Role(v, MELODY, of=top, evidence={"shadows": round(share, 2), "was": roles[v].role})
     return sorted(roles.values(), key=lambda r: r.voice)
+
+
+def _main_key(notes: list):
+    """The sample most of a voice's notes ((beat, midi, sample key)) are on."""
+    return Counter(n[2] for n in notes).most_common(1)[0][0] if notes else None
+
+
+def _bars_in_beats(grid) -> list:
+    """The grid's bars as (first beat, the beat after), in beats from its first beat; [] without a grid."""
+    if not grid or len(grid.bar_times) < 2:
+        return []
+    lines = [grid.beats(t) for t in grid.bar_times]
+    return list(zip(lines, lines[1:])) + [(lines[-1], lines[-1] + (lines[-1] - lines[-2]))]
