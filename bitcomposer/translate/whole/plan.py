@@ -411,6 +411,8 @@ class Plan:
     struck_places: dict = field(default_factory=dict)   # a chord part -> {a voice beside its line: (its median note length in beats, {the form's
                                       # letter: the places it strikes at in its usual bar there, in twelfths of a beat; [] where it rests})}
                                       # (round 159: the balance token's `struck=` word, struck_places_of), only where the form is the token song's
+    layer_lags: dict = field(default_factory=dict)      # a layered part -> each voice beyond the line's lag behind it in beats (the token's
+                                                        # layers field's eleventh sub-field: a double of the tune's; render.score_of plays it)
     layer_struck: dict = field(default_factory=dict)    # a layered part -> each voice beyond the line's struck facts where it is struck with
                                                       # another (round 108: the seventh sub-field, struck_values_of), or None
     layer_stretches: dict = field(default_factory=dict)  # a layered part -> each voice beyond the line's instrument by stretch (the sixth field's sixth
@@ -1885,6 +1887,14 @@ def stretched_notes(v: int, own: list, spans: list, written: dict, scale: set, m
     out = []
     for kind, target, semi, a, b in spans:
         lo, hi = a * meter, b * meter
+        if isinstance(kind, tuple) and kind[0] == "again" and target in written:   # an earlier bar of the part's line again (a second
+            back = kind[1] * meter                          # lead keeping the tune's riff while the tune moves on): that bar's notes, here
+            line = [(n[0] + back, n[1] + back, *n[2:]) for n in written[target].notes
+                    if (len(n) < 4 or n[3] == 0) and lo - back - NEAR <= n[0] < hi - back - NEAR]
+            if line:
+                out += diatonic(line, semi, scale, v)
+                log.append(f"voice {v + 1} the {target}'s line of {kind[1]} bars before again at {semi:+d} in bars {a + 1}-{b}: {len(line)} notes")
+            continue
         if kind in ("double", "parallel") and target in written:   # a stretch struck with a part's line (round 178) is written in place, as
             line = [n for n in written[target].notes if (len(n) < 4 or n[3] == 0) and lo - NEAR <= n[0] < hi - NEAR]   # one struck with its own line is
             if line:
@@ -1939,6 +1949,24 @@ def stretch_bars(stretches: list, bars: int, fit: bool = False) -> list:
         if at >= bars:
             break
     return out
+
+
+def lag_at(plan: "Plan", role: str, voice: int, bar: int | None) -> float:
+    """The beats a voice beside a line plays behind the line it follows, at a bar: its relation word's lag for the
+    stretch the bar is in (token.relation_lags: a second lead's echo), else the voice's own (plan.layer_lags: a double
+    of the tune's), else 0. The notes are written on the line's onsets and played the lag later (render.score_of)."""
+    if voice <= 0:
+        return 0.0
+    word = (plan.layer_relations.get(role) or [None] * voice)[voice - 1] if voice <= len(plan.layer_relations.get(role) or []) else None
+    if word and "~" in word and bar is not None:
+        lags = token_mod.relation_lags(word)
+        for i, a, b in stretch_bars([(None, None, n) for _, _, _, n in relation_stretches(word)], plan.bars):
+            if a <= bar < b:
+                if lags[i]:
+                    return lags[i]
+                break
+    lags = plan.layer_lags.get(role) or []
+    return lags[voice - 1] if voice <= len(lags) else 0.0
 
 
 def stretch_at(plan: "Plan", role: str, bar: int, voice: int = 0) -> int | None:
@@ -2379,7 +2407,7 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
     (band, counts, layout, shares, token_beat, token_class, token_continuity, token_downbeat, token_echo, token_feel, token_first, token_follows, token_form,
      token_gap_shares, token_habits, token_holds, token_keeps, token_key, token_kinds, token_kit, token_kit_channels, token_kit_classes, token_kit_degrees,
      token_kit_echo, token_kit_holds, token_kit_levels, token_kit_onsets, token_kit_pans, token_kit_pitches, token_kit_rates, token_kit_seconds, token_kit_tuned,
-     token_layer_onsets, token_layer_ranges, token_layer_relations, token_layer_samples, token_layer_shares, token_layer_stretches, token_layer_struck,
+     token_layer_lags, token_layer_onsets, token_layer_ranges, token_layer_relations, token_layer_samples, token_layer_shares, token_layer_stretches, token_layer_struck,
      token_layer_words, token_layers, token_lengths, token_levels, token_line_company, token_loop, token_loops, token_loud, token_motions, token_onsets, token_pans,
      token_periods, token_places, token_profiles, token_pulse, token_quals, token_rides, token_rubs, token_sample_ranges, token_samples, token_section_levels,
      token_shapes, token_shortest, token_song, token_spans, token_steps, token_stretches, token_struck_places, token_tempo, token_together, token_tone_tiers,
@@ -2388,7 +2416,7 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
         tok.token_first, tok.token_follows, tok.token_form, tok.token_gap_shares, tok.token_habits, tok.token_holds, tok.token_keeps, tok.token_key,
         tok.token_kinds, tok.token_kit, tok.token_kit_channels, tok.token_kit_classes, tok.token_kit_degrees, tok.token_kit_echo, tok.token_kit_holds,
         tok.token_kit_levels, tok.token_kit_onsets, tok.token_kit_pans, tok.token_kit_pitches, tok.token_kit_rates, tok.token_kit_seconds, tok.token_kit_tuned,
-        tok.token_layer_onsets, tok.token_layer_ranges, tok.token_layer_relations, tok.token_layer_samples, tok.token_layer_shares, tok.token_layer_stretches,
+        tok.token_layer_lags, tok.token_layer_onsets, tok.token_layer_ranges, tok.token_layer_relations, tok.token_layer_samples, tok.token_layer_shares, tok.token_layer_stretches,
         tok.token_layer_struck, tok.token_layer_words, tok.token_layers, tok.token_lengths, tok.token_levels, tok.token_line_company, tok.token_loop,
         tok.token_loops, tok.token_loud, tok.token_motions, tok.token_onsets, tok.token_pans, tok.token_periods, tok.token_places, tok.token_profiles,
         tok.token_pulse, tok.token_quals, tok.token_rides, tok.token_rubs, tok.token_sample_ranges, tok.token_samples, tok.token_section_levels, tok.token_shapes,
@@ -2798,7 +2826,7 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
     return Plan(seed, game, title or f"Whole {seed}", tonic, mode, bpm, parts, loop_bar, names, chords, band, weights, textures, plays,
                 registers, sounds, habits, extras, voices, log, feel=feel, levels=levels, layer_levels=layer_levels, gap_sounds=gap_sounds, token_gap_shares=token_gap_shares, locks=locks,
                 level_from=level_from, voice_levels=voice_levels, layer_from=layer_from, kinds=token_kinds, token_samples=token_samples, token_habits=token_habits, layer_samples=token_layer_samples, layer_shares=token_layer_shares, section_levels=section_levels, section_onsets=section_onsets, kit_bounds=kit_bounds, section_densities=section_densities, section_fills=section_fills,
-                form_own=own_form, top_level=top_level, loudness=token_loud, pans=token_pans, sample_ranges=token_sample_ranges, layer_ranges=token_layer_ranges, layer_relations=token_layer_relations, stretches=token_stretches, layer_stretches=token_layer_stretches, layer_struck=token_layer_struck, struck_places=token_struck_places if own_form else {}, line_turns=token_turns, line_turn_moves=token_turn_moves, line_pulse=token_pulse, voice_rubs=token_rubs, voice_keeps=token_keeps, chord_follows=token_follows, layer_onsets=voices_onsets(token_layer_onsets, own_form), voice_places=voices_onsets(token_voice_places, own_form), tone_profiles=token_profiles, step_profiles=token_steps, chord_shapes=token_shapes, form_letters=token_form, loops=loops, bass_continuity=token_continuity, bass_downbeat=token_downbeat, first_beats=token_first, tune_shortest=token_shortest, tune_lengths=token_lengths, tones_kept=token_tones, together=token_together, tune_together=token_tune_together, beat=token_beat, tune_places=token_places, with_kit=token_with_kit, token_feel=token_feel, token_song=token_song)
+                form_own=own_form, layer_lags=token_layer_lags, top_level=top_level, loudness=token_loud, pans=token_pans, sample_ranges=token_sample_ranges, layer_ranges=token_layer_ranges, layer_relations=token_layer_relations, stretches=token_stretches, layer_stretches=token_layer_stretches, layer_struck=token_layer_struck, struck_places=token_struck_places if own_form else {}, line_turns=token_turns, line_turn_moves=token_turn_moves, line_pulse=token_pulse, voice_rubs=token_rubs, voice_keeps=token_keeps, chord_follows=token_follows, layer_onsets=voices_onsets(token_layer_onsets, own_form), voice_places=voices_onsets(token_voice_places, own_form), tone_profiles=token_profiles, step_profiles=token_steps, chord_shapes=token_shapes, form_letters=token_form, loops=loops, bass_continuity=token_continuity, bass_downbeat=token_downbeat, first_beats=token_first, tune_shortest=token_shortest, tune_lengths=token_lengths, tones_kept=token_tones, together=token_together, tune_together=token_tune_together, beat=token_beat, tune_places=token_places, with_kit=token_with_kit, token_feel=token_feel, token_song=token_song)
 
 
 def _plan_speeds(models: dict, p: Plan, rng: random.Random) -> None:

@@ -115,6 +115,20 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   pitch, a step, a leap); the bass's token carries the field too and the
   bass writer does not read it yet (FFVI's basses and the written ones
   leap alike, 0.41 and 0.37 of their moves on Battle Theme's token).
+- **A second lead plays the tune's notes or rests.** A voice that is
+  the tune's own notes again (in place, a lag off, in parallel, or the
+  tune's earlier bars) is read as the tune's and written from the
+  tune's line, bar by bar as its song has it (since 2026-12-10:
+  `roles.shadow_bars`, `arrangement.shadow_word`). In a bar the game's
+  voice plays a line of its own, the written one rests: a voice beside
+  the tune has no writer of its own. It is asked of a voice on the
+  tune's own sample alone, so a lead doubled on another instrument is
+  still read as backing; a lag is said in twelfths of a beat up to one
+  beat; a bar is the tune's where four notes in five are, so a bar
+  half echo and half harmony is the voice's own. And where the reader
+  takes the wrong voice for the tune (Mega Man X's Flame Mammoth: the
+  rhythm guitar's riff, with the three lead guitars read as the
+  counter) the second leads are that voice's, not the lead's.
 - **A voice beside a line follows its word whole.** Since round 90 the
   balance token says what a voice beyond a line does beside which part,
   stretch by stretch (a double, parallel at an interval, or its own line),
