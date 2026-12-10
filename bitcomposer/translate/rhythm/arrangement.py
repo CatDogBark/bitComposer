@@ -1414,8 +1414,9 @@ def stretch_word(s, notes, sep: str = "@") -> str:
     `sep`, the range the voice plays it over there (the ambitus of the stretch's own sample's notes, part_register's grain;
     since round 104 a blip folded in from another sample does not widen it: Battle Theme's lead stretch had read 40-80
     from one synth note at 42 before bar 1 where the lead plays 64-79, and the written tune sat an octave under the lead)
-    and its bars from the song's first bar as the pan word counts them, the last stretch open
-    (`s77ca10e2568@52-64x6>sf89f5aedfd@60-80`); "" for a voice on one instrument or under roles.SECOND_NOTES notes."""
+    and its bars from the song's first bar as the pan word counts them, the last stretch's to the song's end
+    (`s77ca10e2568@52-64x6>sf89f5aedfd@60-80x22`; the last had been left open, and the word did not say how long its
+    song is); "" for a voice on one instrument or under roles.SECOND_NOTES notes."""
     pitched = sorted((n[0], n[2], n[3]) for n in notes if isinstance(n[3], str) and n[3] and n[2] is not None and not math.isnan(n[2]))
     if len(pitched) < R.SECOND_NOTES:
         return ""
@@ -1436,7 +1437,9 @@ def stretch_word(s, notes, sep: str = "@") -> str:
     parts, prev = [], -1
     for i, (sid, reg, end) in enumerate(runs):
         word = sid + (f"{sep}{reg[0]}-{reg[1]}" if reg else "")
-        parts.append(word if i == len(runs) - 1 else f"{word}x{max(1, end - prev)}")
+        if i == len(runs) - 1:                              # the last stretch runs to the song's end; its bars are said too, so that
+            end = max(end, len(s.bars) - 1)                 # the word holds the song's length (whole.stretch_bars lays the stretches
+        parts.append(f"{word}x{max(1, end - prev)}")        # on a song of another length in proportion)
         prev = max(prev, end)
     return ">".join(parts)
 

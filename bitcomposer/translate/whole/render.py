@@ -525,7 +525,7 @@ def samples_for(plan: plan_mod.Plan, pack: dict, own: set, pack_name: str, rng: 
             plan.bounds[role] = bound_of(played, register)
         stretches = plan.stretches.get(role)                # the line's instrument by stretch (round 91): each stretch's sample where the pack
         if stretches and register:                          # holds it, bound to the range the token song played it over; the line written over
-            spans = plan_mod.stretch_bars(stretches, plan.bars)   # the union of those ranges and folded into each in its bars (plan.fold_line)
+            spans = plan_mod.stretch_bars(stretches, plan.bars, fit=not plan.form_own)   # the union of those ranges and folded into each in its bars (plan.fold_line)
             x = plan.extras.setdefault(role, {})
             x["stretch_spans"], x["stretch_bounds"], x["stretch_samples"] = spans, {}, {}
             for i, a, b in spans:
@@ -581,7 +581,7 @@ def samples_for(plan: plan_mod.Plan, pack: dict, own: set, pack_name: str, rng: 
         for v, sts in enumerate(plan.layer_stretches.get(role) or [], start=1):   # a voice beside the line's instrument by stretch (round 92)
             if not sts or v >= plan.voices.get(role, 1):
                 continue
-            spans = plan_mod.stretch_bars(sts, plan.bars)
+            spans = plan_mod.stretch_bars(sts, plan.bars, fit=not plan.form_own)
             x = plan.extras.setdefault(role, {})
             x.setdefault("voice_stretch_spans", {})[v] = spans
             x.setdefault("voice_stretch_samples", {})[v] = {}
