@@ -6204,6 +6204,18 @@ class NewTablesTests(unittest.TestCase):
             self.assertEqual({n.echo for n in mine}, {whole.sends_to_echo(song["echo"], role)}, role)
             self.assertEqual({n.echo_volume for n in mine if n.echo}, {(song["echo"]["wet"],) * 2} if any(n.echo for n in mine) else set(), role)
         self.assertTrue(checked, first)                         # the sends and the dry parts were checked on a part or more
+        self.assertFalse(echo["opposite"])
+        # a word whose song's echo volume has opposite signs on its two sides: the written notes send to the same echo
+        wide = tables.Table(("part",), "echo", votes=tables.SHARES).fit([unit("0.56:48:0.53:bass+melody:accompaniment+drums:opposite", i) for i in range(3)])
+        p = whole.plan({}, 1, "g")
+        got = whole.echo_word({"echo": wide}, p, random.Random("whole:1:echo"))
+        self.assertTrue(got["opposite"])
+        self.assertEqual((got["wet"], got["sends"], got["dry"]), (0.56, ["bass", "melody"], ["accompaniment", "drums"]))
+        self.assertTrue(any(line.endswith("its two sides opposite, as the game's") for line in p.log), p.log)
+        song = whole.compose(models, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False, echo=got)   # (the song's own token's echo set aside)
+        sent = {n.echo_volume for n in song["score"].notes if n.echo}
+        self.assertEqual(sent, {(-0.56, 0.56)})
+        self.assertEqual({n.echo_volume for n in song["score"].notes if not n.echo}, {(0.0, 0.0)})
         dry = whole.compose({"echo": t}, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False, echo=None)
         self.assertIsNone(dry["echo"])
         habit = whole.compose({}, PACKS["ffvi"], set(), "ffvi", 1, "g", max_bars=16, read=False)   # no word: the sound set's habits

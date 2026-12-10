@@ -654,7 +654,9 @@ def echo_of(habits: dict, bpm: float, rng: random.Random) -> dict | None:
 def echo_word(models: dict | None, plan: plan_mod.Plan, rng: random.Random) -> dict | None:
     """The song's echo as the `echo` word gives it (round 70), drawn once on `rng` (compose: the song's own echo stream):
     {"delay": "80 ms", "seconds", "wet": the volume of full, "feedback", "sends": the parts that send, "dry": the parts
-    that stay dry, "word": the outcome}, or None for a dry song (no part sends, or the volume is nothing). The delay is
+    that stay dry, "word": the outcome, "opposite": whether the word's song's echo volume has opposite signs on its two
+    sides (the notes then send to an echo of -wet on the left and +wet on the right, the wide echo the converter plays
+    as surround for a voice near the middle)}, or None for a dry song (no part sends, or the volume is nothing). The delay is
     the SNES chip's EDL step nearest the counted ms (ECHO_STEP, 1 to 15). None where the pack has no such word (echo_of, the
     sound set's habits, then stands)."""
     from ...score import ECHO_STEP
@@ -674,10 +676,12 @@ def echo_word(models: dict | None, plan: plan_mod.Plan, rng: random.Random) -> d
     if volume <= 0 or not (sends or marks):
         plan.log.append(f"echo ({source}): dry; the game's song sent nothing" + (f" (sends {'+'.join(sorted(sends))} at {volume:.2f})" if sends else ""))
         return None
+    opposite = len(fields) > 5 and fields[5] == rhythm.ECHO_OPPOSITE   # the game's echo volume of opposite signs on its two sides
     plan.log.append(f"echo ({source}): volume {volume:.2f} of full, {steps * ECHO_STEP * 1000:.0f} ms, feedback {feedback:.2f}; sends "
-                    + ("+".join(sends) or "-") + (f"; dry {'+'.join(dry)}" if dry else "") + (f"; kit pieces to echo {''.join(marks)}" if marks else "; kit pieces dry" if marks is not None else ""))
+                    + ("+".join(sends) or "-") + (f"; dry {'+'.join(dry)}" if dry else "") + (f"; kit pieces to echo {''.join(marks)}" if marks else "; kit pieces dry" if marks is not None else "")
+                    + ("; its two sides opposite, as the game's" if opposite else ""))
     return {"delay": f"{steps * ECHO_STEP * 1000:.0f} ms", "seconds": steps * ECHO_STEP, "wet": volume, "feedback": feedback,
-            "sends": sends, "dry": dry, "word": outcome}
+            "sends": sends, "dry": dry, "word": outcome, "opposite": opposite}
 
 
 def sends_to_echo(echo: dict | None, role: str) -> bool:
@@ -932,6 +936,7 @@ def score_of(plan: plan_mod.Plan, written: dict, samples: dict, loops: int = 2, 
             instruments[key] = (idx, addr, sample.c5_speed)
         return instruments[key]
     steps_s, wet, feedback = (echo["seconds"], echo["wet"], echo["feedback"]) if echo else (0.0, 0.0, 0.0)
+    sides = (-wet, wet) if echo and echo.get("opposite") else (wet, wet)   # the echo volume, left and right
     notes = []
 
     loud_of, strike_of, drum_loud_of, capped = {}, {}, {}, Counter()   # a sample's own loudness (round 56): a note plays at its level over it
@@ -978,7 +983,7 @@ def score_of(plan: plan_mod.Plan, written: dict, samples: dict, loops: int = 2, 
         if role != R.DRUMS and midi - score_mod.pitch_ceiling(c5) > plan_mod.CEILING_SLACK:   # over what the SNES chip can play of the sample (round 119):
             over.setdefault((role, j, name), [0, score_mod.pitch_ceiling(c5)])[0] += 1   # the register's top sounds, whatever the note's pitch class
         notes.append(notes_mod.Note(voice, t0, idx, score_mod._pitch(c5, midi), score_mod._sides(played, pan), adsr, gain,
-                                    send, False, brr=addr, echo_delay=steps_s, echo_volume=(wet, wet) if send else (0.0, 0.0),
+                                    send, False, brr=addr, echo_delay=steps_s, echo_volume=sides if send else (0.0, 0.0),
                                     echo_feedback=feedback, echo_filter=score_mod.ECHO_FILTER, echo_writes=True, end=min(t1, seconds)))
     offsets = [0.0] + [form_beats - loop_start + j * loop_beats for j in range(max(0, loops - 1))]
     if tail:

@@ -191,6 +191,7 @@ class Song:
                                       # readings' feature render/loudness_dbfs, round 59); None where it was not measured
     echo: tuple | None = None                        # the song's echo as the SNES chip had it (round 70; the readings' features of source "echo",
                                       # reading.echo_of_notes): (volume of full, delay in ms, feedback); None where never read
+    echo_opposite: bool = False                      # the echo volume's two sides of opposite signs (the wide echo; reading.echo_of_notes)
     echo_sends: dict = field(default_factory=dict)   # voice -> the share of its notes that send to the echo
     echo_sample_sends: dict = field(default_factory=dict)   # sample key -> the share of its notes that send (round 82: the SNES chip toggles echo note by note)
     beat: int = 1                                    # 2 for a song counted in double time (round 131, double_time): its bars are half the reading's
@@ -460,6 +461,7 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
         echo = dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'echo'", (sid,)).fetchall())   # the SNES chip's echo
         if all(k in echo for k in ("volume", "delay_ms", "feedback")):                                                      # (round 70)
             song.echo = (float(echo["volume"]), float(echo["delay_ms"]), float(echo["feedback"]))
+            song.echo_opposite = float(echo.get("opposite", 0.0)) >= 0.5
             song.echo_sends = {int(k[6:]): float(v) for k, v in echo.items() if k.startswith("voice_")}
             song.echo_sample_sends = {k[7:]: float(v) for k, v in echo.items() if k.startswith("sample_")}   # by the sample's key
         song.vibrato = vibrato_of_features(dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'vibrato'", (sid,)).fetchall()))

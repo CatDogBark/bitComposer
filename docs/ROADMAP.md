@@ -366,7 +366,12 @@ These change how every note sounds, not what notes are played.
   and the echo in phase. When a pack is imported from a game that uses
   them (Seiken Densetsu 3's master is inverted), count them: a voice's
   surround as a mark on its pan in the balance token, the echo's two
-  sides in the echo word, and the writer plays them as read.
+  sides in the echo word, and the writer plays them as read. The first
+  of these is in: an echo whose two sides have opposite signs is kept
+  in the echo word and written as read (2026-12-09; every song of Mega
+  Man X, 45 of Dragon Quest V's 50). An inverted voice or master, and
+  an echo louder on one side (Axelay's, Contra III's), are still to
+  count.
 
 ## Arrangement
 
