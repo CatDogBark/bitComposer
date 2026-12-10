@@ -622,6 +622,19 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   doubles the tune through a part is its own there); and the double is
   of the bars the bass plays, so where the texture rests the bass the
   line keeps its own notes.
+- **A return is its statement again unless it is plainly not.** The form
+  reader goes by what the bars hold together, so a backing that keeps
+  looping reads as one part whatever joins it, and a return is written
+  at its statement's length with its statement's texture. Since
+  2026-12-10 a return twice as long as its statement or more (or half
+  as long or less) with another band sounding in most of its bars is
+  counted as a part of its own (`readings.parts_of_their_own`: Boomer
+  Kuwanger's thirty bars of tune over its four-bar vamp, read as the
+  vamp again, were written as the vamp with no tune). A return of its
+  statement's length that a part joins or leaves is still its
+  statement again: written note for note with the statement's band,
+  where the game adds a line the second time round. The two is a
+  margin, not a counted word.
 - **A part's bars in a part of the form are one span, and a returning
   part is its first statement.** Since round 124 the parts that sound in
   each part of the form are the token song's, each from the bar it

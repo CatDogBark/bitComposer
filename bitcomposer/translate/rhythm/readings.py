@@ -468,8 +468,56 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
         if any(n > MISREAD * pitched[role] for role, n in under.items()):   # a part's pitch misread: the song is not counted
             out[BELOW_RANGE] += 1
             continue
+        song.parts = parts_of_their_own(song)
         songs.append(song)
     return songs, dict(out)
+
+
+RETURN_FAR = 2                        # a return this many times as long as its statement, or its statement as long as it, is not
+                                      # the statement again where another band plays it (parts_of_their_own)
+
+
+def parts_of_their_own(song: Song) -> list:
+    """The form's parts, with a return that is not its statement again made a part of its own: a part read as an
+    earlier one again (its `of`) that is RETURN_FAR times as long as that part or as short, and whose band (the parts
+    sounding in most of its bars, as part_texture_units counts a part's texture) is another, takes the next letter the
+    form has not used and is no return; a later part read as the same return, as long and with that band, returns to
+    it. The form reader goes by what the bars hold together, and a backing that keeps looping reads as the same part
+    whatever joins it: Mega Man X's Boomer Kuwanger is two bars, a four-bar vamp twice with no tune, and thirty bars of
+    the tune over that vamp, read A2 B4 B4 B30. A return is written at its statement's length with its statement's
+    texture, and a repeat's bars are left out of the bar tables, so the song was written as the vamp six times with
+    no tune and its thirty bars of tune were counted nowhere. A return of its statement's length, or with its
+    statement's band, stays a return."""
+    parts = [tuple(p) for p in song.parts or ()]
+    if len(parts) < 2 or any(len(p) != 4 for p in parts):
+        return list(song.parts or ())
+    from .arrangement import sounding_bars                   # (arrangement reads this module)
+    plays = {role: sounding_bars(song, role) for role in song.notes}
+    index = {num: k for k, num in enumerate(song.numbers or range(len(song.bars)))}
+
+    def band(bar: int, n: int):
+        ks = [index[num] for num in range(bar, bar + n) if num in index]
+        return Counter(frozenset(role for role, bars in plays.items() if k in bars) for k in ks).most_common(1)[0][0] if ks else None
+
+    used = {p[3] for p in parts if isinstance(p[3], str)}
+    spare = [c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if c not in used]
+    own, out = {}, []
+    for i, (bar, n, of, label) in enumerate(parts):
+        first = parts[of] if isinstance(of, int) and 0 <= of < i else None
+        if first is None or not isinstance(label, str) or not (n >= RETURN_FAR * first[1] or first[1] >= RETURN_FAR * n):
+            out.append((bar, n, of, label))
+            continue
+        mine, theirs = band(bar, n), band(first[0], first[1])
+        if mine is None or theirs is None or mine == theirs:
+            out.append((bar, n, of, label))
+        elif (label, n, mine) in own:                       # the same return again
+            out.append((bar, n) + own[(label, n, mine)])
+        elif spare:
+            own[(label, n, mine)] = (i, spare[0])
+            out.append((bar, n, None, spare.pop(0)))
+        else:
+            out.append((bar, n, of, label))
+    return out
 
 
 PAN_BIN = 0.05                        # a pan, the right side's share, kept to twentieths (rounds 84 and 85)
