@@ -14,12 +14,13 @@ from array import array
 from pathlib import Path
 
 SCHEMA = 5                           # 2: songs.loose; 3: songs.loop_*, form; 4: form.level; 5: samples.piece
-VERSION = "15"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
+VERSION = "16"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
                                      # 11: round 82's echo send a sample; 12: round 83's melodic kit pieces as voices; 13: round 89's second
                                      # instruments as voices, and the pad on a drum-named sample no kit; 14: round 90, a voice doubling
                                      # the tune or parallel with it for half its notes, stretch by stretch, is the melody's; 15: the readers
                                      # as 2.3.0 has them. 14 stood from 2026-11-07 while rounds 102, 105, 107, 175 and 179 and the
-                                     # translator's edges changed what is read, so a "14" may be any of them). It moves whenever a
+                                     # translator's edges changed what is read, so a "14" may be any of them; 16: a loose beat's steps
+                                     # as fine as its onsets, beat._steps). It moves whenever a
                                      # reader's change can alter a reading: tests/test_reader_lock.py holds the readers' files to it.
 
 TABLES = """
