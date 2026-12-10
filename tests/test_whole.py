@@ -4116,7 +4116,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4070)
+        self.assertEqual(len(answers), 4170)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)

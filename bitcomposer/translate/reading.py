@@ -57,6 +57,12 @@ VIBRATO_CLASSES = ((0.3, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, float("inf")))
 BEND_STEP = 0.9                       # semitones from the pitch held before: most of a semitone (a vibrato's swing is a tenth of one)
 BEND_HOLD = 0.040                     # seconds the new pitch must sound before the next write: a slide's steps come every 16 ms
 BEND_TAIL = 0.040                     # seconds: a write in the note's last this-many is the driver setting the next note's pitch
+# A bend INTO a note lands early in it; a move that lands later is another note played on the same key-on (a slur), which
+# is no bend and is read as nothing yet. Final Fantasy VI's tunes and counters hold 468 first moves upward: 227 land 0.5
+# to 0.7 of the way through the note (two notes of equal length on one key-on, 0.15 to 0.5 s in), 233 in its first 0.4,
+# none between; Mega Man X's 233 land in the first 0.4 of the note in 218 and within 0.15 s of key-on in 224.
+BEND_EARLY = 0.45                     # of the note's length: a bend lands in the note's first this-much
+BEND_SOON = 0.2                       # seconds from key-on: and within this (a slurred line's first move comes 0.37 s in on Shadow)
 # A HALF-WRITTEN pitch (round 179): the SNES chip's pitch is two registers, the low byte and the high, written one after the
 # other, and the decoder notes the pitch after each write. Where a pitch crosses a high-byte boundary the register holds, between
 # the two writes, the new low byte under the old high byte: a value as much as a semitone off that lasts under a tenth of a
@@ -184,27 +190,31 @@ def note_bends(note) -> list:
 
 def bends_of_notes(notes) -> dict:
     """Each voice's bends that hold (note_bends), from the decoded notes: {"voice_N_notes": the notes read (pitched and
-    ended), "voice_N_up": how many of them are bent up and held (their first held bend upward: a bend and its release
-    back down is a bend up), "voice_N_down": how many bent down first, "voice_N_moves": the held bends in all (a note
-    bent and released holds two), and where any is bent up, "voice_N_size": the median semitones of those first upward
-    bends and "voice_N_when": the median seconds from key-on to them}; a voice with no note read has no entries. The
-    count is the note's, by its first bend, since a performance keys a note on under its written pitch and bends it up
+    ended), "voice_N_up": how many of them are bent up and held (their first held bend upward and early in the note, in
+    its first BEND_EARLY and within BEND_SOON seconds of key-on: a bend and its release back down is a bend up),
+    "voice_N_down": how many bent down first, as early, "voice_N_late": how many whose first held move lands later than
+    that (another note on the same key-on, a slur: no bend, counted so the reading says how many there are),
+    "voice_N_moves": the held moves in all (a note bent and released holds two), and where any is bent up,
+    "voice_N_size": the median semitones of those first upward bends and "voice_N_when": the median seconds from key-on
+    to them}; a voice with no note read has no entries. The count is the note's, by its first bend, since a performance keys a note on under its written pitch and bends it up
     to it. Across 39 games 2% of the tune's notes are bent up or down and held (Contra III 13.7%, EarthBound 10.8%);
-    Spark Mandrill's voice 2 bends 19 of its 346 notes up and holds them, voice 7 36 of 382 (and 2 down), a whole step
-    94 and 76 ms in at the median. Bent-up notes are local high points 2 to 3 times as often as plain notes and longer
+    Spark Mandrill's voice 2 bends 17 of its 346 notes up and holds them, voice 7 32 of 382 (and 2 down), a whole step
+    90 and 70 ms in at the median. Bent-up notes are local high points 2 to 3 times as often as plain notes and longer
     (a median 250 to 460 ms against 100 to 200); the bend comes 14 to 233 ms into the note by the game."""
     counts, sizes, whens = {}, {}, {}
     for n in notes:
         if n.end is None or getattr(n, "noise", False) or n.pitch <= 0:
             continue
-        c = counts.setdefault(n.voice, {"notes": 0, "up": 0, "down": 0, "moves": 0})
+        c = counts.setdefault(n.voice, {"notes": 0, "up": 0, "down": 0, "late": 0, "moves": 0})
         c["notes"] += 1
         moves = note_bends(n)
         if not moves:
             continue
         c["moves"] += len(moves)
         semitones, when = moves[0]
-        if semitones > 0:
+        if when > BEND_SOON or when > BEND_EARLY * (n.end - n.start):
+            c["late"] += 1
+        elif semitones > 0:
             c["up"] += 1
             sizes.setdefault(n.voice, []).append(semitones)
             whens.setdefault(n.voice, []).append(when)

@@ -203,7 +203,7 @@ class Song:
                                       # "vibrato", reading.vibrato_of_notes): {"held": [by length class], "vib": [by class], "depth",
                                       # "rate", "onset" (the last three where it carries any)}; empty where never read
     bends: dict = field(default_factory=dict)        # voice -> its notes bent to another pitch that holds (the readings' features of source
-                                      # "bends", reading.bends_of_notes): {"notes", "up", "down", "moves", and "size", "when" where
+                                      # "bends", reading.bends_of_notes): {"notes", "up", "down", "late", "moves", and "size", "when" where
                                       # it bends any note up}; empty where never read (a reading made before they were)
 
 
@@ -615,12 +615,12 @@ def vibrato_of_features(rows: dict) -> dict:
     return out
 
 
-BEND_COUNTS = ("notes", "up", "down", "moves")   # a voice's held bends, counted (reading.bends_of_notes's names)
+BEND_COUNTS = ("notes", "up", "down", "late", "moves")   # a voice's held bends, counted (reading.bends_of_notes's names; "late": slurs, no bends)
 BEND_SHAPE = ("size", "when")                     # and the median size and time in of its upward ones, where it has any
 
 
 def bends_of_features(rows: dict) -> dict:
-    """The readings' held-bend features (reading.bends_of_notes's names) as {voice: {"notes", "up", "down", "moves", and
+    """The readings' held-bend features (reading.bends_of_notes's names) as {voice: {"notes", "up", "down", "late", "moves", and
     "size", "when" where the voice bends any note up}}; empty for a song never read for them, which the counts take as
     no answer, not as a song that bends nothing (bend_units)."""
     out = {}

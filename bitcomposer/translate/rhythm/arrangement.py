@@ -3228,7 +3228,7 @@ VIBRATO_SHARE_BIN = 0.1              # a class's share of held notes, in tenths
 
 def vibrato_units(songs) -> list:
     """Each pitched part of each song whose vibrato the readings hold (Song.vibrato, round 72) as a unit: its outcome
-    the share of the part's held notes that carry vibrato in each length class (VIBRATO_CLASSES: 0.35-0.5 s, 0.5-1,
+    the share of the part's held notes that carry vibrato in each length class (VIBRATO_CLASSES: 0.3-0.5 s, 0.5-1,
     1-2, 2 and over; in tenths, "-" for a class the song held no note in), then the depth in cents either side, the
     rate in Hz and the onset in seconds from key-on ("0.0/0.1/0.3/0.3:30:5.5:0.5"; "0.0/0.0/-/-:0:0:0" for a part
     with no vibrato at all); its value the part. One unit a part a song, so the shares and the shape ride together;
@@ -3289,8 +3289,9 @@ def bend_units(songs) -> list:
     that bends the most notes up, as the vibrato word's shape is its busiest voice's. Upward bends only: a note bent down
     and held is read and kept (bends_of_notes's "down") and is no part of the word, which the performance plays as a
     note keyed under its written pitch and bent up to it. A song never read for bends (a reading made before they were)
-    has no unit, not a unit of no bends. Mega Man X's Spark Mandrill bends 19 of its tune's 346 notes up a whole step,
-    94 ms in at the median ("0.05:2:0.10"); before this word a bend was counted nowhere and a written song had none."""
+    has no unit, not a unit of no bends. Mega Man X's Spark Mandrill bends 49 of its two lead guitars' 728 notes up a
+    whole step, 70 to 90 ms in at the median ("0.07:2:0.08"); before this word a bend was counted nowhere and a written
+    song had none."""
     out = []
     for s in songs:
         if not getattr(s, "bends", None):

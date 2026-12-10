@@ -1062,7 +1062,9 @@ class BalanceLevelTests(unittest.TestCase):
         (reading.note_bends): the write must move BEND_STEP semitones or more from the pitch held before it, come before
         the note's last 40 ms and hold 40 ms or more before the next write or the note's end. The driver's write of the
         next note's pitch as a note ends, a vibrato and a bend that does not hold are none. Each voice's notes are
-        counted by their first held bend, up or down (bends_of_notes), with the median size and time in of the upward
+        counted by their first held bend, up or down (bends_of_notes), where it lands early in the note (its first
+        BEND_EARLY and within BEND_SOON seconds: a move that lands later is another note on the same key-on, counted
+        "late" and no bend), with the median size and time in of the upward
         ones, and kept with the readings as features of source "bends" (store.keep_bends), read back for the counts
         (readings.bends_of_features)."""
         import math
@@ -1090,14 +1092,16 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertEqual(moves(note(0, 0.0, 0.4, [(0.1, 2.0)], end=False)), [])
         notes = [note(0, 0.0, 0.5, [(0.1, 2.0), (0.495, 3.0)]), note(0, 1.0, 0.5, [(0.12, 1.0), (0.3, 0.0)]),   # the tune: two up (one
                  note(0, 2.0, 0.3, [(0.08, -2.0)]), note(0, 3.0, 0.2, [(0.198, 4.0)]), note(0, 4.0, 1.0, wobble),   # released), one down
-                 note(1, 0.0, 0.5, [(0.497, 2.0)]), note(1, 1.0, 0.5), note(2, 0.0, 0.1, noise=True)]           # the counter: none
+                 note(1, 0.0, 0.5, [(0.497, 2.0)]), note(1, 1.0, 0.5), note(2, 0.0, 0.1, noise=True),           # the counter: none
+                 note(0, 5.0, 0.4, [(0.21, 2.0)]), note(0, 6.0, 0.8, [(0.37, 3.0), (0.6, 0.0)]),                # two notes on one key-on:
+                 note(0, 7.0, 0.3, [(0.16, -2.0)]), note(0, 8.0, 0.2, [(0.1, 2.0)])]                            # slurs, not bends
         f = reading.bends_of_notes(notes)
-        self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_0_") and k[8:] in ("notes", "up", "down", "moves")},
-                         {"voice_0_notes": 5.0, "voice_0_up": 2.0, "voice_0_down": 1.0, "voice_0_moves": 4.0})
+        self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_0_") and k[8:] in ("notes", "up", "down", "late", "moves")},
+                         {"voice_0_notes": 9.0, "voice_0_up": 2.0, "voice_0_down": 1.0, "voice_0_late": 4.0, "voice_0_moves": 9.0})
         self.assertAlmostEqual(f["voice_0_size"], 1.5, places=2)                         # the median of 2 and 1
         self.assertAlmostEqual(f["voice_0_when"], 0.11, places=3)                        # of 0.10 and 0.12 s
         self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_1_")},
-                         {"voice_1_notes": 2.0, "voice_1_up": 0.0, "voice_1_down": 0.0, "voice_1_moves": 0.0})   # read, none bent: no size
+                         {"voice_1_notes": 2.0, "voice_1_up": 0.0, "voice_1_down": 0.0, "voice_1_late": 0.0, "voice_1_moves": 0.0})   # read, none bent: no size
         self.assertFalse(any(k.startswith("voice_2_") for k in f))                       # a noise voice: not read
         db = store.connect(":memory:")
         store.keep_bends(db, "sid", f)
@@ -1105,8 +1109,8 @@ class BalanceLevelTests(unittest.TestCase):
         db.close()
         self.assertEqual(kept, f)
         back = rhythm.readings.bends_of_features(kept)
-        self.assertEqual(back[0], {"notes": 5, "up": 2, "down": 1, "moves": 4, "size": f["voice_0_size"], "when": f["voice_0_when"]})
-        self.assertEqual(back[1], {"notes": 2, "up": 0, "down": 0, "moves": 0})
+        self.assertEqual(back[0], {"notes": 9, "up": 2, "down": 1, "late": 4, "moves": 9, "size": f["voice_0_size"], "when": f["voice_0_when"]})
+        self.assertEqual(back[1], {"notes": 2, "up": 0, "down": 0, "late": 0, "moves": 0})
         self.assertEqual(rhythm.readings.bends_of_features({}), {})                       # never read: nothing, not a voice of no bends
 
     def test_a_parts_held_bends_are_a_counted_word(self):
