@@ -5099,7 +5099,7 @@ class NewTablesTests(unittest.TestCase):
         self.assertEqual(rhythm.line_voice({1: line, 2: layer}, "melody"), 1)                  # without the song: the busiest (the first of equals)
         entries = rhythm.layer_tokens(s, "melody")
         self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0], "1.5@m2@1.00@56-60@dm-12x6>o@m2~56-60x6>m3~60-60@@@nB4", entries)   # the sixth sub-field its instrument by stretch (round 92); the ninth its onsets a bar by the form's letters (round 125)
+        self.assertEqual(entries[0], "1.5@m2@1.00@56-60@dm-12x6>o@m2~56-60x6>m3~60-60x2@@@nB4", entries)   # the sixth sub-field its instrument by stretch (round 92); the ninth its onsets a bar by the form's letters (round 125)
         self.assertIn("@dm-12x6>o", rhythm.balance_units([s])[0].outcome)
         s.voice_notes[2] = ("melody", [(t + 0.5, 0.4, 60.0, "m3") for t, _, m, _ in line])      # a voice of one own stretch: no word
         self.assertNotIn(2, rhythm.relation_words(s))
@@ -5137,12 +5137,12 @@ class NewTablesTests(unittest.TestCase):
         blip = [(first[0][0] - 1.0, 0.5, first[0][2] - 24.0, "m2")]                             # one note of the other sample, two octaves under, before the line
         s.notes["melody"] = blip + first + rest
         s.voice_notes = {0: ("bass", s.notes["bass"]), 1: ("melody", s.notes["melody"]), 2: ("drums", s.notes["drums"])}
-        self.assertEqual(rhythm.line_stretches(s, "melody"), "m@68-72x6>m2@56-60")             # the blip folds into the first stretch; its range stays the lead's
+        self.assertEqual(rhythm.line_stretches(s, "melody"), "m@68-72x6>m2@56-60x2")             # the blip folds into the first stretch; its range stays the lead's
         mel = next(t for t in rhythm.balance_units([s])[0].outcome.split() if t.startswith("melody="))
         self.assertEqual(mel.split(":")[1], "56-72", mel)                                        # and the token's register field leaves the blip out too (44-72 with it)
         s.notes["melody"] = first + rest + [(rest[-1][0] + 1.0, 0.5, rest[-1][2] + 24.0, "m")]    # a trailing blip two octaves over: the same
         s.voice_notes[1] = ("melody", s.notes["melody"])
-        self.assertEqual(rhythm.line_stretches(s, "melody"), "m@68-72x6>m2@56-60")
+        self.assertEqual(rhythm.line_stretches(s, "melody"), "m@68-72x6>m2@56-60x2")
 
     def test_the_lines_instrument_by_stretch_rides_the_token(self):
         """Round 91: a line voice that changes instrument carries its stretches as the token's eleventh field
@@ -5158,12 +5158,23 @@ class NewTablesTests(unittest.TestCase):
         line = s.notes["melody"]                                                                # bars 5-8, a note a beat
         s.notes["melody"] = [(t, d, m, "m") for t, d, m, _ in line if t < 24] + [(t, d, m - 12.0, "m2") for t, d, m, _ in line if t >= 24]
         s.voice_notes = {0: ("bass", s.notes["bass"]), 1: ("melody", s.notes["melody"]), 2: ("drums", s.notes["drums"])}
-        self.assertEqual(rhythm.line_stretches(s, "melody"), "m@68-72x6>m2@56-60")             # the first stretch through bar 6, then the rest
+        self.assertEqual(rhythm.line_stretches(s, "melody"), "m@68-72x6>m2@56-60x2")             # the first stretch through bar 6, then the rest
         self.assertEqual(rhythm.line_stretches(s, "bass"), "")                                   # one instrument: no field
         mel = next(t for t in rhythm.balance_units([s])[0].outcome.split() if t.startswith("melody="))
-        self.assertEqual(mel.split(":")[10], "m@68-72x6>m2@56-60", mel)
+        self.assertEqual(mel.split(":")[10], "m@68-72x6>m2@56-60x2", mel)
         self.assertEqual(whole.line_stretch_list("m@68-72x6>m2@56-60"), [("m", (68, 72), 6), ("m2", (56, 60), None)])
         self.assertEqual(whole.line_stretch_list("sax3>sb@1-"), [("sa", None, 3), ("sb", None, None)])
+        # the last stretch's bars are said too (to the song's end), so the word holds its song's length; laid on a
+        # song of another length whose form is not the token song's, the stretches keep their proportions
+        # (Launch Octopus's tune is on the lead guitar from bar 21 of 33: by the bar numbers a song of 21 had it for one)
+        self.assertEqual(whole.line_stretch_list("m@68-72x6>m2@56-60x2"), [("m", (68, 72), 6), ("m2", (56, 60), 2)])
+        three = [("bass", None, 4), ("lead", None, 16), ("guitar", None, 13)]
+        self.assertEqual(whole.stretch_bars(three, 21), [(0, 0, 4), (1, 4, 20), (2, 20, 21)])      # by the bar numbers, as a form of its own is
+        self.assertEqual(whole.stretch_bars(three, 21, fit=True), [(0, 0, 3), (1, 3, 13), (2, 13, 21)])
+        self.assertEqual(whole.stretch_bars(three, 33, fit=True), [(0, 0, 4), (1, 4, 20), (2, 20, 33)])
+        self.assertEqual(whole.stretch_bars(three, 66, fit=True), [(0, 0, 8), (1, 8, 40), (2, 40, 66)])
+        self.assertEqual(whole.stretch_bars([("a", None, 30), ("b", None, 1), ("c", None, 1)], 4, fit=True), [(0, 0, 2), (1, 2, 3), (2, 3, 4)])   # a bar each
+        self.assertEqual(whole.stretch_bars(three[:2] + [("guitar", None, None)], 21, fit=True), [(0, 0, 4), (1, 4, 20), (2, 20, 21)])   # an old word, its last open
         tok = "melody=main:56-72:0.9:1:0.7:::sm@68-72:::sm@64-76x4>sm2@52-64 bass=half:36-44:0.9:1:1.0:::sbass top=0.30 tempo=medium"
         t = tables.Table(("part",), "balance", votes=tables.SHARES).fit([tables.Unit(f"s{i}", "g", tok, {"part": rhythm.ARRANGEMENT}) for i in range(3)])
         p = whole.plan({"balance": t}, 1, "g")

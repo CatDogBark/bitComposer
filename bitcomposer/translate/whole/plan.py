@@ -1914,9 +1914,22 @@ def late_stretch_notes(plan: "Plan", song, role: str, v: int, own: list, word: s
     return sorted([n for n in got if not inside(n[0])] + fold_voice(plan, role, v, [n for n in got if inside(n[0])], song.meter), key=lambda n: n[0])
 
 
-def stretch_bars(stretches: list, bars: int) -> list:
+def stretch_bars(stretches: list, bars: int, fit: bool = False) -> list:
     """A line's stretches over a song of `bars` bars, as round 85's pan word counts them: [(index, first bar, the bar after
-    the last)], the last stretch to the end, one past the end dropped."""
+    the last)], the last stretch to the end, one past the end dropped. With `fit` (a plan whose form is not its token
+    song's: the song is as long as the draw made it) and every stretch's bars said, the stretches are laid in proportion
+    over the song, each a bar or more where the song has a bar for each: by its token song's bar numbers Launch
+    Octopus's tune, on the lead guitar from bar 21 of 33, had the guitar for the last bar of a song of 21."""
+    total = sum(n or 0 for _, _, n in stretches)
+    if fit and stretches and all(n for _, _, n in stretches) and total != bars and bars >= len(stretches):
+        ends, run = [], 0
+        for i, (_, _, n) in enumerate(stretches):
+            run += n
+            least = (ends[-1] if ends else 0) + 1                           # a bar or more each,
+            most = bars - (len(stretches) - 1 - i)                         # and one left for each stretch after
+            ends.append(max(least, min(most, round(run * bars / total))))
+        ends[-1] = bars
+        return [(i, a, b) for i, (a, b) in enumerate(zip([0] + ends[:-1], ends))]
     out, at = [], 0
     for i, (_, _, n) in enumerate(stretches):
         end = bars if (n is None or i == len(stretches) - 1) else min(bars, at + n)

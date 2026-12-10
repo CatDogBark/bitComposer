@@ -41,6 +41,18 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   the contour goes on from there. A phrase the form repeats is copied as
   written, and the fold after writing moves it into its bars' registers
   where they differ.
+- **A part's stretches follow the song's length for its instruments
+  alone.** A token says a line's and its voices' instruments by
+  stretch in its song's bars. Where the written song's form is the
+  token song's the bars are the same; where it is not (a token with no
+  form: the song is as long as the draw makes it) the instrument
+  stretches are laid over the song in proportion (2026-12-10: by the
+  bar numbers Launch Octopus's tune, on the lead guitar from bar 21 of
+  33, had it for the last bar of a song of 21). The other words said by
+  stretch are still laid by their song's bar numbers there: a voice's
+  relation to its line (`dm+12x3>d2+0`) and a part's pans
+  (`0.60x5|0.45x13`), so in such a song a pan may move a few bars from
+  the change of instrument it moved with in the game.
 - **A channel's second instrument is not written.** The second voices the
   reader splits off (42 in 25 FFVI songs; round 89) are kept beside the
   counts, not in them: they are another part on the same channel (Kefka's
