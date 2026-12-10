@@ -6823,7 +6823,8 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabulary["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [o for o in outcomes if " keeps=" in o]
-        self.assertEqual(len(said), 23)                                                            # 23 of the 68 songs have such a voice
+        self.assertEqual(len(said), 22)                                                            # 22 of the 68 songs have such a voice (Last Dungeon's is its
+                                                                                                   # tune's second lead since 2026-12-10)
         for o in said:
             tail = [w for w in o.split() if w.startswith(self.LATER[4:])]                          # the last word, but for the later rounds':
             self.assertEqual(o.split()[-len(tail):], tail, o[-60:])                                # no token's place moved
@@ -7069,7 +7070,8 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabularies.load("default")["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [o for o in outcomes if " turns=" in o]
-        self.assertEqual(len(said), 13)                                                            # thirteen of the 68 songs have a block line (Mt. Koltz since round 175)
+        self.assertEqual(len(said), 12)                                                            # twelve of the 68 songs have a block line (Mt. Koltz since round 175;
+                                                                                                   # Dark World's is its tune's second lead since 2026-12-10)
         for o in said:
             tail = [w for w in o.split() if w.startswith(self.LATER[1:])]                          # the last word, but for the later rounds'
             self.assertEqual(o.split()[-len(tail):], tail, o[-60:])
@@ -7140,7 +7142,7 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabularies.load("default")["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [next(w for w in o.split() if w.startswith("turns=")) for o in outcomes if " turns=" in o]
-        self.assertEqual(len(said), 13)
+        self.assertEqual(len(said), 12)
         for w in said:
             moves = whole.line_turn_moves_of(w[6:])
             self.assertTrue(moves and all(move for bars in moves.values() for bar in bars for _, move in bar), w[:60])   # every turn says its move

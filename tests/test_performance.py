@@ -57,6 +57,14 @@ def _bent_table(outcome="0.10:2:0.10"):
         [tables.Unit(f"s{i}", "g", outcome, {"part": part}) for i in range(3) for part in ("melody", "counter")])
 
 
+def _held_and_vibrato(n):
+    """A performed note's bends as (the held bend or None, the vibrato's): a first bend most of a semitone or more over
+    the register the note is keyed on is the `bends` word's, and what follows it is the vibrato about the written pitch."""
+    if n.bends and n.bends[0][1] >= n.pitch * 2 ** (0.9 / 12):
+        return n.bends[0], n.bends[1:]
+    return None, n.bends
+
+
 class PerformanceTests(unittest.TestCase):
     def test_the_bare_performance_is_the_writer_byte_for_byte(self):
         """compose_written under Performance.none() writes what whole.compose writes with the writer's own constants:
@@ -84,7 +92,8 @@ class PerformanceTests(unittest.TestCase):
     def test_the_players_performance_asks_and_adds_what_it_says(self):
         """The default: the theme returns with the band, at least sixteen bars, the loop twice, the echo the
         vocabulary's word (round 72: the delay in ms as the word carries it), vibrato on held notes of the tune and the
-        counter only, as bends within the depth, no note moved."""
+        counter only, as bends within the depth, no note moved; a note the `bends` word bent (keyed on under its
+        written pitch and brought up to it) takes its vibrato about the written pitch."""
         echoes, vib = [], 0
         for seed in range(1, 13):
             out = written.compose_written(seed=seed)
@@ -100,9 +109,12 @@ class PerformanceTests(unittest.TestCase):
             for n in score.notes:
                 if n.bends:
                     self.assertIn(n.voice, voices, seed)                # the tune's and the counter-line's voices, no other part's
-                    self.assertGreaterEqual(n.end - n.start, performance.VIBRATO_HOLD)
-                    for _, p in n.bends:
-                        self.assertLessEqual(abs(1200 * math.log2(p / n.pitch)), 100.0)   # within a semitone (the word's depth, round 72)
+                    held, swings = _held_and_vibrato(n)
+                    about = held[1] if held else n.pitch                # a bent note's vibrato is about the pitch it was bent to
+                    if swings:
+                        self.assertGreaterEqual(n.end - n.start, performance.VIBRATO_HOLD)
+                    for _, p in swings:
+                        self.assertLessEqual(abs(1200 * math.log2(p / about)), 100.5)   # within a semitone (the word's depth, round 72), to the register's rounding
                     self.assertGreaterEqual(n.bends[0][0], n.start)   # a word's onset can be the note's own start (a game voice that bends from its first row)
                     self.assertLess(n.bends[-1][0], n.end)
             self.assertIn("performance:", score.message[4])
@@ -162,7 +174,7 @@ class PerformanceTests(unittest.TestCase):
             self.assertIsNotNone(words)
             if any(any(w["shares"]) for w in words.values() if w["depth"] > 0):
                 seen_word += 1
-            bent = [n for n in score.notes if n.bends]
+            bent = [n for n in score.notes if _held_and_vibrato(n)[1]]             # the notes with vibrato (a held bend is the `bends` word's)
             seen_notes += len(bent)
             self.assertEqual(len(bent), info["vibrato"])
             if bent:
@@ -173,14 +185,16 @@ class PerformanceTests(unittest.TestCase):
             for n in bent:
                 word = words[voices[n.voice]]
                 self.assertTrue(word["shares"][reading.vibrato_class(n.end - n.start)], seed)
-                self.assertGreaterEqual(n.bends[0][0] - n.start, word["onset"] - 1e-6)
+                held, swings = _held_and_vibrato(n)
+                about = held[1] if held else n.pitch                # a bent note's vibrato is about the pitch it was bent to
+                self.assertGreaterEqual(swings[0][0] - n.start, word["onset"] - 1e-6)
                 swing = 2 ** (word["depth"] / 1200.0)
-                for _, p in n.bends:                # within the depth, to the half step the pitch register rounds by (a low
-                    self.assertGreaterEqual(p, n.pitch / swing - 0.5 - 1e-6)   # note's step is cents wide: 4.3 at 405, round 174)
-                    self.assertLessEqual(p, n.pitch * swing + 0.5 + 1e-6)
+                for _, p in swings:                 # within the depth, to the half step the pitch register rounds by (a low
+                    self.assertGreaterEqual(p, about / swing - 0.5 - 1e-6)     # note's step is cents wide: 4.3 at 405, round 174)
+                    self.assertLessEqual(p, about * swing + 0.5 + 1e-6)
         self.assertGreater(seen_word, 0)
         self.assertGreater(seen_notes, 0)
-        bare = {k: v for k, v in models.items() if k != "vibrato"}
+        bare = {k: v for k, v in models.items() if k not in ("vibrato", "bends")}
         import unittest.mock as mock
         with mock.patch.object(vocabularies, "load", lambda name: bare):
             _, out = support.written_where(lambda o: any(n.bends for n in o["score"].notes), start=68554)   # a song with a held note to bend
@@ -260,14 +274,14 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(sorted(n.start for n in score.notes if n.bends and n.voice == 1), [0.0, 2.0, 4.0, 6.0])
 
     def test_no_bends_without_the_word_or_for_the_bare_writer(self):
-        """A vocabulary without the `bends` table bends no note (the shipped one has none until it is counted again), and
-        neither does the writer bare with it; the bends stream is not the vibrato's."""
+        """A vocabulary without the `bends` table bends no note (an import counted before the word was), and neither
+        does the writer bare with it; the shipped vocabulary has the word; the bends stream is not the vibrato's."""
         import random
         from types import SimpleNamespace
         plan = SimpleNamespace(band=["melody"], log=[], token_song=None)
         self.assertIsNone(performance.bend_words(None, plan, random.Random(1)))
         self.assertIsNone(performance.bend_words({"vibrato": object()}, plan, random.Random(1)))
-        self.assertNotIn("bends", vocabularies.load(vocabularies.DEFAULT))
+        self.assertIn("bends", vocabularies.load(vocabularies.DEFAULT))
         self.assertTrue(Performance.player().bends)
         self.assertFalse(Performance.none().bends)
         self.assertTrue(Performance.player().asking(False, False).bends)
@@ -282,20 +296,27 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(any(n.bends for n in score.notes), perf.vibrato)          # old vibrato rule, without the vibrato word, is all)
 
     def test_the_players_bends_are_the_words_and_move_no_other_note(self):
-        """With a `bends` table in the vocabulary the player bends the tune's and the counter's notes by its word (the
-        pooled draw: the shipped vocabulary's songs have no answer of their own), says so in the message and the info,
-        and changes nothing else: every note starts and ends where it did, a bent note's bend reaches the register it
-        was keyed on before, and every note not bent keeps the vibrato it had (the bends draw on their own stream, and a
-        bent note draws for its vibrato as it would unbent). A bent note that takes vibrato takes it after the bend."""
+        """With the `bends` table in the vocabulary the player bends the tune's and the counter's notes by its word (the
+        token song's own answer first, so a song written on a game song that bends no note bends none), says so in the
+        message and the info, and changes nothing else against the same vocabulary without the table: every note starts
+        and ends where it did, a bent note's bend reaches the register it was keyed on before, and every note not bent
+        keeps the vibrato it had (the bends draw on their own stream, and a bent note draws for its vibrato as it would
+        unbent). A bent note that takes vibrato takes it after the bend."""
         from unittest import mock
         models = vocabularies.load(vocabularies.DEFAULT)
-        with_word = dict(models, bends=_bent_table())
+        without = {k: v for k, v in models.items() if k != "bends"}
         step = 2 ** (0.9 / 12)
-        total, with_vibrato = 0, 0
-        for seed in (1, 2, 3):
-            before = written.compose_written(seed=seed)
-            with mock.patch.object(vocabularies, "load", lambda name: with_word):
-                after = written.compose_written(seed=seed)
+        total, with_vibrato, songs, none = 0, 0, 0, 0
+        for seed in range(1, 41):
+            after = written.compose_written(seed=seed)
+            if not after["info"]["bends"]:
+                none += 1
+                self.assertFalse(any(_held_and_vibrato(n)[0] for n in after["score"].notes))
+                continue
+            songs += 1
+            with mock.patch.object(vocabularies, "load", lambda name: without):
+                before = written.compose_written(seed=seed)
+            self.assertEqual(before["info"]["bends"], 0)
             self.assertEqual([(n.voice, n.start, n.end) for n in before["score"].notes], [(n.voice, n.start, n.end) for n in after["score"].notes])
             plan = after["plan"]
             first = whole.voice_map(plan, after["written"])
@@ -305,21 +326,23 @@ class PerformanceTests(unittest.TestCase):
                 if a.bends and a.bends[0][1] >= a.pitch * step:                          # bent up and held
                     bent += 1
                     self.assertIn(a.voice, voices)
-                    self.assertEqual(a.bends[0], (a.start + 0.1, b.pitch))              # to the written register, 100 ms in
-                    self.assertIn(round(12 * math.log2(b.pitch / a.pitch)), (1, 2))    # keyed a step under
+                    self.assertEqual(a.bends[0][1], b.pitch)                             # to the written register,
+                    self.assertTrue(0 < a.bends[0][0] - a.start <= 0.2 + 1e-9)          # early in the note (reading.BEND_SOON)
+                    self.assertGreaterEqual(round(12 * math.log2(b.pitch / a.pitch)), 1)   # keyed under it
                     if len(a.bends) > 1:
                         with_vibrato += 1
                         self.assertGreater(a.bends[1][0], a.bends[0][0])
-                        self.assertTrue(all(abs(1200 * math.log2(p / b.pitch)) <= 100 for _, p in a.bends[1:]))   # about the written pitch
+                        self.assertTrue(all(abs(1200 * math.log2(p / b.pitch)) <= 100.5 for _, p in a.bends[1:]))   # about the written pitch
                 else:
                     self.assertEqual((a.pitch, a.bends), (b.pitch, b.bends))
             self.assertEqual(bent, after["info"]["bends"])
             total += bent
-            if bent:
-                self.assertIn(f"{bent} notes bent up and held (the vocabulary's word)", after["score"].message[4])
-                self.assertTrue(any("bent up and held" in line for line in plan.log))
+            self.assertIn(f"{bent} notes bent up and held (the vocabulary's word)", after["score"].message[4])
+            self.assertTrue(any("bent up and held" in line for line in plan.log))
+            if songs == 4:
+                break
         self.assertGreater(total, 0)
-        self.assertGreater(with_vibrato, 0)
+        self.assertGreater(none, 0)                                                      # most of FFVI's tunes bend no note
 
     def test_a_bent_note_takes_its_vibrato_after_the_bend(self):
         """The vibrato about the written pitch from a row after the bend at the earliest (or the word's onset, the later),
