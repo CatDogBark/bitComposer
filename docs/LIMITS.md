@@ -410,6 +410,20 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   bars' figures go into the tables as they are. Since round 105 a
   section's kit sets its downbeat and its meter, so the sections agree;
   one grid for the song, re-locked without a new section, is the fix.
+- **A loosely followed song's steps are by twos, and no finer than
+  80 ms.** A song no grid holds is followed beat by beat, and its steps
+  a beat are the finest its accents repeat at, or two or four times as
+  fine where its notes sit on the finer steps (`beat._steps`: before,
+  a fast song's sixteenths were counted as quarter notes). Steps by
+  threes are not tried, so a loose song's triplets under a coarse beat
+  stay on it (Mega Man X's Stigma Defeated, four fifths of its onsets
+  on a sixth of the beat, is read on one step a beat); nor steps under
+  80 ms, where any notes sit near a step by chance (Sigma Boss
+  Battle's 54 ms notes are counted on its sixteenths). What puts such
+  songs on no grid stands too: Mega Man X's driver plays a 92 ms
+  sixteenth 80 to 103 ms after the last, more than the grid's unit
+  allows, and a loose song's bar is set by its accents alone, with no
+  phase from where the song repeats.
 
 - **A chord part's line moves more than its motion class says.** Since
   round 103 a chord part's line walks the voicing stack as its token

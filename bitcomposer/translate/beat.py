@@ -534,7 +534,9 @@ def _gridded(onsets, rate: float) -> Grid | None:
 # or threes where those repeat more, the one nearest a listener's beat as
 # on a grid); the beats are then followed through the song by dynamic
 # programming (Ellis's), each one where onsets are strong and its gap
-# near the beat's length. The grid's beat is the surer, so it comes first;
+# near the beat's length; the steps a beat are the envelope's finest strong
+# repeat's, or finer where the onsets between the beats sit on finer steps
+# (_steps). The grid's beat is the surer, so it comes first;
 # loosely alone, 22 of the 25 songs heard by ear with a steady beat read as
 # heard, the three loose ones among them.
 
@@ -547,6 +549,14 @@ TIGHT = 100.0                        # how hard the loose beat holds its length 
 REPEAT = 0.35                        # the envelope's repeat at the beat's length a loose beat needs
 SPREAD = 0.06                        # the most its beats' gaps may vary (the spread of their logs)
 COVERED = 0.7                        # the share of its beats with an onset within a tenth of a beat
+STEP_NEAR = 0.020                    # seconds an onset may sit off a step of a loose beat (its beats are followed a frame at
+                                     # a time, and FLAM is as long)
+STEP_LEAST = 0.080                   # seconds: a step finer than this is not tried (four times STEP_NEAR: a finer one holds
+                                     # half of any onsets by chance)
+STEP_TIMES = (2, 4)                  # how many times finer the steps may be taken than the envelope's (by twos: a swing's
+                                     # off-beat, between the half and the triplet, stays where the envelope put it)
+STEP_GAIN = 0.1                      # the share of the onsets finer steps must hold over the steps before: where those hold
+                                     # FREE, chance alone gives a step twice as fine less than this of the rest
 
 
 def _envelope(onsets) -> list[float]:
@@ -614,6 +624,58 @@ def _track(env: list, period: float) -> list[float]:
     return beats[::-1]
 
 
+def _steps(onsets, beats: list, period: float, division: int) -> int:
+    """A loose beat's steps: `division`, the envelope's finest strong repeat
+    in the beat, or twice or four times as many (STEP_TIMES, no finer than
+    STEP_LEAST) where the onsets between the beats sit on the finer steps:
+    FREE of them within STEP_NEAR of a step, as on a grid, and STEP_GAIN more
+    of them than on the steps before. Of them by level, as a grid's share
+    is, or by number, onsets within FLAM one: a quiet fast part is little of
+    the level and most of the notes (Storm Eagle's guitar figure in Mega Man
+    X: 0.88 of the level on the eighths, half of the onsets), a voice
+    doubling another late is many of the notes and little of the level
+    (Boomer Kuwanger's: 0.96 of the level on the sixteenths, 0.72 of the
+    onsets). The envelope repeats where the accents do and is read from
+    150 ms up, so a fast song's sixteenths (88 to 100 ms at 150 to 170 beats
+    a minute) were under it: Spark Mandrill, its driver's timing a few
+    milliseconds uneven and so on no grid, was followed at 163 with one step
+    a beat, a quarter of its onsets on a step and nine in ten on a
+    sixteenth, and each bar's sixteenths were counted as four quarter notes.
+    A swing's off-beat (Swanky's Swing, Snakey Chantey) sits on neither."""
+    places, cluster = [], []
+    for t, w in sorted(onsets):
+        i = bisect.bisect_right(beats, t) - 1
+        if not 0 <= i < len(beats) - 1:
+            continue
+        f = (t - beats[i]) / (beats[i + 1] - beats[i])
+        if cluster and t - cluster[0][0] > FLAM:
+            places.append(cluster)
+            cluster = []
+        cluster.append((t, f, w))
+    if cluster:
+        places.append(cluster)
+    level = sum(w for c in places for _, _, w in c)
+    if not places or level <= 0:
+        return division
+
+    def held(k: int) -> tuple:
+        near = min(STEP_NEAR / period, 0.3 / k) * k          # in steps
+        on = lambda f: abs(f * k - round(f * k)) <= near     # noqa: E731
+        by_level = sum(w for c in places for _, f, w in c if on(f)) / level
+        by_number = sum(1 for c in places if on(c[len(c) // 2][1])) / len(places)
+        return by_level, by_number
+
+    steps, most = division, held(division)
+    for times in STEP_TIMES:
+        k = division * times
+        if period / k < STEP_LEAST:
+            break
+        now = held(k)
+        if any(h >= FREE and h >= m + STEP_GAIN for h, m in zip(now, most)):
+            steps, most = k, now
+    return steps
+
+
 def loose(onsets, rate: float) -> Grid | None:
     """The beat of onsets no grid holds, followed loosely (see above); None
     when they do not repeat, or the beats followed are not steady (free)."""
@@ -649,7 +711,7 @@ def loose(onsets, rate: float) -> Grid | None:
     n = len(beats)
     mean_i, mean_t = (n - 1) / 2, sum(beats) / n
     period = sum((i - mean_i) * (t - mean_t) for i, t in enumerate(beats)) / sum((i - mean_i) ** 2 for i in range(n))
-    division = max(1, round(period / (finest * FRAME)))
+    division = _steps(onsets, beats, period, max(1, round(period / (finest * FRAME))))
     # the bar from the accents on the beats, as on a grid; swing from where the off-beats fall between them
     accents, offs = {}, []
     for t, w in onsets:

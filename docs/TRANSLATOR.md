@@ -106,7 +106,11 @@ alone:
   tell them apart); the other is read from its notes, which the
   taps drifted from. A grid holds most songs; a loose beat (an onset envelope and
   dynamic-programming beats) those no grid holds, a swing off the
-  triplet or notes placed by hand.
+  triplet, notes placed by hand, or a driver whose timing is a few
+  milliseconds uneven. A loose beat's steps are the envelope's finest
+  strong repeat's, or two or four times as fine where the onsets between
+  the beats sit on the finer steps (`beat._steps`): the envelope repeats
+  where the accents do, so a fast song's sixteenths were under it.
 - Form, marked on 24 songs of 18 games (twelve of them twice, the second
   time at the scale of sections): the loop is read as heard in 22 of 23; of the part
   starts marked, 73 % to 86 % are read, and of those read, 56 % to 85 %

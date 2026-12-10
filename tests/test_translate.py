@@ -96,6 +96,61 @@ class Beat(unittest.TestCase):
         self.assertTrue(g.loose)
         self.assertAlmostEqual(g.bpm, 103, delta=1.5)
         self.assertAlmostEqual(g.swing, 0.62, delta=0.04)
+        self.assertEqual(g.division, 1)                                         # its off-beat is on no finer step: the steps stay
+
+    @staticmethod
+    def _uneven(bpm, beats, parts, seed=4, jitter=0.011):
+        """Onsets a driver plays a few milliseconds uneven: each part (places in the beat, level, voice) on every
+        beat, each onset up to `jitter` seconds off its place."""
+        r = random.Random(seed)
+        period, out = 60 / bpm, []
+        for b in range(beats):
+            for places, level, voice in parts:
+                if callable(places):
+                    places = places(b)
+                out += [((b + f) * period + r.uniform(-jitter, jitter), level, voice) for f in places]
+        return sorted(out), period
+
+    def test_a_loose_beats_steps_are_as_fine_as_its_onsets(self):
+        # Mega Man X's Spark Mandrill: 163, its driver's timing uneven (a 92 ms sixteenth lands 80 to 103 ms on), so
+        # no grid holds it; the accents fall on the beat, the bass and the guitar run in sixteenths
+        sixteenths = (0, 0.25, 0.5, 0.75)
+        onsets, period = self._uneven(163, 160, [((0,), 0.8, 1), (sixteenths, 0.25, 0), (lambda b: (0,) if b % 2 else (), 0.7, 2)])
+        g = beat.find(onsets)
+        self.assertTrue(g.loose)                                                # (on a grid the steps are the grid's own)
+        self.assertAlmostEqual(g.bpm, 163, delta=1.5)
+        self.assertEqual(g.division, 4)                                         # one step a beat before: sixteenths counted as quarters
+        flat = [(t, w) for t, w, _ in onsets]
+        ticks = [b * period for b in range(161)]
+        self.assertEqual(beat._steps(flat, ticks, period, 1), 4)
+        self.assertEqual(beat._steps(flat, ticks, period, 2), 4)
+        self.assertEqual(beat._steps(flat, ticks, period, 4), 4)                # steps that hold stay
+
+    def test_a_loose_beats_steps_count_a_quiet_fast_part_and_pass_a_late_double(self):
+        sixteenths = (0, 0.25, 0.5, 0.75)
+        # Storm Eagle's: a quiet guitar figure in sixteenths under loud eighths, 0.86 of the level on the eighths
+        # and half the onsets
+        onsets, period = self._uneven(170, 120, [((0, 0.5), 0.9, 1), (sixteenths, 0.1, 0)], jitter=0.008)
+        flat, ticks = [(t, w) for t, w, _ in onsets], [b * period for b in range(121)]
+        self.assertEqual(beat._steps(flat, ticks, period, 2), 4)
+        # Boomer Kuwanger's: a quiet voice doubling the line 35 ms late, on no step, is many of the onsets and
+        # little of the level
+        late = tuple(f + 0.035 / (60 / 150) for f in sixteenths)
+        onsets, period = self._uneven(150, 120, [(sixteenths, 0.8, 1), (late, 0.08, 0)], jitter=0.008)
+        flat, ticks = [(t, w) for t, w, _ in onsets], [b * period for b in range(121)]
+        self.assertEqual(beat._steps(flat, ticks, period, 2), 4)
+
+    def test_a_loose_beats_steps_stay_for_a_swing_and_a_step_too_fine(self):
+        # a swing's off-beat, 62:38, sits on neither the half's step nor the quarter's
+        onsets, period = self._uneven(103, 96, [((0, 0.62), 0.6, 0), ((0,), 0.8, 1)])
+        flat, ticks = [(t, w) for t, w, _ in onsets], [b * period for b in range(97)]
+        self.assertEqual(beat._steps(flat, ticks, period, 1), 1)
+        self.assertEqual(beat._steps(flat, ticks, period, 2), 2)
+        # sixteenths at 230 are 65 ms: finer than STEP_LEAST, where any onsets sit near a step by chance
+        onsets, period = self._uneven(230, 160, [((0, 0.25, 0.5, 0.75), 0.5, 0)], jitter=0.006)
+        flat, ticks = [(t, w) for t, w, _ in onsets], [b * period for b in range(161)]
+        self.assertLess(period / 4, beat.STEP_LEAST)
+        self.assertEqual(beat._steps(flat, ticks, period, 1), 1)                # the eighths hold half, the sixteenths are not tried
 
     def test_free_time_has_no_beat(self):
         r = random.Random(3)
