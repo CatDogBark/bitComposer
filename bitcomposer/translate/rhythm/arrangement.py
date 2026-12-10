@@ -767,7 +767,8 @@ def layer_tokens(song: readings_mod.Song, role: str) -> list | None:
     stretch (stretch_word with "~": "s605f200105~56-72x14>sf89f5aedfd~60-68"); since round 108 a seventh, how a voice struck
     with another strikes (_struck_text: "w0.82~0.2~0.3~1.0~0.6~-~4.9"); since round 121 an eighth, its loops; since round
     125 a ninth, its onsets a bar by the form's letters (section_onsets_field); since round 126 a tenth for a bass's
-    voice, what it does beside the line as the layers word names it (layer_word: "vapart_+0_denser", "vdoubling_+0")."""
+    voice, what it does beside the line as the layers word names it (layer_word: "vapart_+0_denser", "vdoubling_+0");
+    an eleventh for a double of the tune that plays behind it, its lag (lag_text: "g4")."""
     shares = voice_level_shares(song, role)
     if shares is None:
         return None
@@ -787,12 +788,34 @@ def layer_tokens(song: readings_mod.Song, role: str) -> list | None:
                 struck.get(v, ""),                          # and how it strikes where it is struck with another (round 108: _struck_text)
                 loop_field(song, voices[v]) if role in cells_mod.BACKING else "",   # and its loops by the form's letters (round 121)
                 section_onsets_field(song, voices[v]),      # and its onsets a bar by them (round 125)
-                bass_layer_text(voices[line], voices[v]) if role == R.BASS else ""]   # and, a bass's, what it does beside the line, the layers
+                bass_layer_text(voices[line], voices[v]) if role == R.BASS else "",   # and, a bass's, what it does beside the line, the layers
                                                             # word's own outcome (round 126), and what a doubling does of its own (round 151)
+                lag_text(getattr(song, "voice_lags", {}).get(v, 0.0))]   # and, a double of the tune's, how far behind it plays (an eleventh)
         while subs and not subs[-1]:                        # a sub-field a voice lacks is left off the end
             subs.pop()
         out.append("@".join(subs))
     return out
+
+
+LAG_GRAIN = 12                       # a double's lag behind its line as the token says it: twelfths of a beat (a sixteenth 3, a triplet 4)
+LAG_LEAST = 1 / 24                   # a lag under this (half a twelfth) is none: the voice plays with its line
+
+
+def lag_text(beats: float) -> str:
+    """A voice's lag behind the line it doubles as the eleventh sub-field of the token's sixth field: "g" and the lag
+    in twelfths of a beat, a minus where the voice plays ahead ("g4": a third of a beat behind, Spark Mandrill's echo;
+    "g3": a sixteenth); "" for a voice that plays with its line. Every other word of a voice beside a line counts its
+    notes as struck with the line's (within 0.06 beats), and every writer that follows a line keeps the line's
+    onsets: a double that plays later was no voice of its part, and the reader's doubles were in no count at all."""
+    return f"g{round(beats * LAG_GRAIN)}" if abs(beats) >= LAG_LEAST else ""
+
+
+def lag_of(text: str) -> float:
+    """lag_text read back, in beats; 0.0 for none or one that cannot be read."""
+    try:
+        return int(text[1:]) / LAG_GRAIN if text[:1] == "g" else 0.0
+    except ValueError:
+        return 0.0
 
 
 def bass_layer_text(line: list, other: list) -> str:
@@ -1138,7 +1161,60 @@ def _relations(song: readings_mod.Song) -> tuple:
             parts.append(word if i == len(words) - 1 else f"{word}x{max(1, end - prev)}")
             prev = max(prev, end)
         out[v] = ">".join(parts)
+    for v, (role_v, _, line_v, _) in beside.items():        # a second lead the stretches have no word for: bar by bar (shadow_word)
+        if role_v == R.MELODY and v not in out and pitched.get(v) and pitched.get(line_v):
+            word = shadow_word(song, pitched[v], pitched[line_v])
+            if word:
+                out[v] = word
     return out, {v: _struck_text(ps) for v, ps in struck.items() if v in out}, {v: rs for v, rs in struck_rows.items() if v in out}
+
+
+def shadow_word(song, notes: list, tune: list) -> str:
+    """A second lead's relation word, bar by bar (roles.shadow_bars), where its stretches read as one line of its own:
+    "dm+0~-4x8>rm+0b8~-4x6>pm+4x3>o". The stretch words with three things more: a double's lag after its semitones
+    ("~" and twelfths of a beat, a minus where the voice plays ahead of the tune: an echo); a kind "r", an earlier bar of
+    the tune again, "b" and how many bars back (the riff kept going under the tune's next phrase), its lag after it;
+    and stretches by the bar: bars alike run together (a parallel stretch's semitones its bars' commonest, by generic
+    interval, so thirds of 3 and 4 semitones are one stretch), a bar the voice rests in or plays its own is "o". "" where
+    the voice is the tune's in under roles.TUNE_SHADOW of the bars it plays, or plays under roles.SHADOW_BARS. A voice
+    with a word from its stretches keeps it: this reads the voices those leave with none. A bar's lag within
+    a twelfth of the voice's usual lag is said as the usual one."""
+    rows = R.shadow_bars(notes, tune, song.bars)
+    played, share = R.shadow_share(rows)
+    if played < R.SHADOW_BARS or share < R.TUNE_SHADOW:
+        return ""
+    lags = Counter(round(r[2] * LAG_GRAIN) for r in rows if r is not None and r[0] != "own" and abs(r[2]) >= LAG_LEAST)
+    usual = lags.most_common(1)[0][0] if lags else 0        # the voice's usual lag: a bar read a twelfth off it is at it (a bar's
+                                                            # notes hold to two lags a twelfth apart as well as each other)
+    def lag_of_(lag):
+        twelfths = round(lag * LAG_GRAIN)
+        if usual and abs(twelfths - usual) <= 1:
+            twelfths = usual
+        return f"~{twelfths:+d}" if abs(lag) >= LAG_LEAST else ""
+    runs = []                                               # [the word's key, the semitones seen, the bars]
+    for row in rows:
+        if row is None or row[0] == "own":
+            key, semi = ("o",), None
+        elif row[0] == "double":
+            key, semi = ("d", lag_of_(row[2])), row[1]
+        elif row[0] == "parallel":
+            key, semi = ("p", (1 if row[1] >= 0 else -1) * (7 * (abs(row[1]) // 12) + R.GENERIC[abs(row[1]) % 12])), row[1]
+        else:
+            key, semi = ("r", row[3], lag_of_(row[2])), row[1]
+        if runs and runs[-1][0] == key:
+            runs[-1][1].append(semi)
+            runs[-1][2] += 1
+        else:
+            runs.append([key, [semi], 1])
+    parts = []
+    for i, (key, semis, n) in enumerate(runs):
+        if key[0] == "o":
+            word = "o"
+        else:
+            semi = Counter(semis).most_common(1)[0][0]
+            word = (f"dm{semi:+d}{key[1]}" if key[0] == "d" else f"pm{semi:+d}" if key[0] == "p" else f"rm{semi:+d}b{key[1]}{key[2]}")
+        parts.append(word if i == len(runs) - 1 else f"{word}x{n}")
+    return ">".join(parts)
 
 
 def relation_words(song: readings_mod.Song) -> dict:
