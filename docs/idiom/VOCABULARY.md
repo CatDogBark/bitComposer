@@ -110,9 +110,11 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   Drawn once, whole: which parts the song has, their weights, their
   registers, how long their notes sound, how many voices each part gets
   (`allot` trims the total to the SNES chip's eight), and since round 32
-  each part's level as a share of the song's loudest part's in tenths
-  (the `levels` unit, the readings' median note level by part; the fifth
-  field, the drums' in the same field of a token with no weight), so a
+  each part's level as a share of the song's loudest part's (the
+  readings' median note level by part; the fifth field, the drums' in
+  the same field of a token with no weight; in hundredths since
+  2026-12-10, in tenths before: a part at 0.45 of the loudest was said
+  at 0.4, a decibel under, and one at 0.14 at 0.1, three under), so a
   song's level layout is one FFVI song's whole, as its registers, sounds
   and voice counts already were, and FFVI's joint of the parts' levels
   holds by construction. The plan keeps its `levels` draws on the stream

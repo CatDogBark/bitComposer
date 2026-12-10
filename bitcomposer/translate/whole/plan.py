@@ -2804,7 +2804,7 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
     levels.update({role: token_levels[role] for role in band if role in token_levels})
     if token_levels:
         top = max(levels.values())
-        log.append("levels from the balance: " + " ".join(f"{r}={levels[r]:.1f}" for r in band if level_from[r] == "balance")
+        log.append("levels from the balance: " + " ".join(f"{r}={levels[r]:.2f}" for r in band if level_from[r] == "balance")
                    + ("; drawn from levels: " + " ".join(f"{r}={levels[r]:.1f}" for r in band if level_from[r] == "levels") if "levels" in level_from.values() else "")
                    + "; the loudest " + "/".join(r for r in band if levels[r] >= top - 1e-9))
     # the second voices' levels with the band's (round 33): a voice beside the line plays at the token's song's share of the

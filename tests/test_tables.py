@@ -656,7 +656,24 @@ class BalanceLevelTests(unittest.TestCase):
         s.levels = {"melody": 0.5, "drums": float("nan")}
         token = rhythm.balance_units([s])[0].outcome
         self.assertNotIn("nan", token)
-        self.assertIn("melody=main::1.0:1:1.0", token)
+        self.assertIn("melody=main::1.0:1:1.00", token)
+
+    def test_a_parts_level_is_said_in_hundredths_of_the_loudest_parts(self):
+        """A part's level in the balance token is its share of the song's loudest part's, in hundredths. In tenths (until
+        2026-12-10) a part at 0.447 of the loudest was said at 0.4, a decibel under what its song plays it at, and one at
+        0.137 at 0.1, 2.7 dB under (the lead guitars and the rhythm guitar of Mega Man X's Spark Mandrill and Storm
+        Eagle, under basses said exactly)."""
+        from bitcomposer.translate.whole import token as token_mod
+        chords = [Span(0.0, 8.0, 0, "", 1.0)]
+        s = rhythm.Song("t", 4, 4, [(0.0, 4.0), (4.0, 8.0)], chords, bpm=100.0, sid="id", game="G", numbers=[0, 1], parts=[(0, 2)])
+        s.notes["melody"] = [(float(i), 1.0, 72 + i % 3, "sa") for i in range(8)]
+        s.notes["bass"] = [(float(i), 1.0, 40, "sb") for i in range(8)]
+        s.notes["accompaniment"] = [(float(i), 1.0, 60, "sc") for i in range(8)]
+        s.voice_notes = {1: ("melody", s.notes["melody"]), 2: ("bass", s.notes["bass"]), 3: ("accompaniment", s.notes["accompaniment"])}
+        s.voice_levels = {1: 0.099, 2: 0.222, 3: 0.0304}
+        s.levels = {"melody": 0.099, "bass": 0.222, "accompaniment": 0.0304}
+        fields = {t.split("=")[0]: t.split("=", 1)[1].split(":") for t in rhythm.balance_units([s])[0].outcome.split() if "=" in t}
+        self.assertEqual((fields["melody"][4], fields["bass"][4], fields["accompaniment"][4]), ("0.45", "1.00", "0.14"))
 
     def test_the_kits_pieces_carry_the_note_they_are_struck_at(self):
         """Round 75: a piece's most struck note follows its level in the kit field (`o=o@0.40@62`; `o=o@@62` without a
@@ -677,7 +694,7 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertEqual(rhythm.kit_token(s), "K=k@@r48@@m,o=o@@62@@s")                 # no top, no level: the note still
         del s.kit_rates["k"]
         self.assertEqual(rhythm.kit_token(s, 0.5), "K=k@1.60@@@m,o=o@0.40@62@@s")       # a piece without a note keeps the old form
-        self.assertIn("drums=:::Ko:0.2:::K=k@1.60@@@m,o=o@0.40@62@@s", rhythm.balance_units([s])[0].outcome)   # the channels field since round 87
+        self.assertIn("drums=:::Ko:0.20:::K=k@1.60@@@m,o=o@0.40@62@@s", rhythm.balance_units([s])[0].outcome)   # the channels field since round 87
         s.kit_holds = {"k": 0.5, "o": 6.95}                                        # round 77: each piece's hold follows the note's slot
         self.assertEqual(rhythm.kit_token(s, 0.5), "K=k@1.60@@0.50@m,o=o@0.40@62@6.95@s")   # (the kick has no note: its slot kept empty)
         del s.kit_pitches["o"]
@@ -934,7 +951,7 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertEqual(rhythm.kit_token(s), "K=k@@@@m,S=s@@@@m,h=h@@@@d")               # the old form without a top
         self.assertEqual(rhythm.kit_token(s, 0.5), "K=k@1.60@@@m,S=s@0.60@@@m,h=h@0.20@@@d")   # in hundredths since round 70
         token = rhythm.balance_units([s])[0].outcome
-        self.assertIn("drums=:::KSh:0.2:::K=k@1.60@@@m,S=s@0.60@@@m,h=h@0.20@@@d", token)   # one channel, three pieces (round 87)
+        self.assertIn("drums=:::KSh:0.20:::K=k@1.60@@@m,S=s@0.60@@@m,h=h@0.20@@@d", token)   # one channel, three pieces (round 87)
         s.kit_levels["s"] = float("nan")
         self.assertEqual(rhythm.kit_token(s, 0.5), "K=k@1.60@@@m,S=s@@@@m,h=h@0.20@@@d")   # an unread level never reaches the token
         s.kit_levels = {}
@@ -1180,11 +1197,11 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertEqual(rhythm.part_sample_id(s, "bass"), "slong")
         self.assertEqual(rhythm.part_sample_id(s, "melody"), "sm")
         tokens = {t.partition("=")[0]: t.partition("=")[2].split(":") for t in rhythm.balance_units([s])[0].outcome.split() if "=" in t}
-        self.assertEqual(tokens["accompaniment"][4], "0.4")                                         # the line at 0.2 of the top 0.5
+        self.assertEqual(tokens["accompaniment"][4], "0.40")                                         # the line at 0.2 of the top 0.5
         self.assertEqual(tokens["accompaniment"][5].split("@")[0], "2.5")                          # the second voice at 2.5 of the line: 0.5 of full
         self.assertEqual(tokens["accompaniment"][7].split("@")[0], "sa")                      # round 86: its played range follows the id
-        self.assertEqual((tokens["bass"][4], tokens["bass"][5].split("@")[0], tokens["bass"][7].split("@")[0]), ("0.6", "1.6", "slong"))   # round 86: the range after the id
-        self.assertEqual(tokens["melody"][4], "1.0")
+        self.assertEqual((tokens["bass"][4], tokens["bass"][5].split("@")[0], tokens["bass"][7].split("@")[0]), ("0.62", "1.6", "slong"))   # round 86: the range after the id
+        self.assertEqual(tokens["melody"][4], "1.00")
 
 
 class AttackUnitTests(unittest.TestCase):
