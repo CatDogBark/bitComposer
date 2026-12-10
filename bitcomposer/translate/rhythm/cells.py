@@ -151,6 +151,100 @@ def half_recall_units(songs) -> list:
     return out
 
 
+SHAPE_NOTES = 3                      # onsets a half bar needs for its notes to make a shape (half_shapes, shape_habits): a busy half bar
+SHAPE_STEP = 2                       # semitones: the widest move of a run by step (a tone)
+SHAPE_ARPEGGIO = 7                   # semitones: the widest move of an arpeggio (a fifth)
+SHAPE_PEDAL = 4                      # notes a pedal figure needs: its pedal note twice and two others between
+SHAPE_KINDS = ("run", "arpeggio", "pedal", "other")   # what a busy half bar's notes do (shape_kind); the first three are directed
+SHAPE_HABITS = ((0.25, "free"), (0.45, "mixed"), (2, "directed"))   # a song's share of busy half bars that are directed: its shape habit
+SHAPE_HALVES = 4                     # busy half bars a song needs for a shape habit and its shapes to be counted (half_recall_units asks
+                                     # four half cells of a song the same way)
+
+
+def shape_kind(pitches) -> str:
+    """What a busy half bar's notes do (SHAPE_KINDS), from their pitches in semitones: a run by step where every move that
+    moves goes the same way and is a semitone or a tone (SHAPE_STEP; a note played again between is allowed), two moves
+    at least; an arpeggio where every such move goes the same way and none is over a fifth (SHAPE_ARPEGGIO), one of them a
+    third or more; a pedal where the half has SHAPE_PEDAL notes or more and every other note is one note, the notes
+    between not all one note and none of them that note (60 64 60 67 60 65, or 64 60 67 60); other else (an arch, a
+    zigzag, one note again, two notes alternating). The one classifier for the shape_habits word and its tests, with the
+    definitions of the measure the word was found by (a tune's half bars as figures, 2026-12-10): a run, an arpeggio or a
+    pedal is 0.40 of Mega Man X's busy half bars, a zigzag or nothing recognisable 0.17."""
+    ps = [int(round(m)) for m in pitches]
+    moving = [b - a for a, b in zip(ps, ps[1:]) if b != a]
+    if len(moving) >= 2 and (all(d > 0 for d in moving) or all(d < 0 for d in moving)):
+        if all(abs(d) <= SHAPE_STEP for d in moving):
+            return "run"
+        if all(abs(d) <= SHAPE_ARPEGGIO for d in moving):
+            return "arpeggio"
+    if len(ps) >= SHAPE_PEDAL:
+        for pedal, others in ((ps[0::2], ps[1::2]), (ps[1::2], ps[0::2])):
+            if len(set(pedal)) == 1 and len(set(others)) >= 2 and pedal[0] not in others:
+                return "pedal"
+    return "other"
+
+
+def busy_halves(song: readings_mod.Song) -> list:
+    """The tune's half bars of SHAPE_NOTES onsets or more in the parts of the form that are not repeats (a repeat plays
+    its part's halves again, which are counted once): [(bar index, onsets in beats from the half's start, pitches)] in
+    order. The tune is the melody's line voice (tune_line), notes struck together as one, the highest (_line), cut into
+    halves at the bar's middle as half_cells cuts them for the half_recall word; a bar in no part of the form is left
+    out."""
+    if R.MELODY not in song.notes:
+        return []
+    own = {i for i, _, _ in chords_mod._own_parts(song)}
+    mine = {k for i, w in phrase_windows(song) if i is not None and i in own for k in w}
+    halves = half_cells(sorted(arrangement_mod._line(tune_line(song, R.MELODY))), song.bars)
+    return [(j // 2, c[3], c[4]) for j, c in enumerate(halves) if c and j // 2 in mine and len(c[4]) >= SHAPE_NOTES]   # two halves a bar
+
+
+def song_shapes(song: readings_mod.Song) -> tuple:
+    """A song's shape habit and its busy half bars' shapes: (the habit, [(the half's onsets, its shape)]), or (None, [])
+    for a song without a key or with fewer than SHAPE_HALVES busy half bars (busy_halves). The habit is the song's share
+    of busy half bars that are a run, an arpeggio or a pedal (shape_kind), by SHAPE_HABITS: directed from 0.45, free under
+    0.25, mixed between. A shape is the half's pitches as scale steps of the song's key from its first note (the writer's
+    shape_text: "0 1 2 3" a run up, "0 4 0 5 0 6" a pedal under a line, a note off the scale the scale tone under it with
+    a sharp, "0 0# 1"), so a shape counted on one degree is laid on any other and stays in the key; the scale is the one
+    the writer writes the song's key in (the major or the natural minor)."""
+    halves = busy_halves(song)
+    if song.tonic is None or len(halves) < SHAPE_HALVES:
+        return None, []
+    from .. import harmony
+    from ..writer.tune import shape_text                    # the scale's arithmetic is the writer's (scale_index), as kit_degree's
+    share = sum(1 for _, _, ps in halves if shape_kind(ps) != SHAPE_KINDS[-1]) / len(halves)
+    scale = {(song.tonic + i) % 12 for i in harmony.MODES["major" if song.mode == "major" else "natural_minor"]}
+    return readings_mod.habit_of(share, SHAPE_HABITS), [(len(ps), shape_text(ps, scale)) for _, _, ps in halves]
+
+
+def half_shape_units(songs) -> list:
+    """Each busy half bar of a song's tune (song_shapes: SHAPE_NOTES onsets or more, in a part of the form that is not a
+    repeat) as a unit: its outcome the half's shape, its pitches as scale steps from its first note ("0 1 2 3"); its
+    values the part (melody), the half's onsets and the song's shape habit (directed, mixed, free). What a new half bar
+    of the tune does as a whole: the tune writer had drawn every new note one move at a time from the moves table, and
+    nothing chose what a half bar's notes do together. Mega Man X's busy half bars are a run by step one way, an
+    arpeggio one way or a pedal in 0.40 of cases, a zigzag or nothing recognisable in 0.17; the tunes written from its
+    vocabulary 0.25 and 0.30 (60 songs: 0.26 and 0.34), whatever their token song's habit (a middling Mega Man X tune
+    has half its busy half bars directed, a quarter of them over 0.59)."""
+    out = []
+    for s in songs:
+        habit, shapes = song_shapes(s)
+        for n, shape in shapes:
+            out.append(tables.Unit(s.sid, s.game, shape, {"part": R.MELODY, "onsets": str(n), "habit": habit}))
+    return out
+
+
+def shape_habit_units(songs) -> list:
+    """Each song's shape habit for its tune (song_shapes: directed, mixed, free), one unit a song with SHAPE_HALVES busy
+    half bars or more. A once-a-song word (rhythm.OWN): a song written on a balance token takes its token song's own
+    habit, the pooled draw otherwise; the half_shapes word is drawn under it."""
+    out = []
+    for s in songs:
+        habit, _ = song_shapes(s)
+        if habit is not None:
+            out.append(tables.Unit(s.sid, s.game, habit, {"part": R.MELODY}))
+    return out
+
+
 def melody_cell_units(songs) -> list:
     """Each bar of each song's tune as a unit: its outcome the bar's cell
     (melody_cells), its values the part, the tempo band, the part's weight

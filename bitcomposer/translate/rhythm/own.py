@@ -44,6 +44,8 @@ OWN = {                               # the once-a-song words answered by the to
     # intervals to the tune's note (many answers a place: the song's profile). No pooled table behind either
     "counter_with": ("rhythm", "counter_with_units", ("part", "place")),
     "counter_intervals": ("rhythm", "counter_interval_units", ("part", "place", "line")),
+    # how directed the tune is half bar by half bar (runs, arpeggios, pedals): the habit its new half bars' shapes are drawn under
+    "shape_habits": ("rhythm", "shape_habit_units", ("part",)),
 }
 
 

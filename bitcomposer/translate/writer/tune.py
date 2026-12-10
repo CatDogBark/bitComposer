@@ -460,6 +460,8 @@ MOVES = [f"{m:+d}" if m else "0" for m in range(-LEAP - 1, LEAP + 2)]   # every 
 ECHO_SHARES = {"same": 0.3, "earlier": 0.3, "new": 0.4}   # the urn's shares where no recall table is given
 CONTINUE = 0.8                        # when the bar before echoed an earlier bar, the share of "earlier" draws that go on with the bar after it
                                       # (the fallback without a recall_continues table, round 50)
+SHAPE_TRIES = 4                       # shapes drawn for a new half bar (half_shapes), each laid from the half's first note or moved whole by
+                                      # an octave, before the half's notes are drawn a move at a time as without the word
 
 
 class Cell:
@@ -531,6 +533,72 @@ def from_steps(first: int, steps: list, scale: set) -> list:
     for st in steps:
         i += st
         out.append(scale_pitch(i, scale))
+    return out
+
+
+SHARP = "#"                           # a half bar's shape (half_shapes): the mark of a note off the scale, written as the scale tone under it
+
+
+def shape_text(pitches: list, scale: set) -> str:
+    """A half bar's notes as a shape (the half_shapes word's outcome): each note's place in scale tones (scale_index)
+    counted from the first note's, with SHARP where the note is off the scale (its place is then the scale tone under it,
+    so the note is that tone raised a semitone): "0 1 2 3" a run up the scale, "0 -2 -4" a triad down, "0 4 0 5 0 6" a
+    pedal under a line, "0 0# 1" a chromatic step between two scale tones, "0# 1" a line that starts off the scale.
+    Counted in the song's key, a shape is laid on any degree of any key (lay_shape)."""
+    base = scale_index(int(round(pitches[0])), scale)
+    out = []
+    for m in pitches:
+        m = int(round(m))
+        out.append(f"{scale_index(m, scale) - base}{SHARP if m % 12 not in scale else ''}")
+    return " ".join(out)
+
+
+def half_shape(table, onsets: int, habit: str | None, first: int, register: tuple, scale: set, rng: random.Random) -> tuple:
+    """A shape for a new half bar of the tune (the half_shapes word) of `onsets` notes, laid from its first note `first`
+    (lay_shape): (the pitches, how) where every note is inside `register` ("shape"), else (the pitches, "octave") where
+    one of the SHAPE_TRIES shapes drawn fits moved whole by an octave, else (None, "register"); (None, "onsets") without a
+    draw where the table counted no half of so many onsets. The shapes are drawn on `rng` under the part (the melody's),
+    the onsets and the song's shape habit, the habit's level mixed with every habit's of as many onsets by the table's
+    own back-off; the draw is floored at the onsets, so a shape always has the half's notes. Kept to the habit's own
+    shapes wherever two songs had them (as a plan's draw keeps to a level PLAN_SONGS reach), the 60 songs written from
+    Mega Man X's vocabulary came no nearer the game's songs of each habit (the share of busy half bars directed, on the
+    game's directed, free and mixed songs' tokens: 0.43, 0.08, 0.54 against the back-off's 0.47, 0.15, 0.35 and the
+    game's own 0.59, 0.13, 0.34), and repeated their notes more (0.18 of moves against 0.16, the token songs' 0.16). A
+    shape laid at the first note's pitch is taken before one moved an octave, so the line enters the half by the move
+    drawn for its first note wherever a shape allows: with the octave tried first among each draw's own placings, 57 of
+    432 shapes in those songs had entered their half by a leap of an octave or so; tried last, 8 of 435 (both with the
+    habit's own shapes kept to; with the back-off, 7 of 439)."""
+    ctx = tuple({"part": R.MELODY, "onsets": str(onsets), "habit": habit}.get(c, "?") for c in table.conditionings)
+    floor = table.conditionings.index("onsets") + 1 if "onsets" in table.conditionings else len(ctx)
+    if not table.votes.get(ctx[:floor]):
+        return None, "onsets"
+    tried = []
+    for _ in range(SHAPE_TRIES):                            # a shape laid at the first note's pitch, the first that fits
+        drawn = table.draw(ctx, rng, floored=False, floor_k=floor)
+        if len(drawn.split()) != onsets:
+            continue
+        laid = lay_shape(first, drawn, scale)
+        if all(register[0] <= m <= register[1] for m in laid):
+            return laid, "shape"
+        tried.append(laid)
+    for laid in tried:                                      # else one of them moved whole by an octave into the register
+        for shift in (-12, 12):
+            if all(register[0] <= m + shift <= register[1] for m in laid):
+                return [m + shift for m in laid], "octave"
+    return None, "register"
+
+
+def lay_shape(first: int, shape: str, scale: set) -> list:
+    """A shape (shape_text) laid from a first note in a scale: the first note where it is, each other note the scale tone
+    as many places from the first note's as the shape says (the first note off the scale: from the scale tone under it,
+    as shape_text counts it), a semitone over it where the shape marks it SHARP. The first note's own mark is not laid:
+    the line's first note is placed before the shape is drawn. Laid on a degree where the scale tone over the marked one
+    is a semitone away, a marked note is that scale tone (a chromatic passing note on a degree without room for one)."""
+    base = scale_index(int(first), scale)
+    out = [int(first)]
+    for token in shape.split()[1:]:
+        sharp = token.endswith(SHARP)
+        out.append(scale_pitch(base + int(token[:-1] if sharp else token), scale) + int(sharp))
     return out
 
 
@@ -801,7 +869,8 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
            off_scale: dict | None = None, clash_rates: dict | None = None, recall_moves=None, moves_rng: random.Random | None = None,
            habit_at=None, envelope_at=None, move_profile: dict | None = None, shortest: float | None = None,
            lengths: dict | None = None, lengths_rng: random.Random | None = None, with_lead: dict | None = None,
-           places: tuple | None = None, kit: dict | None = None, with_kit: float | None = None) -> tuple[list, list, list]:
+           places: tuple | None = None, kit: dict | None = None, with_kit: float | None = None,
+           shape_habit: str | None = None, shapes_rng: random.Random | None = None) -> tuple[list, list, list]:
     """The melody written for the song (the module): bar by bar through the
     urn, as the bass and drums are. A bar's cell is its rhythm and its
     intervals; the urn keeps the bar before's cell, returns to an earlier
@@ -921,8 +990,38 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
     own count with fewer notes off the kit's hits; a bar moved for
     its places takes a rhythm that keeps the share with the kit
     where one does. The tune's bars were drawn with no word of the
-    kit under them. Returns [(start, end, midi)], the bars' rhythms
-    and a log."""
+    kit under them. `shape_habit`: the song's shape habit (the
+    shape_habits word, plan-drawn, its token song's own first;
+    directed, mixed, free). With it and the half_shapes word, a new
+    half bar of SHAPE_NOTES onsets or more is written as a shape: its
+    first note placed as before, one move from the note before, then a
+    shape drawn for the half's onsets under the habit (on
+    `shapes_rng`, a stream of its own) and laid from that note by
+    scale steps, kept where every note is inside the bar's register,
+    else another drawn, else one of them moved whole by an octave
+    where that fits (half_shape), else the half as the moves draw
+    it. The half's moves are drawn all the same, so the tune's own
+    stream stands, and are left where a shape is laid. A shape's moves
+    are counted in the tune's running shares as any note's are
+    (realize), and the moves drawn after it are held by them as before;
+    the shape itself, chosen as a whole, is never refused for them.
+    Held as single moves are (a shape refused while the tune is over
+    its share of a class of move the shape makes), the 60 songs
+    written from Mega Man X's vocabulary kept their token songs' moves
+    nearer (moves of a fourth or more 0.17 of moves against 0.20, the
+    token songs' 0.15) and were more directed (0.35 of busy half bars
+    against 0.28), but further from their own token songs' share of
+    them (0.37 on average against 0.29, the songs' own 0.28): the step
+    shapes are never refused, and the holds leaned the shapes toward
+    them. The writer had drawn every new note one move at a time and
+    nothing chose what a half bar's notes do together: the tunes
+    written from Mega Man X's vocabulary had a run, an arpeggio or a
+    pedal in 0.25 of their busy half bars where the game's tunes have
+    0.40, and a zigzag or nothing recognisable in 0.30 against 0.17,
+    the vocabulary's middling tune on every song; a tune's share of
+    them sat 0.23 from its token song's on average, 0.17 with the
+    shapes. Returns [(start, end, midi)], the bars' rhythms and a
+    log."""
     tonic, mode = key if key else (0, "major")
     scale = {(tonic + i) % 12 for i in harmony.MODES["major" if mode == "major" else "natural_minor"]}
     bars = [(a, b, struck) for _, a, b, struck in rhythm.all_bars_of(song, role)]
@@ -938,6 +1037,11 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
     recall_moves = recall_moves.table if hasattr(recall_moves, "table") else recall_moves   # the recall_moves word (round 100), drawn on
     moves_rng = moves_rng if moves_rng is not None else rng                                  # an own stream; the moves drawn, for the log
     moves_drawn = Counter()
+    shape_table = models["half_shapes"] if shape_habit is not None and "half_shapes" in models else None   # what a new half bar's notes do as a
+    shape_table = getattr(shape_table, "table", shape_table)                                                # whole, drawn under the song's habit on
+    shapes_rng = shapes_rng if shapes_rng is not None else random.Random(f"{role}:half shapes")            # a stream of its own (half_shapes)
+    shaped = {}                                             # bar -> its new halves of SHAPE_NOTES onsets or more: (how each was written, its onsets,
+                                                            # the pitches laid where it is a shape), to say whether a later pass changed a shape
 
     def rate_for(rates, strong: bool):
         return rates.get("strong" if strong else "weak") if rates else None
@@ -1556,15 +1660,13 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
             clash_run[place][0] += (any((new - pc) % 12 in upper_mod.CLASH for pc in pcs)
                                     - any((old - pc) % 12 in upper_mod.CLASH for pc in pcs))
 
-    def new_cell(k: int, positions: list, shape: str, phrase_start_midi: float | None, a0: float, b0: float) -> Cell:
-        """A new cell for bar k: the notes from the moves table under the phrase's contour."""
-        nonlocal last_midi, last_move, last_time
-        a, b, _ = bars[k]
-        reg = reg_of(k)
-        targets = contour_targets(shape, phrase_size)
-        pitches, midi, move, t_from = [], last_midi, last_move, last_time
-        if not reg[0] <= midi <= reg[1]:
-            midi = float(upper_mod.in_register(int(round(midi)), reg))   # the line enters its stretch's register by octaves (round 92)
+    def drawn_moves(k: int, positions: list, midi: float, move: str, t_from: float | None, reg: tuple, targets: tuple,
+                    phrase_start_midi: float | None, a0: float, b0: float) -> tuple:
+        """Notes at these onsets of bar k drawn a move at a time from the moves table (draw_move) under the phrase's contour,
+        from the line's state (its last note, its last move, when that note fell): (the pitches, and the state after
+        them). A new bar's or a new half's notes."""
+        a = bars[k][0]
+        pitches = []
         for p in positions:
             t = a + p
             third = min(2, int(3 * (t - a0) / max(1e-9, b0 - a0)))
@@ -1580,6 +1682,49 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
             move = f"{step:+d}" if step else "0"
             pitches.append(midi)
             t_from = t
+        return pitches, midi, move, t_from
+
+    def shape_of_half(k: int, positions: list, first: float, reg: tuple) -> list | None:
+        """A shape for a new half of bar k at these onsets from its first note (half_shape, on `shapes_rng`), said in
+        `shaped` for the log: the pitches, or None."""
+        laid, how = half_shape(shape_table, len(positions), shape_habit, int(round(first)), reg, scale, shapes_rng)
+        shaped.setdefault(k, []).append((how, tuple(positions), tuple(laid) if laid is not None else None))
+        return [float(m) for m in laid] if laid is not None else None
+
+    def new_half(k: int, positions: list, midi: float, move: str, t_from: float | None, reg: tuple, targets: tuple,
+                 phrase_start_midi: float | None, a0: float, b0: float) -> tuple:
+        """A new half of bar k (or a new bar's notes, where the tune has no half_shapes word): its notes drawn a move at a
+        time (drawn_moves), and where the half has SHAPE_NOTES onsets or more and the word is there, a shape laid from the
+        first of them in place of the rest (shape_of_half). The moves are drawn all the same, so the tune's stream stands
+        and a half no shape fits is the half the moves drew. (the pitches, and the line's state after them)."""
+        pitches, midi_, move_, t_ = drawn_moves(k, positions, midi, move, t_from, reg, targets, phrase_start_midi, a0, b0)
+        if shape_table is None or len(positions) < rhythm.SHAPE_NOTES:
+            return pitches, midi_, move_, t_
+        laid = shape_of_half(k, positions, pitches[0], reg)
+        if laid is None:
+            return pitches, midi_, move_, t_
+        return laid, laid[-1], last_move_of(laid, None), bars[k][0] + positions[-1]
+
+    def new_cell(k: int, positions: list, shape: str, phrase_start_midi: float | None, a0: float, b0: float) -> Cell:
+        """A new cell for bar k: the notes from the moves table under the phrase's contour; with the half_shapes word, a
+        half at a time, a half of SHAPE_NOTES onsets or more written as a shape where one fits (new_half)."""
+        nonlocal last_midi, last_move, last_time
+        a, b, _ = bars[k]
+        reg = reg_of(k)
+        targets = contour_targets(shape, phrase_size)
+        midi, move, t_from = last_midi, last_move, last_time
+        if not reg[0] <= midi <= reg[1]:
+            midi = float(upper_mod.in_register(int(round(midi)), reg))   # the line enters its stretch's register by octaves (round 92)
+        if shape_table is None:
+            pitches, midi, move, t_from = drawn_moves(k, positions, midi, move, t_from, reg, targets, phrase_start_midi, a0, b0)
+        else:
+            shaped.pop(k, None)
+            pitches, half = [], meters[k] / 2.0
+            positions = [p for p in positions if p < half] + [p for p in positions if p >= half]
+            for h in (0, 1):
+                ms, midi, move, t_from = new_half(k, [p for p in positions if (p < half) == (h == 0)], midi, move, t_from, reg, targets,
+                                                  phrase_start_midi, a0, b0)
+                pitches += ms
         last_midi, last_move = midi, move
         return realize(k, positions, pitches)
 
@@ -1592,12 +1737,14 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
         HALF_CELL_NOTES notes is no cell and stays as drawn (round 47, 2026-10-28): the word counts halves of two notes
         and more, and the urn run on every half had replaced the tune's held halves with recalled two-note ones, so the
         written medium tune had 0.11 of its bars at one or two notes where FFVI's has 0.27, and sat a note a bar denser
-        at every habit tier (sparse 2.7 against 2.0, medium 5.1 against 4.1, dense 8.2 against 7.0)."""
+        at every habit tier (sparse 2.7 against 2.0, medium 5.1 against 4.1, dense 8.2 against 7.0). With the half_shapes
+        word a new half of SHAPE_NOTES onsets or more is a shape laid from its first note, where one fits (new_half)."""
         nonlocal last_midi, last_move, last_time
         a, b, _ = bars[k]
         reg = reg_of(k)
         half = meters[k] / 2.0
         chord = _chord_in_bar(song, a)
+        shaped.pop(k, None)                                 # the bar written again (a phrase drawn again): its halves said afresh
         root = chord[0] if chord else tonic
 
         def half_key(ps: list, ms: list) -> str:
@@ -1668,23 +1815,9 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                     first = max((x for x in range(first - 4, first + 5) if low <= x <= high and (x == first or x % 12 in scale)),
                                 key=lambda x: (-adds_over(a, pos_h, from_intervals(x, steps)), -abs(x - first), -x), default=first)
                 ms = fold_cell(from_intervals(first, steps), reg)   # the half's intervals exact (round 41), the whole half folded in
-            else:
-                pos_h, ms = [p for p in positions if (p < half) == (h == 0)], []
-                for p in pos_h:
-                    t = a + p
-                    third = min(2, int(3 * (t - a0) / max(1e-9, b0 - a0)))
-                    aim = (phrase_start_midi + targets[third]) if phrase_start_midi is not None else None
-                    strong = abs(p - round(p)) < rhythm.NEAR
-                    tone = phrases.against_chord(midi, t_from, song) if t_from is not None else "no chord"
-                    step = draw_move(moves_table, move, mode, midi, rng, reg, scale, strong, _chord_in_bar(song, t), upper_mod.sounding_pcs(clash_line, t), aim,
-                                     step_habit, repeat_habit, rate, repeat_rate=rep_rate, over_repeats=over_repeats(), over_chord=over_chord(), tone=tone,
-                                     under_chord=wants_chord(), off_rate=rate_for(off_scale, strong), off_over=over_rate(off_run, off_scale, strong),
-                             clash_rate=rate_for(clash_rates, strong), clash_over=over_rate(clash_run, clash_rates, strong),
-                             far_over=over_far(), third_over=over_third())
-                    midi = midi + step
-                    move = f"{step:+d}" if step else "0"
-                    ms.append(midi)
-                    t_from = t
+            else:                                           # a new half: its notes a move at a time, or a shape from its first (new_half)
+                pos_h = [p for p in positions if (p < half) == (h == 0)]
+                ms, midi, move, t_from = new_half(k, pos_h, midi, move, t_from, reg, targets, phrase_start_midi, a0, b0)
             if ms:
                 if key_ is not None:
                     move = last_move_of(ms, midi)               # the half's own last move (round 181), not its last note's distance from the note before the half
@@ -1717,6 +1850,7 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
         bars, a rhythm with other intervals 0.06)."""
         nonlocal last_midi, last_move
         a, b, _ = bars[k]
+        shaped.pop(k, None)                                 # a bar come back is no new half (a phrase drawn again over a bar written new)
         chord = _chord_in_bar(song, a)
         root = chord[0] if chord else tonic
         low, high = reg_of(k)
@@ -2065,6 +2199,20 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
     if half_kinds:
         c = Counter(kd for ks in half_kinds.values() for kd in ks)
         log.append("halves (half_recall): " + ", ".join(f"{kd} {c[kd]}" for kd in ("same", "earlier", "new", "rest") if c[kd]) + f" over {len(half_kinds)} new bars")
+    if shape_table is not None:                             # the new halves written as a shape (half_shapes), and those a later pass changed: the
+        said = [(k, e) for k, es in sorted(shaped.items()) for e in es]   # places or the kit moving the bar's notes (realize, on_places), the
+        ways, timed, bent = Counter(e[0] for _, e in said), 0, 0           # phrase's ending re-pitching its last note
+        for k, (_, pos, laid) in said:
+            here = list(zip(cells[k].positions, (int(round(m)) for m in cells[k].pitches))) if laid is not None and k in cells else []
+            if laid is None or all(any(abs(p - q) < 1e-6 and m == n for q, n in here) for p, m in zip(pos, laid)):
+                continue
+            ps = [n for _, n in here]
+            whole = any(ps[i:i + len(laid)] == list(laid) for i in range(len(ps) - len(laid) + 1))   # its notes all there, in order: moved in time
+            timed, bent = timed + whole, bent + (not whole)
+        log.append(f"new halves of {rhythm.SHAPE_NOTES} onsets or more written as a shape (half_shapes, the song's shape habit {shape_habit}): "
+                   f"{ways['shape'] + ways['octave']} of {len(said)}" + (f", {ways['octave']} of them moved whole an octave into the register" if ways["octave"] else "")
+                   + f"; drawn a move at a time: {ways['register']} with no shape inside the register in {SHAPE_TRIES} draws, {ways['onsets']} with no shape "
+                   f"of their onsets counted; shapes a later pass changed: {timed} moved in time, {bent} with a note changed or left out")
     if pair_kinds:
         log.append("pairs (pair_recall): " + ", ".join(f"{kd} {pair_kinds[kd]}" for kd in tables.RECALL if pair_kinds[kd]) + f" over {sum(pair_kinds.values())} pairs drawn"
                    + ("; echoes point (recall_sources): " + ", ".join(f"{src} {source_kinds[src]}" for src in rhythm.RECALL_SOURCES if source_kinds[src]) if source_kinds else ""))

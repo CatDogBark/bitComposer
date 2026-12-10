@@ -40,7 +40,8 @@ SOURCES = {                               # a conditioning -> the tables whose o
 }
 # Three conditionings are one name for several facts, so their source is said table by table (read from each table's
 # builder in rhythm/ and from where the writer draws it). `habit` above all: a part's density habit, the tune's echo
-# habit, its step habit, its articulation, the form's length habit, the chords' richness, the kit's density tier.
+# habit, its step habit, its shape habit, its articulation, the form's length habit, the chords' richness, the kit's
+# density tier.
 _DENSITY = {"rhythm": ["habits", "balance"], "bass": ["bass_habits", "balance"], "part_speeds": ["habits", "bass_habits", "balance"],
             "tune_grain": ["habits", "balance"]}
 _KIT = ("drums", "drums" + rhythm.DOUBLE_TABLE, "kit_pieces", "part_textures", "part_entries", "drum_group_habits")   # the kit's own habit, or its tier
@@ -50,6 +51,7 @@ SOURCES_OF = {                            # (a table, one of its conditionings) 
     **{(t, "habit"): ["drum_habits", "balance"] for t in _KIT},
     **{(t, "habit"): ["echo_habits"] for t in _ECHO},
     ("moves", "habit"): ["step_habits"], ("relations", "habit"): ["step_habits"],
+    ("half_shapes", "habit"): ["shape_habits"],
     ("values", "habit"): ["articulation"],
     ("lengths", "habit"): ["length_habits"],
     ("voicings", "habit"): ["voicing_habits"],
