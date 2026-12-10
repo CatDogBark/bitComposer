@@ -128,7 +128,7 @@ def compose_written(vocabulary: str = vocabularies.DEFAULT, pack: str | None = N
     info = {"title": title, "key": key, "tempo": int(round(p.bpm)), "form": p.letters, "bars": p.bars, "band": list(p.band),
             "seconds": int(round(score.seconds)), "vocabulary": label, "sounds": sounds, "seed": seed,
             "carry_theme": perf.themed, "band_returns": perf.band_returns, "performance": perf.name,
-            "echo": out["echo"]["delay"] if out["echo"] else None, "vibrato": done["vibrato"]}
+            "echo": out["echo"]["delay"] if out["echo"] else None, "vibrato": done["vibrato"], "bends": done["bends"]}
     return {"score": score, "title": title, "seed": seed, "sounds": sounds, "vocabulary": vocabulary, "info": info, "plan": p,
             "written": out["written"]}
 

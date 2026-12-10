@@ -200,6 +200,9 @@ class Song:
     vibrato: dict = field(default_factory=dict)      # voice -> its vibrato on its held notes (round 72; the readings' features of source
                                       # "vibrato", reading.vibrato_of_notes): {"held": [by length class], "vib": [by class], "depth",
                                       # "rate", "onset" (the last three where it carries any)}; empty where never read
+    bends: dict = field(default_factory=dict)        # voice -> its notes bent to another pitch that holds (the readings' features of source
+                                      # "bends", reading.bends_of_notes): {"notes", "up", "down", "moves", and "size", "when" where
+                                      # it bends any note up}; empty where never read (a reading made before they were)
 
 
 def double_time(s: Song) -> Song:
@@ -467,6 +470,7 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
             song.echo_sends = {int(k[6:]): float(v) for k, v in echo.items() if k.startswith("voice_")}
             song.echo_sample_sends = {k[7:]: float(v) for k, v in echo.items() if k.startswith("sample_")}   # by the sample's key
         song.vibrato = vibrato_of_features(dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'vibrato'", (sid,)).fetchall()))
+        song.bends = bends_of_features(dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'bends'", (sid,)).fetchall()))
         if any(n > MISREAD * pitched[role] for role, n in under.items()):   # a part's pitch misread: the song is not counted
             out[BELOW_RANGE] += 1
             continue
@@ -576,6 +580,31 @@ def vibrato_of_features(rows: dict) -> dict:
         if len(parts) == 4 and parts[2] in ("held", "vib"):
             d[parts[2]][int(parts[3])] = int(value)
         elif len(parts) == 3 and parts[2] in ("depth", "rate", "onset"):
+            d[parts[2]] = float(value)
+    return out
+
+
+BEND_COUNTS = ("notes", "up", "down", "moves")   # a voice's held bends, counted (reading.bends_of_notes's names)
+BEND_SHAPE = ("size", "when")                     # and the median size and time in of its upward ones, where it has any
+
+
+def bends_of_features(rows: dict) -> dict:
+    """The readings' held-bend features (reading.bends_of_notes's names) as {voice: {"notes", "up", "down", "moves", and
+    "size", "when" where the voice bends any note up}}; empty for a song never read for them, which the counts take as
+    no answer, not as a song that bends nothing (bend_units)."""
+    out = {}
+    for name, value in rows.items():
+        parts = name.split("_")
+        if len(parts) != 3 or parts[0] != "voice":
+            continue
+        try:
+            v = int(parts[1])
+        except ValueError:
+            continue
+        d = out.setdefault(v, {k: 0 for k in BEND_COUNTS})
+        if parts[2] in BEND_COUNTS:
+            d[parts[2]] = int(value)
+        elif parts[2] in BEND_SHAPE:
             d[parts[2]] = float(value)
     return out
 

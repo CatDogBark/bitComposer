@@ -29,19 +29,34 @@ class Reading:
     echo: dict = field(default_factory=dict)       # the song's echo as the SNES chip had it at key-on (echo_of_notes): volume, delay_ms, feedback,
                                                    # and each voice's share of notes that send (voice_N); kept as features of source "echo"
     vibrato: dict = field(default_factory=dict)    # each voice's vibrato on its held notes (vibrato_of_notes, round 72); features of source "vibrato"
+    bends: dict = field(default_factory=dict)      # each voice's notes bent to another pitch that holds (bends_of_notes); features of source "bends"
 
 
 ECHO_FIELDS = ("volume", "delay_ms", "feedback")
 
-# Vibrato (round 72): a note HELD this long or more may carry it (the player's old rule's threshold, kept as the count's);
-# it CARRIES vibrato when its pitch writes swing back and forth through VIBRATO_CYCLES full cycles or more, each swing
-# VIBRATO_MIN_DEPTH cents or more about the centre (a slide is monotonic, a one-off bend is one swing); a swing of
-# VIBRATO_TRILL cents or more is a trill, counted apart. The length classes the word's shares are counted by, in seconds.
-VIBRATO_HOLD = 0.35
+# Vibrato (round 72): a note HELD this long or more may carry it; it CARRIES vibrato when its pitch writes swing back and
+# forth through VIBRATO_CYCLES full cycles or more, each swing VIBRATO_MIN_DEPTH cents or more about the centre (a slide is
+# monotonic, a one-off bend is one swing); a swing of VIBRATO_TRILL cents or more is a trill, counted apart. The length
+# classes the word's shares are counted by, in seconds. The hold was 0.35 s (the player's old rule's threshold, kept as
+# the count's) until the held bends were read: at 170 beats a minute a beat is 0.35 s, so a fast song's written tune had
+# almost no note long enough (one note in a whole written song), where Mega Man X's leads waver on 0.77 of their notes of
+# 0.3 s or more (the bend census's looser test, not note_vibrato's). 0.3 s is the long note of the bend census, and the
+# first class starts there, so a note the performance may give vibrato always has a class (performance.VIBRATO_HOLD is
+# the same number). A reading made before counted the first class from 0.35 s.
+VIBRATO_HOLD = 0.3
 VIBRATO_CYCLES = 1.5
 VIBRATO_MIN_DEPTH = 3.0
 VIBRATO_TRILL = 90.0
-VIBRATO_CLASSES = ((0.35, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, float("inf")))
+VIBRATO_CLASSES = ((0.3, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, float("inf")))
+# A BEND THAT HOLDS: a note keyed on and then moved most of a semitone or more to another pitch that then holds (a guitar
+# note pushed up a whole step ~110 ms in and held). Most pitch writes while a note sounds are not that: the driver writes
+# the NEXT note's pitch just as a note ends, within a few ms of its end, on nearly every note (Spark Mandrill's lead
+# voices: 328 of 347 and 346 of 383 notes have their last write within 40 ms of their end). A write is a held bend when it
+# moves BEND_STEP semitones or more from the pitch held before it (the key-on pitch, or the last held bend's), comes before
+# the note's last BEND_TAIL seconds, and holds BEND_HOLD seconds or more before the next pitch write (or the note's end).
+BEND_STEP = 0.9                       # semitones from the pitch held before: most of a semitone (a vibrato's swing is a tenth of one)
+BEND_HOLD = 0.040                     # seconds the new pitch must sound before the next write: a slide's steps come every 16 ms
+BEND_TAIL = 0.040                     # seconds: a write in the note's last this-many is the driver setting the next note's pitch
 # A HALF-WRITTEN pitch (round 179): the SNES chip's pitch is two registers, the low byte and the high, written one after the
 # other, and the decoder notes the pitch after each write. Where a pitch crosses a high-byte boundary the register holds, between
 # the two writes, the new low byte under the old high byte: a value as much as a semitone off that lasts under a tenth of a
@@ -140,6 +155,68 @@ def vibrato_of_notes(notes) -> dict:
             out[f"voice_{v}_depth"] = statistics.median(depths[v])
             out[f"voice_{v}_rate"] = statistics.median(rates[v])
             out[f"voice_{v}_onset"] = statistics.median(onsets[v])
+    return out
+
+
+def note_bends(note) -> list:
+    """A decoded note's bends that hold (spc.notes.Note: its key-on pitch register and its `bends`, (time, register)
+    while it sounds), in time order: [(semitones from the pitch held before it, seconds from key-on)], empty for none.
+    A write counts where it moves BEND_STEP semitones or more from the pitch held before it (the key-on pitch at first,
+    then the last bend counted), comes before the note's last BEND_TAIL seconds and holds BEND_HOLD seconds or more
+    before the next write or the note's end; a write that does not count leaves the pitch held before as it was, so a
+    slide counts once, where it lands and holds, and a vibrato (swings of a tenth of a semitone) never counts. The
+    driver's write of the next note's pitch at a note's end is in its last BEND_TAIL and never holds that long. On Mega
+    Man X's Spark Mandrill (the whole file, spc.convert.score_of) the two lead guitars' voices 2 and 7 hold 23 and 57
+    such moves, 19 and 38 of them upward, a whole step at the median, the landing 112 and 121 ms into the note."""
+    end = note.end
+    if end is None or note.pitch <= 0 or getattr(note, "noise", False):
+        return []
+    writes = [(t, p) for t, p in note.bends if p > 0]
+    out, held = [], 0.0
+    for i, (t, p) in enumerate(writes):
+        semitones = 12.0 * math.log2(p / note.pitch)
+        until = min(writes[i + 1][0], end) if i + 1 < len(writes) else end
+        if t < end - BEND_TAIL and abs(semitones - held) >= BEND_STEP and until - t >= BEND_HOLD:
+            out.append((semitones - held, t - note.start))
+            held = semitones
+    return out
+
+
+def bends_of_notes(notes) -> dict:
+    """Each voice's bends that hold (note_bends), from the decoded notes: {"voice_N_notes": the notes read (pitched and
+    ended), "voice_N_up": how many of them are bent up and held (their first held bend upward: a bend and its release
+    back down is a bend up), "voice_N_down": how many bent down first, "voice_N_moves": the held bends in all (a note
+    bent and released holds two), and where any is bent up, "voice_N_size": the median semitones of those first upward
+    bends and "voice_N_when": the median seconds from key-on to them}; a voice with no note read has no entries. The
+    count is the note's, by its first bend, since a performance keys a note on under its written pitch and bends it up
+    to it. Across 39 games 2% of the tune's notes are bent up or down and held (Contra III 13.7%, EarthBound 10.8%);
+    Spark Mandrill's voice 2 bends 19 of its 346 notes up and holds them, voice 7 36 of 382 (and 2 down), a whole step
+    94 and 76 ms in at the median. Bent-up notes are local high points 2 to 3 times as often as plain notes and longer
+    (a median 250 to 460 ms against 100 to 200); the bend comes 14 to 233 ms into the note by the game."""
+    counts, sizes, whens = {}, {}, {}
+    for n in notes:
+        if n.end is None or getattr(n, "noise", False) or n.pitch <= 0:
+            continue
+        c = counts.setdefault(n.voice, {"notes": 0, "up": 0, "down": 0, "moves": 0})
+        c["notes"] += 1
+        moves = note_bends(n)
+        if not moves:
+            continue
+        c["moves"] += len(moves)
+        semitones, when = moves[0]
+        if semitones > 0:
+            c["up"] += 1
+            sizes.setdefault(n.voice, []).append(semitones)
+            whens.setdefault(n.voice, []).append(when)
+        else:
+            c["down"] += 1
+    out = {}
+    for v in sorted(counts):
+        for name, value in counts[v].items():
+            out[f"voice_{v}_{name}"] = float(value)
+        if v in sizes:
+            out[f"voice_{v}_size"] = statistics.median(sizes[v])
+            out[f"voice_{v}_when"] = statistics.median(whens[v])
     return out
 
 
@@ -249,6 +326,7 @@ def _read(song: events.Song, snap, grid: beat.Grid | None = None) -> Reading:
     r.echo = echo_of_notes([p.note for p in song.notes if p.note is not None],
                            {p.note.sample: p.sample.key for p in song.notes if p.note is not None and p.sample is not None})
     r.vibrato = vibrato_of_notes([p.note for p in song.notes if p.note is not None])
+    r.bends = bends_of_notes([p.note for p in song.notes if p.note is not None])
     if grid:
         r.chords = harmony.chords(song, grid, roles)
         r.scale = harmony.scale(song, grid, roles, r.chords)       # (tonic, the scale's name, fit)

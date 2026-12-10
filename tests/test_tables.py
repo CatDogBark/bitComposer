@@ -1042,6 +1042,111 @@ class BalanceLevelTests(unittest.TestCase):
         self.assertIsNone(rhythm.vibrato_word("nonsense"))
         self.assertIn("vibrato", packtables.KEPT)
 
+    def test_a_held_note_starts_at_three_tenths_of_a_second(self):
+        """The vibrato's held note is 0.3 s or more (it was 0.35, a beat at 170 beats a minute, so a fast song's tune had
+        almost none), and the word's first length class starts there, as the performance's hold does: a note of 0.32 s
+        is counted in the first class, one of 0.29 s in none."""
+        from types import SimpleNamespace
+        from bitcomposer import performance
+        from bitcomposer.translate import reading
+        self.assertEqual(reading.VIBRATO_HOLD, 0.3)
+        self.assertEqual(reading.VIBRATO_CLASSES[0], (0.3, 0.5))
+        self.assertEqual(performance.VIBRATO_HOLD, reading.VIBRATO_HOLD)
+        self.assertEqual((reading.vibrato_class(0.29), reading.vibrato_class(0.3), reading.vibrato_class(0.32), reading.vibrato_class(0.5)), (None, 0, 0, 1))
+        plain = lambda start, length: SimpleNamespace(voice=0, start=start, end=start + length, pitch=0x1000, bends=[], noise=False)   # noqa: E731
+        f = reading.vibrato_of_notes([plain(0.0, 0.32), plain(1.0, 0.29), plain(2.0, 0.6)])
+        self.assertEqual((f["voice_0_held"], f["voice_0_held_0"], f["voice_0_held_1"]), (2.0, 1.0, 1.0))
+
+    def test_a_note_bent_and_held_is_read(self):
+        """A note keyed on and then moved most of a semitone or more to another pitch that holds is a held bend
+        (reading.note_bends): the write must move BEND_STEP semitones or more from the pitch held before it, come before
+        the note's last 40 ms and hold 40 ms or more before the next write or the note's end. The driver's write of the
+        next note's pitch as a note ends, a vibrato and a bend that does not hold are none. Each voice's notes are
+        counted by their first held bend, up or down (bends_of_notes), with the median size and time in of the upward
+        ones, and kept with the readings as features of source "bends" (store.keep_bends), read back for the counts
+        (readings.bends_of_features)."""
+        import math
+        from types import SimpleNamespace
+        from bitcomposer.translate import reading, store
+        p0 = 0x1000
+        st = lambda semitones: round(p0 * 2 ** (semitones / 12))   # noqa: E731
+
+        def note(voice, start, length, writes=(), noise=False, end=True):
+            return SimpleNamespace(voice=voice, start=start, end=start + length if end else None, pitch=p0, noise=noise,
+                                   bends=[(start + t, st(s)) for t, s in writes])
+        moves = lambda n: [(round(s, 2), round(t, 3)) for s, t in reading.note_bends(n)]   # noqa: E731
+        self.assertEqual(moves(note(0, 0.0, 0.3, [(0.295, 5.0)])), [])                 # the next note's pitch, 5 ms before the end
+        self.assertEqual(moves(note(0, 0.0, 0.3, [(0.27, -3.0)])), [])                 # 30 ms before the end: in the last 40 ms
+        self.assertEqual(moves(note(0, 0.0, 0.5, [(0.11, 2.0), (0.497, 7.0)])), [(2.0, 0.11)])   # up a whole step 110 ms in, held
+        self.assertEqual(moves(note(0, 0.0, 0.4, [(0.06, 0.05), (0.075, 0.89), (0.09, 1.84), (0.105, 1.99), (0.397, -4.0)])),
+                         [(1.99, 0.105)])                                               # a quick slide counts where it lands and holds
+        self.assertEqual(moves(note(0, 0.0, 0.4, [(0.1, -1.0)])), [(-1.0, 0.1)])       # a bend down
+        self.assertEqual(moves(note(0, 0.0, 0.4, [(0.1, 2.0), (0.25, 0.0)])), [(2.0, 0.1), (-2.0, 0.25)])   # bent and released
+        self.assertEqual(moves(note(0, 0.0, 0.4, [(0.1, 2.0), (0.12, 0.0)])), [])      # pushed up 20 ms only: no bend that holds
+        self.assertEqual(moves(note(0, 0.0, 0.4, [(0.1, 0.8)])), [])                   # under BEND_STEP
+        wobble = [(0.1 + 0.01 * k, 0.6 * math.sin(2 * math.pi * 5.5 * 0.01 * k)) for k in range(80)]   # a wide vibrato, 60 cents
+        self.assertEqual(moves(note(0, 0.0, 1.0, wobble)), [])
+        self.assertEqual(moves(note(0, 0.0, 0.4, [(0.1, 2.0)], noise=True)), [])
+        self.assertEqual(moves(note(0, 0.0, 0.4, [(0.1, 2.0)], end=False)), [])
+        notes = [note(0, 0.0, 0.5, [(0.1, 2.0), (0.495, 3.0)]), note(0, 1.0, 0.5, [(0.12, 1.0), (0.3, 0.0)]),   # the tune: two up (one
+                 note(0, 2.0, 0.3, [(0.08, -2.0)]), note(0, 3.0, 0.2, [(0.198, 4.0)]), note(0, 4.0, 1.0, wobble),   # released), one down
+                 note(1, 0.0, 0.5, [(0.497, 2.0)]), note(1, 1.0, 0.5), note(2, 0.0, 0.1, noise=True)]           # the counter: none
+        f = reading.bends_of_notes(notes)
+        self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_0_") and k[8:] in ("notes", "up", "down", "moves")},
+                         {"voice_0_notes": 5.0, "voice_0_up": 2.0, "voice_0_down": 1.0, "voice_0_moves": 4.0})
+        self.assertAlmostEqual(f["voice_0_size"], 1.5, places=2)                         # the median of 2 and 1
+        self.assertAlmostEqual(f["voice_0_when"], 0.11, places=3)                        # of 0.10 and 0.12 s
+        self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_1_")},
+                         {"voice_1_notes": 2.0, "voice_1_up": 0.0, "voice_1_down": 0.0, "voice_1_moves": 0.0})   # read, none bent: no size
+        self.assertFalse(any(k.startswith("voice_2_") for k in f))                       # a noise voice: not read
+        db = store.connect(":memory:")
+        store.keep_bends(db, "sid", f)
+        kept = dict(db.execute("SELECT name, value FROM features WHERE song = 'sid' AND source = ?", (store.BENDS,)).fetchall())
+        db.close()
+        self.assertEqual(kept, f)
+        back = rhythm.readings.bends_of_features(kept)
+        self.assertEqual(back[0], {"notes": 5, "up": 2, "down": 1, "moves": 4, "size": f["voice_0_size"], "when": f["voice_0_when"]})
+        self.assertEqual(back[1], {"notes": 2, "up": 0, "down": 0, "moves": 0})
+        self.assertEqual(rhythm.readings.bends_of_features({}), {})                       # never read: nothing, not a voice of no bends
+
+    def test_a_parts_held_bends_are_a_counted_word(self):
+        """The `bends` word: one unit a part a song for the tune and the counter (BEND_PARTS), its outcome the share of
+        the part's notes bent up and held (every voice of the part, a tune's second voice too; in hundredths), the
+        usual size in whole semitones and the usual time in (to 20 ms), from the voice that bends the most notes up;
+        "0.00:0:0.00" for a part read with no note bent up (a bend down is no part of it); no unit for a song never read
+        for bends. Kept (packtables.KEPT) and answered by the token song first (rhythm.OWN)."""
+        from bitcomposer.translate import packtables
+        chords = [Span(0.0, 8.0, 0, "", 1.0)]
+        s = rhythm.Song("t", 4, 4, [(0.0, 4.0), (4.0, 8.0)], chords, bpm=100.0, sid="id", game="G", numbers=[0, 1], parts=[(0, 2)])
+        s.notes["melody"] = [(float(i), 1.0, 72.0, "sa") for i in range(8)]
+        s.notes["counter"] = [(float(i), 1.0, 60.0, "sc") for i in range(8)]
+        s.notes["accompaniment"] = [(float(i), 1.0, 64.0, "sb") for i in range(8)]
+        s.voice_notes = {0: ("melody", s.notes["melody"]), 5: ("melody", s.notes["melody"]), 1: ("counter", s.notes["counter"]),
+                         2: ("accompaniment", s.notes["accompaniment"])}
+        self.assertEqual(rhythm.bend_units([s]), [])                                     # never read: no unit
+        s.bends = rhythm.readings.bends_of_features({
+            "voice_0_notes": 340.0, "voice_0_up": 19.0, "voice_0_down": 0.0, "voice_0_moves": 23.0, "voice_0_size": 1.975, "voice_0_when": 0.094,
+            "voice_5_notes": 60.0, "voice_5_up": 5.0, "voice_5_down": 0.0, "voice_5_moves": 5.0, "voice_5_size": 1.0, "voice_5_when": 0.2,
+            "voice_1_notes": 200.0, "voice_1_up": 0.0, "voice_1_down": 6.0, "voice_1_moves": 6.0,
+            "voice_2_notes": 100.0, "voice_2_up": 30.0, "voice_2_down": 0.0, "voice_2_moves": 30.0, "voice_2_size": 3.0, "voice_2_when": 0.05})
+        units = {u.values["part"]: u.outcome for u in rhythm.bend_units([s])}
+        self.assertEqual(units, {"melody": "0.06:2:0.10", "counter": "0.00:0:0.00"})   # 24 of 400; the busiest voice's 1.98 st at 94 ms;
+        self.assertEqual(rhythm.bend_word(units["melody"]), {"share": 0.06, "size": 2, "when": 0.1})   # the accompaniment's not counted
+        self.assertEqual(rhythm.bend_word("0.00:0:0.00"), {"share": 0.0, "size": 0, "when": 0.0})
+        self.assertIsNone(rhythm.bend_word("nonsense"))
+        self.assertIsNone(rhythm.bend_word("0.1:2"))
+        self.assertEqual(rhythm.BEND_PARTS, ("melody", "counter"))
+        self.assertIn("bends", packtables.KEPT)
+        self.assertEqual(packtables.KEPT["bends"][:4], ("rhythm", "bend_units", {}, ("part",)))
+        self.assertEqual(rhythm.OWN["bends"], ("rhythm", "bend_units", ("part",)))
+        from unittest import mock
+        with mock.patch.dict(rhythm.OWN, {"bends": rhythm.OWN["bends"]}, clear=True):   # the word alone: the others need a fuller song
+            answers = {(u.values["word"], u.values["context"]): u.outcome for u in rhythm.own_units([s])}
+        self.assertEqual(answers, {("bends", "melody"): "0.06:2:0.10", ("bends", "counter"): "0.00:0:0.00"})
+        self.assertIn("vibrato", rhythm.OWN)                                               # and the patch undone
+        table = packtables.fit("bends", rhythm.bend_units([s]))
+        self.assertEqual((table["units"], table["songs"], table["shape"]), (2, 1, ["part"]))
+
     def test_the_parts_level_and_sample_are_the_line_voices(self):
         """Round 70: a layered part's level on the token (the fifth field) is its LINE voice's median level, not the median
         over every voice's notes, and its sample (the eighth field) the line voice's; the sixth field's shares are counted

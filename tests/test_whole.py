@@ -3861,7 +3861,8 @@ class SongsOwnAnswersTests(unittest.TestCase):
                 continue
             self.assertEqual(packtables.KEPT[word][:2], (module, builder), word)                   # the pooled table's own module, builder and shape
             self.assertEqual(tuple(packtables.KEPT[word][3]), shape, word)
-        self.assertEqual(len(rhythm.OWN), 21)                                                      # three in round 172, thirteen in 173, two in 174, one in 176
+        self.assertEqual(len(rhythm.OWN), 22)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
+                                                                                                   # two in 177, and the held bends
         self.assertEqual(tuple(packtables.KEPT["song_answers"][3]), rhythm.OWN_SHAPE)
         self.assertEqual(rhythm.own_context(("melody", "major", "strong")), "melody|major|strong")
         units = rhythm.own_units([self._song()])

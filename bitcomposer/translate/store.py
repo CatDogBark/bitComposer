@@ -159,6 +159,7 @@ def keep(db, reading) -> None:
                    [(sid, "soundtrack", k, float(v)) for k, v in r.measures.items()])
     keep_echo(db, sid, getattr(r, "echo", None) or {})
     keep_vibrato(db, sid, getattr(r, "vibrato", None) or {})
+    keep_bends(db, sid, getattr(r, "bends", None) or {})
     db.commit()
 
 
@@ -172,6 +173,7 @@ LEAD_MARKS = "source = 'lead' OR (source = 'render' AND name LIKE 'voice_lufs_%'
 
 ECHO = "echo"                        # the features source the song's echo is kept under (reading.echo_of_notes's dict; round 70)
 VIBRATO = "vibrato"                  # and each voice's vibrato on its held notes (reading.vibrato_of_notes's dict; round 72)
+BENDS = "bends"                      # and each voice's notes bent to another pitch that holds (reading.bends_of_notes's dict)
 
 
 def keep_echo(db, sid: str, echo: dict) -> None:
@@ -182,6 +184,12 @@ def keep_echo(db, sid: str, echo: dict) -> None:
 def keep_vibrato(db, sid: str, vibrato: dict) -> None:
     """A song's voices' vibrato (reading.vibrato_of_notes) as features of source VIBRATO, replacing an older one."""
     _keep_features(db, sid, VIBRATO, vibrato)
+
+
+def keep_bends(db, sid: str, bends: dict) -> None:
+    """A song's voices' held bends (reading.bends_of_notes) as features of source BENDS, replacing an older one. A song
+    read before they were has none, and its counts take it as never read for them (rhythm.bend_units), not as unbent."""
+    _keep_features(db, sid, BENDS, bends)
 
 
 def _keep_features(db, sid: str, source: str, values: dict) -> None:
