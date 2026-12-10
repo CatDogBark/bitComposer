@@ -155,11 +155,12 @@ flowchart LR
 | `echo` | part | compose, echo_for, echo_word | - | the song's echo as the chip had it: its volume of full, its delay in ms, its feedback, the parts that send to it and the parts that stay dry, drawn once a song on its own stream (round 70) |
 | `attacks` | part | attack_for | - | whether a part's line plays a struck sample (its strike over 6 dB above its loop body: a sound that decays) or a sustaining one, by the part; a built-in set's pool rule matches the drawn class (FFVI's tunes: sustaining in 63 of 66 songs) |
 
-### the performance (what the player adds to a written song) (1)
+### the performance (what the player adds to a written song) (2)
 
 | table | shape | drawn in | conditions | what it counts |
 |---|---|---|---|---|
-| `vibrato` | part | vibrato_words | - | a part's vibrato on its held notes: the share carrying it in each length class (0.35-0.5 s, 0.5-1, 1-2, 2 and over), its depth in cents, its rate in Hz and its onset in seconds, drawn once a song a part by the player's performance on its own stream (round 72) |
+| `vibrato` | part | vibrato_words | - | a part's vibrato on its held notes: the share carrying it in each length class (0.3-0.5 s, 0.5-1, 1-2, 2 and over; 0.35-0.5 s for the first before the held bends were read), its depth in cents, its rate in Hz and its onset in seconds, drawn once a song a part by the player's performance on its own stream (round 72) |
+| `bends` | part | bend_words | - | the tune's or the counter-line's notes bent up and held (keyed on, then moved most of a semitone or more to a pitch that holds 40 ms or more): the share of the part's notes, the usual size in semitones and the usual time into the note the bend lands, drawn once a song a part by the player's performance on its own stream, the token song's own answer first |
 
 ### counted and kept, read by nothing (10)
 
@@ -512,6 +513,7 @@ flowchart LR
 flowchart LR
   subgraph stage_performance["the performance (what the player adds to a written song)"]
     vibrato["vibrato"]
+    bends["bends"]
   end
 ```
 

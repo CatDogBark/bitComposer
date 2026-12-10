@@ -4035,8 +4035,8 @@ class SongsOwnAnswersTests(unittest.TestCase):
                 continue
             self.assertEqual(packtables.KEPT[word][:2], (module, builder), word)                   # the pooled table's own module, builder and shape
             self.assertEqual(tuple(packtables.KEPT[word][3]), shape, word)
-        self.assertEqual(len(rhythm.OWN), 22)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
-                                                                                                   # two in 177, and the tune's shape habit
+        self.assertEqual(len(rhythm.OWN), 23)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
+                                                                                                   # two in 177, the held bends and the tune's shape habit
         self.assertEqual(tuple(packtables.KEPT["song_answers"][3]), rhythm.OWN_SHAPE)
         self.assertEqual(rhythm.own_context(("melody", "major", "strong")), "melody|major|strong")
         units = rhythm.own_units([self._song()])
@@ -4290,7 +4290,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4070)
+        self.assertEqual(len(answers), 4170)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)
@@ -5184,9 +5184,9 @@ class NewTablesTests(unittest.TestCase):
         self.assertTrue(tokens[-2].startswith("top="), tokens)                                      # the loudest part's level before it (round 59; loud= where measured)
         tokens = [t for t in tokens if not t.startswith(("tempo=", "top=", "loud=", "key="))]
         parts, _ = rhythm.token_words(" ".join(tokens))                                             # the reader's own split: whatever is not a word of the song (rhythm.SONG_WORDS) is a part
-        self.assertEqual([(part, rhythm.PartFields(fields).level) for part, fields in parts], [("bass", "1.0"), ("drums", "0.5"), ("melody", "0.8")])   # shares of the loudest
-        self.assertTrue(tokens[0].startswith("bass=") and tokens[0].count(":") >= 8 and tokens[0].split(":")[4] == "1.0", tokens)   # weight:register:sounded share:voices:level:::sample:habit (a period field after, round 106)
-        self.assertTrue(tokens[1].startswith("drums=:::Kc:0.5:::") and tokens[1].split(":")[8].endswith("+mixed") and tokens[1].split(":")[7].startswith("K="), tokens)   # level, kit, habit                             # the drums keep a level, then their habit (round 62)
+        self.assertEqual([(part, rhythm.PartFields(fields).level) for part, fields in parts], [("bass", "1.00"), ("drums", "0.50"), ("melody", "0.79")])   # shares of the loudest, in hundredths
+        self.assertTrue(tokens[0].startswith("bass=") and tokens[0].count(":") >= 8 and tokens[0].split(":")[4] == "1.00", tokens)   # weight:register:sounded share:voices:level:::sample:habit (a period field after, round 106)
+        self.assertTrue(tokens[1].startswith("drums=:::Kc:0.50:::") and tokens[1].split(":")[8].endswith("+mixed") and tokens[1].split(":")[7].startswith("K="), tokens)   # level, kit, habit                             # the drums keep a level, then their habit (round 62)
         s.levels = {}
         self.assertTrue(rhythm.balance_units([s])[0].outcome.split()[1].startswith("drums=:::Kc::::K="))   # no levels read: the channels, the kit and habit alone (round 87)
         units = lambda name, outcome, part, **more: [tables.Unit(f"s{i}", "g", outcome, {"part": part, **more}) for i in range(3)]   # noqa: E731
@@ -5204,7 +5204,7 @@ class NewTablesTests(unittest.TestCase):
             self.assertEqual(p.levels["counter"], 0.8)                                              # and counter_shares under the tune's 0.7
             self.assertEqual(p.level_from, {"accompaniment": "levels", "bass": "balance", "counter": "counter_shares", "drums": "balance", "melody": "balance"})
             self.assertEqual(p.extras["counter"]["level"], 0.8)
-            self.assertIn("levels from the balance: bass=1.0 drums=0.6 melody=0.7; drawn from levels: accompaniment=0.3 counter=0.4; the loudest bass", p.log)
+            self.assertIn("levels from the balance: bass=1.00 drums=0.60 melody=0.70; drawn from levels: accompaniment=0.3 counter=0.4; the loudest bass", p.log)
             self.assertIn("counter beside the tune: other sample, level 0.8 of the loudest under the tune's 0.7", p.log)
             self.assertEqual(p.weights, {"accompaniment": "half", "bass": "half", "counter": "minor", "melody": "main"})   # the drums' empty weight is no weight
             self.assertEqual(p.registers["bass"], (36, 44))
@@ -5231,7 +5231,7 @@ class NewTablesTests(unittest.TestCase):
         s.voice_notes = {0: ("bass", s.notes["bass"]), 1: ("melody", s.notes["melody"]), 2: ("drums", s.notes["drums"]), 3: ("counter", s.notes["counter"])}
         s.levels = {"melody": 0.22, "bass": 0.28, "drums": 0.14, "counter": 0.22}
         ctr = [t for t in rhythm.balance_units([s])[0].outcome.split() if t.startswith("counter=")][0]
-        self.assertTrue(":0.8::same:" in ctr and ctr.count(":") == 21 and ctr.endswith(":eB:nB2"), ctr)   # the kind the seventh field; the parts of the form it sounds in the twenty-first (round 124), its onsets a bar there the twenty-second (round 125)
+        self.assertTrue(":0.79::same:" in ctr and ctr.count(":") == 21 and ctr.endswith(":eB:nB2"), ctr)   # the kind the seventh field; the parts of the form it sounds in the twenty-first (round 124), its onsets a bar there the twenty-second (round 125)
         s.notes["counter"] = [(a, b, c, "x") for a, b, c, _ in s.notes["counter"]]; s.voice_notes[3] = ("counter", s.notes["counter"])
         self.assertIn("::other:", [t for t in rhythm.balance_units([s])[0].outcome.split() if t.startswith("counter=")][0])
         s.levels = {}
@@ -5660,12 +5660,12 @@ class NewTablesTests(unittest.TestCase):
         self.assertIsNone(rhythm.voice_level_shares(s, "bass"))                                      # one voice
         self.assertEqual([u.outcome for u in rhythm.layer_level_units([s])], ["1.3"])               # the word's own unit is the first share
         tokens = [f"{part}={fields}" for part, fields in rhythm.token_words(rhythm.balance_units([s])[0].outcome)[0]]   # the parts, by the reader's own split
-        self.assertTrue(tokens[0].startswith("accompaniment=") and ":3:0.8:1.3@" in tokens[0] and "/2.5@" in tokens[0], tokens)   # each voice beyond the line: level@sample@note share (round 65)
+        self.assertTrue(tokens[0].startswith("accompaniment=") and ":3:0.79:1.3@" in tokens[0] and "/2.5@" in tokens[0], tokens)   # each voice beyond the line: level@sample@note share (round 65)
         self.assertTrue(tokens[1].startswith("bass=") and tokens[1].split(":")[5] == "", tokens)     # one voice: no layer field
-        self.assertTrue(tokens[2].startswith("drums=:::Kc:0.5:::"), tokens)   # the kit's channel (round 87)
+        self.assertTrue(tokens[2].startswith("drums=:::Kc:0.50:::"), tokens)   # the kit's channel (round 87)
         s.voice_levels.pop(5)
         self.assertIsNone(rhythm.voice_level_shares(s, "accompaniment"))                             # a voice without a level: no field
-        self.assertIn(":3:0.8:", rhythm.balance_units([s])[0].outcome.split()[0])
+        self.assertIn(":3:0.79:", rhythm.balance_units([s])[0].outcome.split()[0])
         units = lambda name, outcome, part, **more: [tables.Unit(f"s{i}", "g", outcome, {"part": part, **more}) for i in range(3)]   # noqa: E731
         layer = tables.Table(("part",), "layer_levels", votes=tables.SHARES).fit(
             units("layer_levels", "0.5", "accompaniment") + units("layer_levels", "0.5", "bass") + units("layer_levels", "1.5", "counter") + units("layer_levels", "1.5", "harmony"))
@@ -6997,7 +6997,8 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabulary["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [o for o in outcomes if " keeps=" in o]
-        self.assertEqual(len(said), 23)                                                            # 23 of the 68 songs have such a voice
+        self.assertEqual(len(said), 22)                                                            # 22 of the 68 songs have such a voice (Last Dungeon's is its
+                                                                                                   # tune's second lead since 2026-12-10)
         for o in said:
             tail = [w for w in o.split() if w.startswith(self.LATER[4:])]                          # the last word, but for the later rounds':
             self.assertEqual(o.split()[-len(tail):], tail, o[-60:])                                # no token's place moved
@@ -7243,7 +7244,8 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabularies.load("default")["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [o for o in outcomes if " turns=" in o]
-        self.assertEqual(len(said), 13)                                                            # thirteen of the 68 songs have a block line (Mt. Koltz since round 175)
+        self.assertEqual(len(said), 12)                                                            # twelve of the 68 songs have a block line (Mt. Koltz since round 175;
+                                                                                                   # Dark World's is its tune's second lead since 2026-12-10)
         for o in said:
             tail = [w for w in o.split() if w.startswith(self.LATER[1:])]                          # the last word, but for the later rounds'
             self.assertEqual(o.split()[-len(tail):], tail, o[-60:])
@@ -7314,7 +7316,7 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabularies.load("default")["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [next(w for w in o.split() if w.startswith("turns=")) for o in outcomes if " turns=" in o]
-        self.assertEqual(len(said), 13)
+        self.assertEqual(len(said), 12)
         for w in said:
             moves = whole.line_turn_moves_of(w[6:])
             self.assertTrue(moves and all(move for bars in moves.values() for bar in bars for _, move in bar), w[:60])   # every turn says its move

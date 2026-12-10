@@ -115,6 +115,48 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   pitch, a step, a leap); the bass's token carries the field too and the
   bass writer does not read it yet (FFVI's basses and the written ones
   leap alike, 0.41 and 0.37 of their moves on Battle Theme's token).
+- **A second lead plays the tune's notes or rests.** A voice that is
+  the tune's own notes again (in place, a lag off, in parallel, or the
+  tune's earlier bars) is read as the tune's and written from the
+  tune's line, bar by bar as its song has it (since 2026-12-10:
+  `roles.shadow_bars`, `arrangement.shadow_word`). In a bar the game's
+  voice plays a line of its own, the written one rests: a voice beside
+  the tune has no writer of its own. It is asked of a voice on the
+  tune's own sample alone, so a lead doubled on another instrument is
+  still read as backing; a lag is said in twelfths of a beat up to one
+  beat; a bar is the tune's where four notes in five are, so a bar
+  half echo and half harmony is the voice's own. And where the reader
+  takes the wrong voice for the tune (Mega Man X's Flame Mammoth: the
+  rhythm guitar's riff, with the three lead guitars read as the
+  counter) the second leads are that voice's, not the lead's.
+- **A bend is one step up into a held note, on the tune and the
+  counter.** Since 2026-12-10 a note the game keys on and then moves
+  most of a semitone or more up to a pitch that holds is read
+  (`reading.note_bends`), counted (the `bends` word: the share of a
+  part's notes, the usual size, the usual time in) and performed: the
+  player keys a bent note on under its written pitch and brings it up
+  to that pitch at the word's time. What is not there: a bend down and
+  held is read and neither counted nor played; a slide is still read as
+  nothing; a part other than the tune and the counter bends no note; a
+  note bent twice is played bent once; and every bend of a song is the
+  word's one size at the word's one time, where a game's differ note
+  by note. Which notes are bent is the player's choice, not the game's:
+  the notes higher than their neighbours first, then the longer. And
+  the reader still takes a note's pitch at its key-on, so a game's bent
+  note is counted in its tune's moves at the pitch under the one heard
+  (17 of Spark Mandrill's lead's 346 notes).
+- **Two notes slurred on one key-on are read as one.** A driver can
+  play a second note without keying on again, by writing its pitch
+  while the first still sounds. The reader takes a note's pitch at its
+  key-on and its length to its key-off, so such a pair is one note at
+  the first's pitch for the length of both. Since 2026-12-10 the pairs
+  are counted (a held move that lands past a note's first 0.45, or more
+  than 0.2 s in: `late` among the readings' bend features) and kept out
+  of the `bends` word; they are not yet read as notes. FFVI's tunes
+  and counters hold 227 such upward moves and about as many downward:
+  34 of the 36 notes read in Shadow's tune and 42 of the 96 in
+  Strago's are such pairs or longer runs, so those tunes are counted
+  with about half the notes heard.
 - **A voice beside a line follows its word whole.** Since round 90 the
   balance token says what a voice beyond a line does beside which part,
   stretch by stretch (a double, parallel at an interval, or its own line),

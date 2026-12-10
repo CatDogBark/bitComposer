@@ -343,17 +343,35 @@ def relation_stretches(word: str) -> list:
     for part in word.split(">"):
         body, _, n = part.partition("x")
         bars = int(n) if n.isdigit() else None
-        kind = {"d": "double", "p": "parallel", "w": "with"}.get(body[:1])
+        kind = {"d": "double", "p": "parallel", "w": "with", "r": "again"}.get(body[:1])
         target = RELATION_PARTS.get(body[1:2])
         if body[1:2] == "l":                                # the part's own line (round 107)
             target = ("line",)
         elif body[1:2].isdigit():                           # a sibling voice, by its rank among the part's voices beside the line (round 107)
             target = ("voice", int(body[1:2]))
+        rest, _, _lag = body[2:].partition("~")             # a lag after the semitones (a second lead's echo: relation_lags reads it)
+        rest, _, back = rest.partition("b")                 # and, for an earlier bar again ("r"), how many bars back
         try:
-            semi = int(body[2:])
+            semi = int(rest)
         except ValueError:
             semi = None
+        if kind == "again":                                 # the kind carries the bars back: every reader of a stretch's kind that
+            kind = ("again", int(back)) if back.isdigit() and int(back) > 0 else None   # does not know it takes the stretch for the voice's own
         out.append((kind, target, semi, bars) if kind and target and semi is not None else ("own", None, None, bars))
+    return out
+
+
+def relation_lags(word: str) -> list:
+    """Each stretch of a relation word's lag behind the line it follows, in beats (arrangement.shadow_word's "~" and
+    twelfths: "dm+0~-4x8>pm+4" -> [-1/3, 0.0]); in relation_stretches' order."""
+    out = []
+    for part in (word or "").split(">"):
+        body = part.partition("x")[0]
+        lag = body[2:].partition("~")[2]
+        try:
+            out.append(int(lag) / rhythm.LAG_GRAIN if lag else 0.0)
+        except ValueError:
+            out.append(0.0)
     return out
 
 
@@ -427,6 +445,7 @@ def read_token(text: str, log: list) -> Token:
                                                             # bass, the song's chord-hold share (round 106): the riff as the song's own
     token_layer_stretches = {}                              # each voice beyond a line's instrument by stretch (round 92)
     token_layer_struck = {}                                 # how each voice struck with another strikes (round 108)
+    token_layer_lags = {}                                   # how far behind its line each voice plays, in beats (a double of the tune's)
     token_struck_places = {}                                # and where in the bar it does, by the form's letters (round 159)
     token_voice_places = {}                                 # where each voice beside a line plays in its bar, by the form's letters (round 166)
     token_turns = {}                                        # where a block line's note changes in the token song, bar by bar (round 160)
@@ -480,6 +499,8 @@ def read_token(text: str, log: list) -> Token:
                     token_layer_stretches[role] = [line_stretch_list(x[5].replace("~", "@")) if len(x) > 5 and x[5] else None for x in parts_]
                 if any(len(x) > 6 and x[6] for x in parts_):   # and how a voice struck with another strikes (round 108): its share of the
                     token_layer_struck[role] = [struck_values_of(x[6]) if len(x) > 6 and x[6] else None for x in parts_]   # followed onsets, its lengths by the line's gap, its longest
+                if any(len(x) > 10 and x[10] for x in parts_):   # and how far behind the line a double of it plays (the eleventh): "g4"
+                    token_layer_lags[role] = [rhythm.lag_of(x[10]) if len(x) > 10 else 0.0 for x in parts_]
                 for i, x in enumerate(parts_, start=1):     # and each one's loops by the form's letters (round 121): "lB1~75!3.7"
                     if len(x) > 7 and x[7].startswith("l") and loops_of(x[7][1:]):
                         token_loops[f"{role}:{i}"] = loops_of(x[7][1:])
@@ -686,7 +707,7 @@ def read_token(text: str, log: list) -> Token:
         token_kit_levels=token_kit_levels, token_kit_onsets=token_kit_onsets, token_kit_pans=token_kit_pans, token_kit_pitches=token_kit_pitches,
         token_kit_rates=token_kit_rates, token_kit_seconds=token_kit_seconds, token_kit_tuned=token_kit_tuned, token_layer_onsets=token_layer_onsets,
         token_layer_ranges=token_layer_ranges, token_layer_relations=token_layer_relations, token_layer_samples=token_layer_samples,
-        token_layer_shares=token_layer_shares, token_layer_stretches=token_layer_stretches, token_layer_struck=token_layer_struck,
+        token_layer_shares=token_layer_shares, token_layer_stretches=token_layer_stretches, token_layer_struck=token_layer_struck, token_layer_lags=token_layer_lags,
         token_layer_words=token_layer_words, token_layers=token_layers, token_lengths=token_lengths, token_levels=token_levels,
         token_line_company=token_line_company, token_loop=token_loop, token_loops=token_loops, token_loud=token_loud, token_motions=token_motions,
         token_onsets=token_onsets, token_pans=token_pans, token_periods=token_periods, token_places=token_places, token_profiles=token_profiles,
