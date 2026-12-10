@@ -44,7 +44,7 @@ import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from .. import drums as drums_mod, roles as R, store, tables, vocab
+from .. import beat as beat_mod, drums as drums_mod, roles as R, store, tables, vocab
 from ..vocab import FIT, Span, _median, _pct, tone_of
 
 from . import readings as readings_mod, cells as cells_mod, chords as chords_mod   # noqa: E402  the package's other sections
@@ -2489,17 +2489,34 @@ def line_lag(s, notes) -> float:
     return statistics.median(devs) if devs else 0.0
 
 
+def on_its_step(offset: float, s) -> float:
+    """An onset of a loosely followed song at the step of the song's grid it is played on, where it sits within the
+    beat reader's reach of one (beat.STEP_NEAR seconds, and no more than 0.3 of a step: how a loose beat's steps are
+    held, beat._steps); the offset as played otherwise, and for a song on a grid. A grid's onsets sit within 0.02
+    beats of their place and PLACE_NEAR takes them; a loose song's sit as far off as its driver plays uneven and its
+    beat was followed (Mega Man X's Spark Mandrill: a sixteenth up to 11 ms late at 163, 0.03 beats, on a beat
+    followed 10 ms a frame), so a sixteenth a little late was counted finer than any place, or a third where it sat
+    nearer one: its tune's places read 0.15 on a quarter of the beat, 0.16 on a third and 0.23 finer where 0.43 of
+    its onsets are on a sixteenth, and a written tune was held to the 0.15. A swing's off-beat is within reach of no
+    step and is read as played."""
+    if not getattr(s, "loose", False) or not s.division or not s.bpm:
+        return offset
+    step = round(offset * s.division) / s.division
+    return step if abs(offset - step) <= min(beat_mod.STEP_NEAR * s.bpm / 60, 0.3 / s.division) else offset
+
+
 def tune_places(s, notes, lag: float = 0.0) -> tuple:
     """(a line's onsets, those of them on each place finer than the half beat) over the song's bars of its meter (as the
     bar tables take them: readings.numbered_bars_of), notes struck together one onset (readings.onsets), each onset
-    where it is played (fine_places), not where the reading's grid puts it. `lag`: beats the line is played behind
+    where it is played (fine_places), not where the reading's grid puts it; a loosely followed song's onset at its
+    step where it is within reach of one (on_its_step). `lag`: beats the line is played behind
     its places (line_lag, round 170: the bass's field takes it off; the tunes' fields are as round 147 counted them)."""
     n, fine = 0, Counter()
     numbers = s.numbers or range(len(s.bars))
     for _, (a, b) in zip(numbers, s.bars):
         if round(b - a) != s.meter:
             continue
-        on = [t - a - lag for t, _ in readings_mod.onsets(notes, a, b)]
+        on = [on_its_step(t - a - lag, s) for t, _ in readings_mod.onsets(notes, a, b)]
         n += len(on)
         fine.update(fine_places(on))
     return n, fine

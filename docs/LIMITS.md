@@ -793,6 +793,22 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   bar and half-bar urns hold, so the bars after it are not always the
   bars they were: in a tune the places change, 0.56 of its bars are the
   same note for note and 0.66 the same rhythm.
+- **A song's places in the beat are a ceiling, and a loose song's are
+  read at its steps.** The token says what share of a line's notes
+  fall on a quarter of the beat, a third, finer (round 147), by the
+  notes' own times within 0.03 beats of a place. A loosely followed
+  song's notes sit further off than that (a driver's uneven timing, a
+  beat followed a frame at a time), so since 2026-12-10 such a song's
+  note within the beat reader's reach of a step of its own grid is read
+  at the step (`arrangement.on_its_step`): Spark Mandrill's tune read
+  0.15 on a quarter of the beat and 0.23 finer, and reads 0.27 and
+  0.04. The writer holds a line within its song's shares and does not
+  raise it to them: on that band the tune is written at 0.13 on a
+  quarter of the beat before and after, note for note. What makes a
+  tune run is not this word. The game's tune there plays 0 to 16 notes
+  a bar, in bursts and held notes; the token says its onsets a bar as
+  one number for each part of the form, and the written tune plays 2
+  to 9 in every bar.
 - **The half beat is not held.** The token's places are those finer
   than the half beat; a written tune's notes on the half beat are the
   bar table's. The written Terra's tune plays its half-beat note inside

@@ -154,6 +154,8 @@ class Song:
     parts: list = field(default_factory=list)     # the form's parts: (first bar number, bars, the earlier part repeated or None, letter)
     sections: list = field(default_factory=list)  # the form's sections (a short part played again at once joined), the same shape
     pieces: dict = field(default_factory=dict)    # sample key -> the piece the reading named it (drums.PIECES, "none")
+    loose: bool = False                           # its beat was followed loosely, on no grid (beat.loose): its onsets sit as far from
+                                                  # their steps as the beat was followed (arrangement.tune_places)
     tonic: int | None = None                      # the key reader's tonic and mode (the harmony units' degrees)
     mode: str = "major"
     loop_bar: int | None = None                   # the bar number the loop returns to
@@ -353,8 +355,8 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
     near MIDI -12, or a sound effect kept as a song (Super Metroid's Samus Aran's Final Cry, a "bass" from -32 to -4)."""
     songs, out = [], Counter()
     where, args = (f"WHERE game = ? AND {store.CURRENT}", (game, store.VERSION)) if game else (f"WHERE {store.CURRENT}", (store.VERSION,))
-    for sid, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game_name, tonic, mode in db.execute(   # read by this version (store.outdated)
-            f"SELECT id, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game, key_tonic, key_mode "
+    for sid, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game_name, tonic, mode, loose in db.execute(   # read by this version (store.outdated)
+            f"SELECT id, title, meter, division, seconds, loop_bar, loop_seconds, bpm, game, key_tonic, key_mode, loose "
             f"FROM songs {where}", args):
         row = db.execute("SELECT beats, bars FROM beats WHERE song = ?", (sid,)).fetchone()
         if division is None or not row:
@@ -382,7 +384,7 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
                         "SELECT bar, bars, [of], label FROM form WHERE song = ? AND level = 'part' ORDER BY bar", (sid,))],
                     sections=[(bar, n, of, label) for bar, n, of, label in db.execute(
                         "SELECT bar, bars, [of], label FROM form WHERE song = ? AND level = 'section' ORDER BY bar", (sid,))],
-                    tonic=tonic, mode=mode or "major", loop_bar=loop_bar)
+                    tonic=tonic, mode=mode or "major", loop_bar=loop_bar, loose=bool(loose))
         keys, song.pieces = {}, {}
         for idx, key, piece in db.execute("SELECT idx, key, piece FROM samples WHERE song = ?", (sid,)):
             keys[idx] = key

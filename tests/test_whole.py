@@ -3628,6 +3628,18 @@ class TunePlacesTests(unittest.TestCase):
         coarse = self._song(mixed)
         coarse.division = 2                                                                            # a song read on a grid of half beats: its notes are
         self.assertEqual(rhythm.tune_places_field(coarse, "melody"), "p12/6/3/0")                      # counted where they are played, not where the grid puts them
+        # a loosely followed song's onsets sit as far from their steps as its driver plays uneven: a sixteenth 0.04
+        # beats late (11 ms at 163 and a frame of the beat's following) was finer than any place.
+        # Within the beat reader's reach of a step of the song's own grid it is read at the step
+        late = self._tune({1: 0.29, 5: 0.79, 9: 0.21, 13: 0.71, 2: 0.30, 6: 0.80, 3: 0.62})            # six sixteenths played off, a swing's off-beat
+        wobbly = self._song(late)
+        wobbly.division, wobbly.bpm = 4, 163.0
+        self.assertEqual(rhythm.tune_places(wobbly, late), (32, Counter({"finer": 7})))                 # on a grid: as played, on no place
+        wobbly.loose = True
+        self.assertEqual(rhythm.tune_places(wobbly, late), (32, Counter({"sixteenth": 6, "finer": 1})))   # the swing's off-beat is on no step
+        self.assertEqual(rhythm.tune_places_field(wobbly, "melody"), "p19/0/3/0")
+        wobbly.division = 2                                                                            # steps of half a beat: none within reach
+        self.assertEqual(rhythm.tune_places(wobbly, late), (32, Counter({"finer": 7})))
         struck = on_beat + [(float(i), 0.2, 60.0, "m") for i in range(8)]                              # notes struck together are one onset
         self.assertEqual(rhythm.tune_places(self._song(struck), struck)[0], 32)
         unit = rhythm.balance_units([self._song(mixed)])[0].outcome.split()
