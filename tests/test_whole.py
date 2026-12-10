@@ -6922,6 +6922,15 @@ class ChordPartVoicesTests(unittest.TestCase):
             return s
         s = song([(0, 4, None, "A"), (4, 4, None, "B")])
         self.assertEqual(rhythm.struck_places_field(s), "a2~30:A-/0.24+B-/12")                     # a rest its usual bar in both; what it plays
+        # a line of its own: it plays six of eight bars, each bar another, and rests in two. A rest is not its usual bar
+        # (counted as one more bar among the others, the two rests outnumbered every bar it plays)
+        riffs = [(4.0 * k + t / 4, 0.2, 72.0, "g") for k in (1, 2, 3, 5, 6, 7) for t in range(0, 16, k + 1)]
+        def lead(parts):
+            x = rhythm.Song("t", 4, 12, bars, [Span(0.0, 32.0, 0, "", 1.0)], notes={"accompaniment": sorted(line + riffs)}, sid="s", game="g",
+                            numbers=list(range(8)), parts=parts, tonic=0, mode="major")
+            x.voice_notes = {0: ("accompaniment", line), 1: ("accompaniment", riffs)}; x.voice_levels = {0: 0.3, 1: 0.3}; x.levels = {"accompaniment": 0.3}
+            return x
+        self.assertEqual(rhythm.struck_places_field(lead([(0, 4, None, "A"), (4, 4, None, "B")])), "a2~20:A0.6.12.18.24.30.36.42+B0.18.36")
         self.assertEqual(rhythm.struck_places_field(song([])), "a2~30:0.24")                       # no form: the bar it plays, the song through
         # a note with no end read has no length: among the lengths it sorted anywhere, and where it fell on the middle the
         # count of the whole game stopped on round(NaN) (EarthBound, Secret of Evermore and three more games had no vocabulary)

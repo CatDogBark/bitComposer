@@ -1723,7 +1723,8 @@ def struck_places_field(song) -> str:
     (RELATION_LETTERS) and the voice's number among the part's voices (the line 1, the voices beside it in layer_tokens'
     order from 2), "~" and its median note length in hundredths of a beat, ":" and for each letter of the form the
     places its notes fall at in its usual bar of the first part with that letter (the part that is not a repeat, where
-    there is one; the bar most of the part's bars are, the earliest of equals), in PLACE_GRID twelfths of a beat from
+    there is one; a rest where it rests in half the part's bars or more, else the bar most of the bars it plays in
+    are, the earliest of equals), in PLACE_GRID twelfths of a beat from
     the bar's start and joined by ".", "-" where it rests; the letters joined by "+", the voices by ",":
     "a3~45:A-+B0.6.18.24.30.36.42+C0.6.18.24.30.36.42" for The Day After's plucked voice, which rests through A and
     strikes seven times a bar after it, on the first beat and the half beats but the one after it, each note 0.45 of
@@ -1765,7 +1766,11 @@ def struck_places_field(song) -> str:
                 played = [x for x in bars if x != "-"]
                 usual = (lambda xs, c: max(xs, key=lambda x: (c[x], -xs.index(x))))   # noqa: E731  the usual bar, the earliest of equals
                 if bars and formed:
-                    word = usual(bars, Counter(bars))       # its usual bar there, and where that is a rest the bar it plays (round 166)
+                    # its usual bar there, and where that is a rest the bar it plays (round 166). A rest is the usual bar
+                    # where the voice rests in half the part's bars or more: counted as one more bar among the others, a
+                    # line whose bars all differ had a rest for its usual bar wherever it rested twice (Spark Mandrill's
+                    # second lead guitar plays 15 of its last part's 18 bars, each its own, and the word said it rests)
+                    word = "-" if 2 * (len(bars) - len(played)) >= len(bars) else usual(played, Counter(played))
                     words.append(label + word + ("/" + usual(played, Counter(played)) if word == "-" and played else ""))
                 elif played:
                     words.append(usual(played, Counter(played)))   # no form: the bar it plays, the song through (round 166)

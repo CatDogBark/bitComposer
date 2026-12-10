@@ -391,7 +391,13 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   game's voice plays a figure. A struck voice within its share is held
   by its masks as before, and one over it by the masks' own drift
   (0.60 to 0.67 against 0.43) is left there. The masks of a voice struck with a sibling
-  counted in the mask word would carry it where it is drawn.
+  counted in the mask word would carry it where it is drawn. A voice
+  with a line of its own has no usual bar: the word says the first of
+  the bars it plays (a rest only where it rests in half the part's bars
+  or more; before 2026-12-10 a rest wherever it rested twice, which took
+  223 of 228 notes from Spark Mandrill's second lead guitar), so such a
+  voice taken by this pass plays one bar's rhythm through the part
+  where the game's plays a line. A second lead has no word of its own.
 - **The chord parts' spread is the token's.** The `widths` word is counted,
   not drawn: a written part's line is one voice, and its spread per chord
   span comes from the voices beside it at the token's own offsets. Measured
