@@ -241,7 +241,7 @@ class WrittenSongTests(unittest.TestCase):
         import json
         from bitcomposer.translate import roles as R
         carried = 0
-        for seed in (3, 9, 11):                                         # 3 and 9 tune a kit piece; 9 and 11 hold a slot as tonal
+        for seed in (2, 9, 11):                                         # 2 and 9 tune a kit piece; 9 and 11 hold a slot as tonal
             p = written.compose_written(seed=seed)["plan"]
             sets = {k: v for k, v in p.extras.get(R.DRUMS, {}).items() if isinstance(v, set)}
             carried += len(sets)

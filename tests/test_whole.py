@@ -4103,7 +4103,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4067)
+        self.assertEqual(len(answers), 4070)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)
@@ -6917,6 +6917,29 @@ class ChordPartVoicesTests(unittest.TestCase):
         self.assertTrue(any(w.startswith("struck=") and w.endswith(",a3~45:A-+B0.6.18.24.30.36.42+C0.6.18.24.30.36.42+D0.6.18.24.30.36.42")
                             for o in said for w in o.split()))                                     # the plucked voice
                                                                                                    # under a tremolo: seven notes a bar, none in the first part
+
+    def test_a_return_that_is_not_its_statement_again_is_a_part_of_its_own(self):
+        """A part the form reader has as an earlier part again, twice as long or more (or half as long or less) and
+        with another band sounding, is a part of its own: Boomer Kuwanger's thirty bars of tune over its four-bar vamp
+        were read as the vamp again, written as the vamp with no tune, and counted nowhere. A return as long as its
+        statement, or with its statement's band, stays a return."""
+        from bitcomposer.translate.vocab import Span
+        bars = [(4.0 * k, 4.0 * k + 4.0) for k in range(16)]
+        backing = [(float(t), 0.9, 48.0, "g") for t in range(64)]                                  # a note a beat, the song through
+        tune = [(float(t) + 0.5, 0.4, 72.0, "m") for t in range(24, 64)]                           # the tune from bar 7 on
+
+        def song(parts, melody=tune):
+            return rhythm.Song("t", 4, 12, bars, [Span(0.0, 64.0, 0, "", 1.0)], notes={"accompaniment": backing, "melody": melody}, sid="s", game="g",
+                               numbers=list(range(16)), parts=parts, tonic=0, mode="major")
+        read = [(0, 2, None, "A"), (2, 2, None, "B"), (4, 2, 1, "B"), (6, 10, 1, "B")]              # the vamp, the vamp again, "the vamp again" for ten bars
+        self.assertEqual(rhythm.parts_of_their_own(song(read)), [(0, 2, None, "A"), (2, 2, None, "B"), (4, 2, 1, "B"), (6, 10, None, "C")])
+        self.assertEqual(rhythm.form_field(song(rhythm.parts_of_their_own(song(read)))), "A2B2B2C10")
+        self.assertEqual(rhythm.parts_of_their_own(song(read, melody=[])), read)                    # as long, but the same band: a return
+        same = [(0, 2, None, "A"), (2, 4, None, "B"), (6, 4, 1, "B"), (10, 6, None, "C")]
+        self.assertEqual(rhythm.parts_of_their_own(song(same)), same)                               # another band, but its statement's length: a return
+        twice = [(0, 2, None, "A"), (2, 2, None, "B"), (4, 4, 1, "B"), (8, 4, 1, "B"), (12, 4, None, "C")]   # the long return comes back: it returns to itself
+        got = rhythm.parts_of_their_own(song(twice, melody=[(float(t) + 0.5, 0.4, 72.0, "m") for t in range(16, 48)]))
+        self.assertEqual(got, [(0, 2, None, "A"), (2, 2, None, "B"), (4, 4, None, "D"), (8, 4, 2, "D"), (12, 4, None, "C")])
 
     def test_the_token_says_where_every_voice_beside_a_line_plays(self):
         """Round 166: the `struck=` word says every voice beside a chord part's line, struck with another or not, and
