@@ -2110,6 +2110,12 @@ class HalfShapesTests(unittest.TestCase):
         free = self._table(["0 -1 0"], habit="free")
         laid, _ = writer.half_shape(free, 3, "directed", 60, (48, 84), self.C_MAJOR, random.Random(1))   # a habit the table has no shape for:
         self.assertEqual(laid, [60, 59, 60])                                                       # every habit's of as many onsets
+        both = self._table(["0 0 0", "0 1 2"])                                                     # a shape the tune's holds refuse is passed over
+        again = lambda laid: any(b == a for a, b in zip(laid, laid[1:]))                           # noqa: E731  (melody's shape_refused: over its repeats)
+        got = {tuple(writer.half_shape(both, 3, "directed", 60, (48, 84), self.C_MAJOR, random.Random(seed), refused=again)[0] or ()) for seed in range(30)}
+        self.assertLessEqual(got, {(60, 62, 64), ()})                                              # the run, or no shape in four draws: never the note again
+        self.assertIn((60, 62, 64), got)
+        self.assertIn((60, 60, 60), {tuple(writer.half_shape(both, 3, "directed", 60, (48, 84), self.C_MAJOR, random.Random(seed))[0]) for seed in range(30)})
 
     def _models(self, outcomes):
         from bitcomposer import vocabularies
@@ -2134,9 +2140,11 @@ class HalfShapesTests(unittest.TestCase):
         m = self._models([" ".join(["0"] * 99)])
         with mock.patch.object(vocabularies, "load", lambda name: m):
             seed, out = support.written_where(lambda o: "melody" in o["written"] and re.search(r": 0 of [1-9]", self._shape_line(o) or ""), 1)
-        self.assertEqual(out["plan"].extras["melody"]["shapes"], "directed")                       # the habit drawn (the pooled word: no song's own)
+        self.assertIn(out["plan"].extras["melody"]["shapes"], ("directed", "mixed", "free"))       # the habit drawn (the token song's own first)
         self.assertRegex(self._shape_line(out), r"\d+ with no shape of their onsets counted")
-        bare = written.compose_written(seed=seed)                                                  # the shipped vocabulary has neither word
+        without = {k: v for k, v in vocabularies.load("default").items() if k not in ("half_shapes", "shape_habits")}
+        with mock.patch.object(vocabularies, "load", lambda name: without):
+            bare = written.compose_written(seed=seed)                                              # a vocabulary with neither word
         self.assertNotIn("shapes", bare["plan"].extras["melody"])
         self.assertIsNone(self._shape_line(bare))
         self.assertEqual({r: p.notes for r, p in out["written"].items()}, {r: p.notes for r, p in bare["written"].items()})
@@ -2150,15 +2158,17 @@ class HalfShapesTests(unittest.TestCase):
         m = self._models(runs)
         real, laid = tune_mod.half_shape, []
 
-        def kept(table, onsets, habit, first, register, scale, rng):
-            out = real(table, onsets, habit, first, register, scale, rng)
+        def kept(table, onsets, habit, first, register, scale, rng, **more):
+            out = real(table, onsets, habit, first, register, scale, rng, **more)
             laid.append((out, register))
             return out
         with mock.patch.object(vocabularies, "load", lambda name: m), mock.patch.object(tune_mod, "half_shape", kept):
             seed, out = support.written_where(lambda o: "melody" in o["written"] and re.search(r": [1-9]\d* of", self._shape_line(o) or ""), 1)
             again = written.compose_written(seed=seed)
         self.assertEqual(out["written"]["melody"].notes, again["written"]["melody"].notes)         # the same seed, the same tune
-        self.assertNotEqual(out["written"]["melody"].notes, written.compose_written(seed=seed)["written"]["melody"].notes)   # the words write another
+        without = {k: v for k, v in vocabularies.load("default").items() if k not in ("half_shapes", "shape_habits")}
+        with mock.patch.object(vocabularies, "load", lambda name: without):
+            self.assertNotEqual(out["written"]["melody"].notes, written.compose_written(seed=seed)["written"]["melody"].notes)   # the words write another
         shapes = [(p, reg) for (p, how), reg in laid if p is not None]
         self.assertTrue(shapes)
         for p, reg in shapes:
@@ -4290,7 +4300,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4170)
+        self.assertEqual(len(answers), 4221)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)

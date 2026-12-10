@@ -2609,6 +2609,41 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   0.52): its cells are moved and re-intervalled inside the bar where a
   writer whose cell was the bar drew a whole new bar (0.39).
   *`half_recall`: shape (part, habit); drawn in melody.*
+- **half_shapes** — what a half bar of the tune's notes does as a
+  whole, since 2026-12-10: a busy half bar's pitches (three onsets or
+  more) as scale steps of the song's key from its first note (`0 1 2 3`
+  a run up the scale, `0 -2 -4` a triad down, `0 4 0 5 0 6` a pedal
+  under a line; a note off the scale is the scale tone under it marked
+  `#`), one unit a busy half bar of a part of the form that is not a
+  repeat, by the half's onsets and the song's shape habit
+  (`cells.half_shape_units`, the half cut as `half_recall` cuts it).
+  Drawn by the tune writer for a new half bar of three onsets or more
+  (`tune.half_shape`, on a stream of its own, `SEED:melody:half shapes`):
+  the half's first note is placed as before, one move from the note
+  before; a shape of as many onsets is laid from it by scale steps
+  (`tune.lay_shape`) and kept where every note is inside the bar's
+  register, else another is drawn, up to four, else one of them is
+  moved whole by an octave, else the half stays as the moves drew it.
+  The moves are drawn all the same, so a vocabulary without the word
+  writes what it wrote. A shape is held as a single move is: one that
+  repeats a note while the tune is over its token song's share of
+  repeated notes, or moves a third or a fourth or more while it is over
+  those, is passed over. Why: every new note of a tune was drawn one
+  move at a time from `moves`, and nothing chose what a half bar's
+  notes do together. Mega Man X's tunes have a run, an arpeggio or a
+  pedal in 0.40 of their busy half bars and a zigzag or nothing
+  recognisable in 0.17; the tunes written from its vocabulary had 0.25
+  and 0.30, the vocabulary's middling tune on every song.
+  *`half_shapes`: shape (part, onsets, habit); drawn in _plan_once, melody.*
+- **shape_habits** — how directed a song's tune is half bar by half
+  bar, since 2026-12-10: `directed` where 0.45 or more of its busy half
+  bars are a run by step one way, an arpeggio one way or a pedal
+  (`cells.shape_kind`), `free` under 0.25, `mixed` between; one unit a
+  song with four busy half bars or more and a key. Drawn once a song by
+  the plan on a stream of its own, the balance token's song's own
+  answer first (`rhythm.OWN`), and only where the vocabulary has
+  `half_shapes`: it is what that word is drawn under.
+  *`shape_habits`: shape (part); drawn in _plan_once; conditions half_shapes.*
 
 - **recall_moves** — how far a recalled tune cell sits from its last
   occurrence, by whether it is the bar before's cell (same) or one heard

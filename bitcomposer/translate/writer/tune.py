@@ -553,7 +553,8 @@ def shape_text(pitches: list, scale: set) -> str:
     return " ".join(out)
 
 
-def half_shape(table, onsets: int, habit: str | None, first: int, register: tuple, scale: set, rng: random.Random) -> tuple:
+def half_shape(table, onsets: int, habit: str | None, first: int, register: tuple, scale: set, rng: random.Random,
+               refused=None) -> tuple:
     """A shape for a new half bar of the tune (the half_shapes word) of `onsets` notes, laid from its first note `first`
     (lay_shape): (the pitches, how) where every note is inside `register` ("shape"), else (the pitches, "octave") where
     one of the SHAPE_TRIES shapes drawn fits moved whole by an octave, else (None, "register"); (None, "onsets") without a
@@ -567,7 +568,8 @@ def half_shape(table, onsets: int, habit: str | None, first: int, register: tupl
     shape laid at the first note's pitch is taken before one moved an octave, so the line enters the half by the move
     drawn for its first note wherever a shape allows: with the octave tried first among each draw's own placings, 57 of
     432 shapes in those songs had entered their half by a leap of an octave or so; tried last, 8 of 435 (both with the
-    habit's own shapes kept to; with the back-off, 7 of 439)."""
+    habit's own shapes kept to; with the back-off, 7 of 439). `refused`: a shape laid is passed over where this says so
+    (the tune's holds: melody's own, a shape that makes a move of a class the tune is over its share of)."""
     ctx = tuple({"part": R.MELODY, "onsets": str(onsets), "habit": habit}.get(c, "?") for c in table.conditionings)
     floor = table.conditionings.index("onsets") + 1 if "onsets" in table.conditionings else len(ctx)
     if not table.votes.get(ctx[:floor]):
@@ -578,6 +580,8 @@ def half_shape(table, onsets: int, habit: str | None, first: int, register: tupl
         if len(drawn.split()) != onsets:
             continue
         laid = lay_shape(first, drawn, scale)
+        if refused is not None and refused(laid):
+            continue
         if all(register[0] <= m <= register[1] for m in laid):
             return laid, "shape"
         tried.append(laid)
@@ -1003,17 +1007,20 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
     it. The half's moves are drawn all the same, so the tune's own
     stream stands, and are left where a shape is laid. A shape's moves
     are counted in the tune's running shares as any note's are
-    (realize), and the moves drawn after it are held by them as before;
-    the shape itself, chosen as a whole, is never refused for them.
-    Held as single moves are (a shape refused while the tune is over
-    its share of a class of move the shape makes), the 60 songs
-    written from Mega Man X's vocabulary kept their token songs' moves
-    nearer (moves of a fourth or more 0.17 of moves against 0.20, the
-    token songs' 0.15) and were more directed (0.35 of busy half bars
-    against 0.28), but further from their own token songs' share of
-    them (0.37 on average against 0.29, the songs' own 0.28): the step
-    shapes are never refused, and the holds leaned the shapes toward
-    them. The writer had drawn every new note one move at a time and
+    (realize), and a shape is held as a single move is: one that
+    repeats a note while the tune is over its share of repeated notes,
+    or moves by a third or by a fourth or more while it is over those,
+    is passed over for the next drawn (shape_refused). Never refused,
+    the 60 songs written from Mega Man X's vocabulary sat a little
+    nearer their own token songs' share of directed half bars (0.17
+    from it on average against 0.17 held, 0.23 before the word) but
+    left the tune's own moves: moves of a fourth or more 0.20 of moves
+    against 0.17 held and the token songs' 0.15, and on Spark
+    Mandrill's band repeated notes 0.15 against 0.08 held and the
+    song's 0.07. Held, the tunes are more directed than their token
+    songs (0.37 of busy half bars on average against the songs' 0.28):
+    a shape that steps is never refused, and the holds lean the shapes
+    toward them. The writer had drawn every new note one move at a time and
     nothing chose what a half bar's notes do together: the tunes
     written from Mega Man X's vocabulary had a run, an arpeggio or a
     pedal in 0.25 of their busy half bars where the game's tunes have
@@ -1684,10 +1691,17 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
             t_from = t
         return pitches, midi, move, t_from
 
+    def shape_refused(laid: list) -> bool:
+        """Whether a shape makes a move of a class the tune is over its token song's share of, as a single move drawn is
+        held (draw_move's over_repeats, far_over, third_over): a note again while the tune is over its repeated notes, a
+        third or a move of a fourth or more while it is over those."""
+        moves = [b - a for a, b in zip(laid, laid[1:])]
+        return any((d == 0 and over_repeats()) or over_move(d) for d in moves)
+
     def shape_of_half(k: int, positions: list, first: float, reg: tuple) -> list | None:
         """A shape for a new half of bar k at these onsets from its first note (half_shape, on `shapes_rng`), said in
         `shaped` for the log: the pitches, or None."""
-        laid, how = half_shape(shape_table, len(positions), shape_habit, int(round(first)), reg, scale, shapes_rng)
+        laid, how = half_shape(shape_table, len(positions), shape_habit, int(round(first)), reg, scale, shapes_rng, refused=shape_refused)
         shaped.setdefault(k, []).append((how, tuple(positions), tuple(laid) if laid is not None else None))
         return [float(m) for m in laid] if laid is not None else None
 
