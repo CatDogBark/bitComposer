@@ -371,6 +371,16 @@ class Plan:
                                                         # once-a-song words (own.answer)
     form_own: bool = False                              # the form's letters are the balance token's song's (round 177 keeps it: a word by
                                                         # the form's letters is asked by them only then)
+    bars_own: dict = field(default_factory=dict)        # the tune's part -> [whether the bar's onsets in section_onsets are the token
+                                                        # song's own for that very bar (the tune_bars word), a bar]: its writer keeps a
+                                                        # bar within EXACT of them, not writer.TIGHT
+    tune_rests: dict = field(default_factory=dict)      # the tune's part -> the bars the token song's line rests in inside a part of the
+                                                        # form it plays in (the tune_bars word's 0): bars its writer leaves silent
+    riffs: dict = field(default_factory=dict)           # the tune's part -> how its token song's tune builds its riffs, the song's own
+                                                        # (rhythm/riffs.py): {"bunch": {a bar's class by its onsets: the share of them
+                                                        # bunched}, "pickups": {"crossed": share, "held": share}, "returns": {a kind of
+                                                        # rhythm.RETURN_KINDS: its share of the tune's bars}, "lags": {a class of
+                                                        # rhythm.LAG_CLASSES: its share of the bars come back from before the bar before}}
     counter_with: dict = field(default_factory=dict)    # a letter of the form, or rhythm.COUNTER_WHOLE -> the share of the token song's
                                                         # counter-line's notes struck with a tune note there (round 177)
     counter_intervals: dict = field(default_factory=dict)   # (that place, the tune note's state) -> {an interval entry: its share of the
@@ -730,7 +740,7 @@ def whole_song_onsets(parts: list, band: list, onsets: dict, form: list | None, 
     return out
 
 
-def theme_fits(tune_onsets: list | None, theme_bar: int, return_bar: int) -> bool:
+def theme_fits(tune_onsets: list | None, theme_bar: int, return_bar: int, exact: list | None = None) -> bool:
     """Whether the tune can play its theme again at a return (round 157): the theme's own onsets a bar (the token song's
     for the tune where the theme is stated, `tune_onsets`: plan.section_onsets' list for the melody) within the
     envelope its writer holds a bar to where the theme returns (envelope_at_for's own: half to one and a half times
@@ -745,8 +755,8 @@ def theme_fits(tune_onsets: list | None, theme_bar: int, return_bar: int) -> boo
     stated, there = tune_onsets[theme_bar], tune_onsets[return_bar]
     if not stated or not there:
         return True
-    low, high = writer.TIGHT
-    return max(1, math.ceil(low * there)) <= stated <= max(1, math.floor(high * there))
+    least, most = own_bounds(there, bool(exact and return_bar < len(exact) and exact[return_bar]))   # `exact`: the bars whose number is the bar's very
+    return least <= stated <= most                                                                  # own (Plan.bars_own, the tune_bars word)
 
 
 def token_sections(parts: list, band: list, plays: dict, voices: dict, onsets: dict, kit_onsets: dict, layer_onsets: dict, log: list) -> tuple[dict, list, dict, dict]:
@@ -1509,11 +1519,15 @@ def envelope_at_for(plan, role: str, habit=None):
     own = getattr(plan, "section_onsets", {}).get(role) if habit is None else None
     if own and any(own):                                    # the token song's own onsets a bar by section (round 125): within the writers' TIGHT of them
         low, high = writer.TIGHT
+        exact = (getattr(plan, "bars_own", None) or {}).get(role)   # or the bar's very own (the tune_bars word): within EXACT of them
 
         def own_envelope(k, typical=None):
+            if exact and 0 <= k < len(exact) and exact[k] and own[k]:
+                return own_bounds(own[k], exact=True)
             return (max(1, math.ceil(low * own[k])), max(1, math.floor(high * own[k]))) if 0 <= k < len(own) and own[k] else None
         own_envelope.own = True                             # the song's own, not a tier's shift: a bar copied for a theme's return keeps within it
-        return own_envelope                                 # too (round 134, parts._free_figures)
+        own_envelope.exact = (lambda k: bool(exact and 0 <= k < len(exact) and exact[k]))   # too (round 134, parts._free_figures)
+        return own_envelope
     shifts = plan.section_densities.get(role)
     if not shifts or not any(shifts):
         return None
@@ -2295,7 +2309,119 @@ def plan(models: dict, seed: int, game: str = "", title: str | None = None, max_
     _plan_sounds(models, p, rng)
     _plan_kit_places(models, p)
     _plan_counter_own(models, p)
+    _plan_riffs(models, p)
     return p
+
+
+EXACT = (0.8, 1.25)                   # a bar written to its token song's own onsets for that very bar (the tune_bars word) strikes between
+                                      # these multiples of them: 1 for 1, 2 for 2, 4 or 5 for 4, 13 to 20 for 16
+
+
+def own_bounds(n: float, exact: bool = False) -> tuple:
+    """(least, most): the onsets a written bar may strike where its token song's line strikes n: within writer.TIGHT of a
+    part of the form's median (rounds 125 and 138), within EXACT of the bar's own number (the tune_bars word)."""
+    low, high = EXACT if exact else writer.TIGHT
+    least = max(1, math.ceil(low * n - 1e-9))
+    return least, max(least, math.floor(high * n + 1e-9))
+
+
+def lay_tune_bars(models: dict, token_song: str, role: str, parts: list, plays: dict, own: list, log: list) -> tuple:
+    """The tune's onsets bar by bar, its token song's own (the `tune_bars` word of the song_answers table; no draw): where a
+    part of the form has as many bars as its song's, each bar's own number in place of the part's median in `own` (the
+    plan's section_onsets list for the part, changed here; a part that returns takes its statement's, as the median was
+    laid). Returns ([whether the bar's number is its very own, a bar], the bars the song's line strikes nothing in inside
+    a part it plays in: their number in `own` left the median's). For a plan whose form's letters are its token song's;
+    a song with no answer, and a part not as long as its song's, keep the median."""
+    by_letter = {}
+    for context, outcome in own_mod.answers(models, token_song, rhythm.TUNE_BARS).items():
+        part, _, letter = context.partition("|")
+        if part == role:
+            try:
+                by_letter[letter] = [int(x) for x in outcome.split(".")]
+            except ValueError:
+                continue
+    exact, rests, laid = [False] * len(own), set(), []
+    for bar, n, of, label in parts:
+        mine = by_letter.get(label)
+        first = parts[of] if of is not None and 0 <= of < len(parts) else None
+        if mine is None or (first is None and len(mine) != n) or (first is not None and len(mine) != first[1]):
+            continue                                        # the part is not as long as its song's: the part's median stands
+        for j in range(n):
+            k, asked = bar + j, mine[min(j, len(mine) - 1)]
+            if not (0 <= k < len(own)) or not own[k] or not (k < len(plays[role]) and plays[role][k]):
+                continue                                    # a bar the plan has no number for, or has the tune rest in
+            exact[k] = True
+            if asked:
+                own[k] = float(asked)
+            else:
+                rests.add(k)
+        if of is None:
+            laid.append(f"{label} {' '.join(str(x) for x in mine)}")
+    if any(exact):
+        log.append(f"the {role}'s onsets bar by bar from the balance's song (tune_bars): " + "; ".join(laid) + (f"; {len(rests)} bars it strikes nothing in" if rests else ""))
+    return exact, rests
+
+
+def _plan_riffs(models: dict, p: Plan) -> None:
+    """How the balance token's song's tune builds its riffs (rhythm/riffs.py; the song_answers table's words, no draw and no
+    pooled word behind them), for the part that carries the tune: `tune_bunch`, `tune_pickups`, `bar_returns` and
+    `return_lags`, the song's own shares, whatever the form (Plan.riffs). Its bars one by one are laid with the plan's
+    sections (lay_tune_bars). A song with no answer leaves the plan as it was, and its tune is written as before."""
+    role = R.MELODY if R.MELODY in p.band else R.COUNTER
+    if role not in p.band or not p.token_song:
+        return
+    words, said = {}, []
+    bunch = {}
+    for context, outcome in sorted(own_mod.answers(models, p.token_song, rhythm.TUNE_BUNCH).items()):
+        part, _, cls = context.partition("|")
+        if part == role:
+            try:
+                bunch[cls] = float(outcome)
+            except ValueError:
+                continue
+    if bunch:
+        words["bunch"] = bunch
+        said.append("its notes bunched, by the bar's notes (tune_bunch): " + ", ".join(f"{cls} {share:.2f}" for cls, share in sorted(bunch.items())))
+    pickups = {}
+    for context, outcome in sorted(own_mod.answers(models, p.token_song, rhythm.TUNE_PICKUPS).items()):
+        part, _, what = context.partition("|")
+        if part == role:
+            try:
+                pickups[what] = float(outcome)
+            except ValueError:
+                continue
+    if rhythm.CROSSED in pickups:
+        words["pickups"] = pickups
+        said.append(f"a pickup crosses {pickups[rhythm.CROSSED]:.2f} of its bar lines"
+                    + (f", {pickups[rhythm.HELD]:.2f} of them onto a held note" if rhythm.HELD in pickups else "") + " (tune_pickups)")
+    for name, word in (("returns", rhythm.BAR_RETURNS), ("lags", rhythm.RETURN_LAGS)):
+        shares = own_mod.shares(models, p.token_song, word).get(role)
+        if shares:
+            words[name] = dict(sorted(shares.items()))
+            said.append(("its bars against the bars before (bar_returns): " if name == "returns" else "an earlier bar comes back from, bars back (return_lags): ")
+                        + ", ".join(f"{k} {v:.2f}" for k, v in sorted(shares.items(), key=lambda kv: -kv[1])))
+    if words:
+        p.riffs[role] = words
+    if said:
+        p.log.append(f"how the balance's song's {role} builds its riffs, the song's own: " + "; ".join(said))
+
+
+def riff_words(plan, role: str) -> dict | None:
+    """The tune's riff words for its writer (Plan.riffs: the token song's own), with the bars its token song's line rests
+    in inside a part it plays in ("rests", Plan.tune_rests: bars a note before them is measured across); None for a
+    part without any."""
+    words = dict((getattr(plan, "riffs", None) or {}).get(role) or {})
+    rests = (getattr(plan, "tune_rests", None) or {}).get(role)
+    if rests:
+        words["rests"] = set(rests)
+    return words or None
+
+
+def tune_plays(plan, role: str) -> list:
+    """Where the tune's writer plays: the plan's bars for the part, less the bars its token song's line rests in (the
+    tune_bars word, Plan.tune_rests). The plan's own `plays` stands for everything else that asks where the part is."""
+    rests = (getattr(plan, "tune_rests", None) or {}).get(role)
+    return [here and k not in rests for k, here in enumerate(plan.plays[role])] if rests else plan.plays[role]
 
 
 def _plan_counter_own(models: dict, p: Plan) -> None:
@@ -2647,6 +2773,14 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
             kit_bounds = [bounds] * (parts[-1][0] + parts[-1][1])
             log.append("kit pieces from the balance's song the whole song through, the form not its own (round 155): "
                        + (" ".join(f"{letter} {lo}-{hi}" for letter, (lo, hi) in bounds.items() if hi) or "none"))
+    tune_role = R.MELODY if R.MELODY in band else R.COUNTER
+    bars_own, tune_rests = {}, {}                           # the tune's bars one by one, its token song's own (the tune_bars word): laid here, so
+    if own_density and section_onsets.get(tune_role):       # that whatever the plan decides by the tune's onsets a bar after this decides by them
+        exact, rests = lay_tune_bars(models, token_song, tune_role, parts, plays, section_onsets[tune_role], log)
+        if any(exact):
+            bars_own[tune_role] = exact
+            if rests:
+                tune_rests[tune_role] = rests
     for role, kinds in section_fills.items():               # the line's fill rides the density shift its writer reads (habit_at_for, envelope_at_for)
         if any(kinds["line"]):
             shifts = section_densities.setdefault(role, [0] * len(kinds["line"]))
@@ -2770,7 +2904,7 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
             kept = []                                       # a return's bars the tune cannot play the theme in (round 157)
             for r in returns:
                 if "chords" in r["with"]:
-                    if not theme_fits(section_onsets.get(R.MELODY), theme_bars[0], r["bars"][0]):
+                    if not theme_fits(section_onsets.get(R.MELODY), theme_bars[0], r["bars"][0], bars_own.get(R.MELODY)):
                         r["with"] = [x for x in r["with"] if x in band]   # the band's parts alone: the theme's chords would be all that
                         kept.append(r["bars"][0])                         # came back, and the part of the form keeps its own
                         continue
@@ -2829,7 +2963,7 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
     return Plan(seed, game, title or f"Whole {seed}", tonic, mode, bpm, parts, loop_bar, names, chords, band, weights, textures, plays,
                 registers, sounds, habits, extras, voices, log, feel=feel, levels=levels, layer_levels=layer_levels, gap_sounds=gap_sounds, token_gap_shares=token_gap_shares, locks=locks,
                 level_from=level_from, voice_levels=voice_levels, layer_from=layer_from, kinds=token_kinds, token_samples=token_samples, token_habits=token_habits, layer_samples=token_layer_samples, layer_shares=token_layer_shares, section_levels=section_levels, section_onsets=section_onsets, kit_bounds=kit_bounds, section_densities=section_densities, section_fills=section_fills,
-                form_own=own_form, layer_lags=token_layer_lags, top_level=top_level, loudness=token_loud, pans=token_pans, sample_ranges=token_sample_ranges, layer_ranges=token_layer_ranges, layer_relations=token_layer_relations, stretches=token_stretches, layer_stretches=token_layer_stretches, layer_struck=token_layer_struck, struck_places=token_struck_places if own_form else {}, line_turns=token_turns, line_turn_moves=token_turn_moves, line_pulse=token_pulse, voice_rubs=token_rubs, voice_keeps=token_keeps, chord_follows=token_follows, layer_onsets=voices_onsets(token_layer_onsets, own_form), voice_places=voices_onsets(token_voice_places, own_form), tone_profiles=token_profiles, step_profiles=token_steps, chord_shapes=token_shapes, form_letters=token_form, loops=loops, bass_continuity=token_continuity, bass_downbeat=token_downbeat, first_beats=token_first, tune_shortest=token_shortest, tune_lengths=token_lengths, tones_kept=token_tones, together=token_together, tune_together=token_tune_together, beat=token_beat, tune_places=token_places, with_kit=token_with_kit, token_feel=token_feel, token_song=token_song)
+                form_own=own_form, bars_own=bars_own, tune_rests=tune_rests, layer_lags=token_layer_lags, top_level=top_level, loudness=token_loud, pans=token_pans, sample_ranges=token_sample_ranges, layer_ranges=token_layer_ranges, layer_relations=token_layer_relations, stretches=token_stretches, layer_stretches=token_layer_stretches, layer_struck=token_layer_struck, struck_places=token_struck_places if own_form else {}, line_turns=token_turns, line_turn_moves=token_turn_moves, line_pulse=token_pulse, voice_rubs=token_rubs, voice_keeps=token_keeps, chord_follows=token_follows, layer_onsets=voices_onsets(token_layer_onsets, own_form), voice_places=voices_onsets(token_voice_places, own_form), tone_profiles=token_profiles, step_profiles=token_steps, chord_shapes=token_shapes, form_letters=token_form, loops=loops, bass_continuity=token_continuity, bass_downbeat=token_downbeat, first_beats=token_first, tune_shortest=token_shortest, tune_lengths=token_lengths, tones_kept=token_tones, together=token_together, tune_together=token_tune_together, beat=token_beat, tune_places=token_places, with_kit=token_with_kit, token_feel=token_feel, token_song=token_song)
 
 
 def _plan_speeds(models: dict, p: Plan, rng: random.Random) -> None:
@@ -3893,7 +4027,8 @@ def write(plan: Plan, song: rhythm.Song, models: dict, seed: int, reference=None
             tune_kit = ((getattr(plan, "with_kit", None) or {}).get(role) or (None,))[0] if role == R.MELODY else None   # the token song's tune's share with the kit (round 149)
             notes, figures, plog = writer.melody(song, [], plan.bounds.get(role, plan.registers[role]), models, random.Random(f"{seed}:{role}"), plan.habits[role],
                                                  key=key, hold=(), reference=reference, articulation=x["articulation"], echo_habit=x["echo"],
-                                                 recall=models.get("melody_recall"), step_habit=x["steps"], repeat_habit=x["repeats"], plays=plan.plays[role],
+                                                 recall=models.get("melody_recall"), step_habit=x["steps"], repeat_habit=x["repeats"], plays=tune_plays(plan, role),
+                                                 riffs=riff_words(plan, role), riffs_rng=random.Random(f"{seed}:{role}:riffs"),   # how its token song's tune builds its riffs (rhythm/riffs.py), on an own stream
                                                  role=role, chord_rate=x.get("chord_tones"), repeat_rate=x.get("repeat_rate"), grain=x.get("grain"), off_scale=x.get("off_scale"), clash_rates=x.get("clashes"),
                                                  tune_sounds=x.get("tune_sounds"), letters=x.get("letters") if role == R.MELODY else None, theme_body=models.get("theme_body"),
                                                  move_profile=(getattr(plan, "step_profiles", None) or {}).get(role),   # the tune's moves held to its token song's (round 130)
