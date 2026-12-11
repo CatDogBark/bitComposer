@@ -14,9 +14,9 @@
   "bitcomposer/translate/lead.py": "a27a7e251004eeb570dc81aa0f824b1758163928299c1d1ae7c417cc105bddc3",
   "bitcomposer/translate/measures.py": "08a202533fad94363122e275e743ce0bec18bc8e772812500e0fd771eb21dc3f",
   "bitcomposer/translate/phase.py": "fe528beb5361e7cd9bce330f44e64eba64512e92dbd96d62135163109af4e53f",
-  "bitcomposer/translate/reading.py": "2ab99a32bf596058f93fb100c1cab2595911eeeddec7b4b3db24711406f75ae5",
+  "bitcomposer/translate/reading.py": "df0f3405a2d81deef7fdd8a1d58d664974d87cc7f4a6c2b8727ac46211ca2a6d",
   "bitcomposer/translate/roles.py": "554c9ba20cac82a984eef59188e09d6f291f38f01b840142193fc9f5b6fce25e",
-  "bitcomposer/translate/store.py": "29a772ef1cd1bb24c3c1d6c17f75ab9ffc75cd82a173f2379bbff848d18e5927"
+  "bitcomposer/translate/store.py": "24dd9f408516f71a1e552cdb13d517ce79fd21118f7e2efafafbfa7d8e6d85c2"
  },
  "version": "18"
 }

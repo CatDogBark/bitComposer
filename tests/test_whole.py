@@ -3861,7 +3861,8 @@ class SongsOwnAnswersTests(unittest.TestCase):
                 continue
             self.assertEqual(packtables.KEPT[word][:2], (module, builder), word)                   # the pooled table's own module, builder and shape
             self.assertEqual(tuple(packtables.KEPT[word][3]), shape, word)
-        self.assertEqual(len(rhythm.OWN), 21)                                                      # three in round 172, thirteen in 173, two in 174, one in 176
+        self.assertEqual(len(rhythm.OWN), 22)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
+                                                                                                   # two in 177, and the held bends
         self.assertEqual(tuple(packtables.KEPT["song_answers"][3]), rhythm.OWN_SHAPE)
         self.assertEqual(rhythm.own_context(("melody", "major", "strong")), "melody|major|strong")
         units = rhythm.own_units([self._song()])
@@ -4115,7 +4116,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4070)
+        self.assertEqual(len(answers), 4170)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)
@@ -6822,7 +6823,8 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabulary["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [o for o in outcomes if " keeps=" in o]
-        self.assertEqual(len(said), 23)                                                            # 23 of the 68 songs have such a voice
+        self.assertEqual(len(said), 22)                                                            # 22 of the 68 songs have such a voice (Last Dungeon's is its
+                                                                                                   # tune's second lead since 2026-12-10)
         for o in said:
             tail = [w for w in o.split() if w.startswith(self.LATER[4:])]                          # the last word, but for the later rounds':
             self.assertEqual(o.split()[-len(tail):], tail, o[-60:])                                # no token's place moved
@@ -7068,7 +7070,8 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabularies.load("default")["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [o for o in outcomes if " turns=" in o]
-        self.assertEqual(len(said), 13)                                                            # thirteen of the 68 songs have a block line (Mt. Koltz since round 175)
+        self.assertEqual(len(said), 12)                                                            # twelve of the 68 songs have a block line (Mt. Koltz since round 175;
+                                                                                                   # Dark World's is its tune's second lead since 2026-12-10)
         for o in said:
             tail = [w for w in o.split() if w.startswith(self.LATER[1:])]                          # the last word, but for the later rounds'
             self.assertEqual(o.split()[-len(tail):], tail, o[-60:])
@@ -7139,7 +7142,7 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabularies.load("default")["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [next(w for w in o.split() if w.startswith("turns=")) for o in outcomes if " turns=" in o]
-        self.assertEqual(len(said), 13)
+        self.assertEqual(len(said), 12)
         for w in said:
             moves = whole.line_turn_moves_of(w[6:])
             self.assertTrue(moves and all(move for bars in moves.values() for bar in bars for _, move in bar), w[:60])   # every turn says its move

@@ -44,6 +44,8 @@ OWN = {                               # the once-a-song words answered by the to
     # intervals to the tune's note (many answers a place: the song's profile). No pooled table behind either
     "counter_with": ("rhythm", "counter_with_units", ("part", "place")),
     "counter_intervals": ("rhythm", "counter_interval_units", ("part", "place", "line")),
+    # the tune's and the counter-line's notes bent up and held, performed as the song's own (as the vibrato is)
+    "bends": ("rhythm", "bend_units", ("part",)),
 }
 
 

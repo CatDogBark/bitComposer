@@ -3228,7 +3228,7 @@ VIBRATO_SHARE_BIN = 0.1              # a class's share of held notes, in tenths
 
 def vibrato_units(songs) -> list:
     """Each pitched part of each song whose vibrato the readings hold (Song.vibrato, round 72) as a unit: its outcome
-    the share of the part's held notes that carry vibrato in each length class (VIBRATO_CLASSES: 0.35-0.5 s, 0.5-1,
+    the share of the part's held notes that carry vibrato in each length class (VIBRATO_CLASSES: 0.3-0.5 s, 0.5-1,
     1-2, 2 and over; in tenths, "-" for a class the song held no note in), then the depth in cents either side, the
     rate in Hz and the onset in seconds from key-on ("0.0/0.1/0.3/0.3:30:5.5:0.5"; "0.0/0.0/-/-:0:0:0" for a part
     with no vibrato at all); its value the part. One unit a part a song, so the shares and the shape ride together;
@@ -3270,6 +3270,57 @@ def vibrato_word(outcome: str) -> dict | None:
         if len(shares) != 4:
             return None
         return {"shares": shares, "depth": float(fields[1]), "rate": float(fields[2]), "onset": float(fields[3])}
+    except ValueError:
+        return None
+
+
+BEND_PARTS = (R.MELODY, R.COUNTER)   # the parts whose held bends are counted (bend_units) and performed: the tune and the counter-line
+BEND_SHARE_BIN = 0.01                # the share of a part's notes bent up and held, in hundredths (2% of all tune notes across 39 games)
+BEND_WHEN_BIN = 0.02                 # seconds: the time into the note the bend comes, to 20 ms (14 to 233 ms by the game)
+
+
+def bend_units(songs) -> list:
+    """The tune's and the counter-line's held bends (Song.bends: a note keyed on and then moved most of a semitone or
+    more to a pitch that holds, reading.note_bends) as units, one a part a song for BEND_PARTS: its outcome the share of
+    the part's notes bent up and held (in hundredths, BEND_SHARE_BIN), the usual size of those bends in whole semitones
+    (the median, at least 1) and the usual time into the note the bend lands (the median, to BEND_WHEN_BIN seconds),
+    "0.05:2:0.10"; "0.00:0:0.00" for a part read that bends no note up; its value the part. The part's notes are every
+    voice of it the readings name (a tune's second voice too), counted together; the size and the time are the voice's
+    that bends the most notes up, as the vibrato word's shape is its busiest voice's. Upward bends only: a note bent down
+    and held is read and kept (bends_of_notes's "down") and is no part of the word, which the performance plays as a
+    note keyed under its written pitch and bent up to it. A song never read for bends (a reading made before they were)
+    has no unit, not a unit of no bends. Mega Man X's Spark Mandrill bends 49 of its two lead guitars' 728 notes up a
+    whole step, 70 to 90 ms in at the median ("0.07:2:0.08"); before this word a bend was counted nowhere and a written
+    song had none."""
+    out = []
+    for s in songs:
+        if not getattr(s, "bends", None):
+            continue
+        for role in BEND_PARTS:
+            voices = [v for v, (r, ns) in s.voice_notes.items() if r == role and v in s.bends]
+            notes = sum(s.bends[v]["notes"] for v in voices)
+            if not notes:
+                continue
+            up = sum(s.bends[v]["up"] for v in voices)
+            share = round(up / notes / BEND_SHARE_BIN) * BEND_SHARE_BIN
+            busiest = max(voices, key=lambda v: s.bends[v]["up"])
+            d = s.bends[busiest]
+            if d["up"] and "size" in d and "when" in d:
+                shape = f"{max(1, round(d['size']))}:{round(d['when'] / BEND_WHEN_BIN) * BEND_WHEN_BIN:.2f}"
+            else:
+                shape = "0:0.00"
+            out.append(tables.Unit(s.sid, s.game, f"{share:.2f}:{shape}", {"part": role}))
+    return out
+
+
+def bend_word(outcome: str) -> dict | None:
+    """A bends unit's outcome read back: {"share": of the part's notes bent up and held, "size": semitones, "when": seconds
+    into the note}; None for a malformed one."""
+    fields = outcome.split(":")
+    if len(fields) != 3:
+        return None
+    try:
+        return {"share": float(fields[0]), "size": int(fields[1]), "when": float(fields[2])}
     except ValueError:
         return None
 
