@@ -906,9 +906,9 @@ class Vocab(unittest.TestCase):
                 db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", (sid, a, b, root, "", 0.9))
         db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", ("quiet", 0, 12, None, "", 0.0))
         db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", ("quiet", 12, 16, 0, "", 0.9))
-        nan = float("nan")                                   # a note is NOTE_FIELDS wide: ..., sample index, rate (round 78)
-        notes = array("f", [0, 4, 36, 0.5, 0.5, 0, nan, 4, 4, 41, 0.5, 0.5, 0, nan, 8, 4, 43, 0.5, 0.5, 0, nan,
-                            12, nan, 36, 0.5, 0.5, 0, nan])
+        nan = float("nan")                                   # a note is NOTE_FIELDS wide: ..., sample index, rate (round 78), slurred
+        notes = array("f", [0, 4, 36, 0.5, 0.5, 0, nan, 0, 4, 4, 41, 0.5, 0.5, 0, nan, 0, 8, 4, 43, 0.5, 0.5, 0, nan, 0,
+                            12, nan, 36, 0.5, 0.5, 0, nan, 0])
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 0, "bass", None, None, notes.tobytes()))
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 1, "drums", None, None, notes.tobytes()))
         songs, left_out = load(db)
@@ -1209,7 +1209,7 @@ class Rhythm(unittest.TestCase):
         nan = float("nan")
 
         def voice(notes):                                     # (start, midi) a note, each a beat long
-            return array("f", [x for start, midi in notes for x in (start, 1, midi, 0.5, 0.5, -1, nan)]).tobytes()
+            return array("f", [x for start, midi in notes for x in (start, 1, midi, 0.5, 0.5, -1, nan, 0)]).tobytes()
         for sid in ("stray", "misread", "half"):
             db.execute("INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row(sid))
             db.execute("INSERT INTO beats VALUES (?,?,?)", (sid, array("d", [b / 2 for b in range(16)]).tobytes(),
@@ -1246,9 +1246,10 @@ class Rhythm(unittest.TestCase):
         row = lambda sid, version: (sid, "", "", "Test Quest", sid, "", None, 8.0, version, 120.0, 4, 2,
                                     1.0, 0.5, 0, "major", 0.8, 0, None, None, None)
         nan = float("nan")
-        tune = array("f", [x for k in range(8) for x in (k, 1, 60 + k, 0.5, 0.5, -1, nan)]).tobytes()
+        tune = array("f", [x for k in range(8) for x in (k, 1, 60 + k, 0.5, 0.5, -1, nan, 0)]).tobytes()
+        seven = array("f", [x for k in range(8) for x in (k, 1, 60 + k, 0.5, 0.5, -1, nan)]).tobytes()   # seven fields, as 14 to 18 kept them
         old = array("f", [x for k in range(8) for x in (k, 1, 60 + k, 0.5, 0.5, -1)]).tobytes()   # six fields a note, as 2.0.0 kept them
-        for sid, version, notes in (("now", store.VERSION, tune), ("then", "14", tune), ("long ago", "8", old), ("unsaid", None, tune)):
+        for sid, version, notes in (("now", store.VERSION, tune), ("then", "14", seven), ("long ago", "8", old), ("unsaid", None, tune)):
             db.execute("INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row(sid, version))
             db.execute("INSERT INTO beats VALUES (?,?,?)", (sid, array("d", [b / 2 for b in range(16)]).tobytes(),
                                                            array("d", [0.0, 2.0, 4.0, 6.0]).tobytes()))
@@ -1287,15 +1288,15 @@ class Rhythm(unittest.TestCase):
         db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", ("quiet", 0, 16, None, "", 0.0))
         db.execute("INSERT INTO samples VALUES (?,?,?,?,?,?,?,?,?,?)", ("beat", 0, "kickkey", 0, 0, None, 0, 100, 0, None))
         nan = float("nan")                                   # seven fields a note since round 78 (the rate as a note)
-        bass = array("f", [0, 4, 36, 0.5, 0.5, 1, nan, 4, 4, 41, 0.5, 0.5, 1, nan, 6, 1, 43, 0, 0.5, 1, nan, 8, 4, 43, 0.5, 0.5, 1, nan])
-        drum = array("f", [0, 0.5, nan, 0.5, 0.5, 0, 48.0, 2, 0.5, nan, 0.5, 0.5, -1, nan])
+        bass = array("f", [0, 4, 36, 0.5, 0.5, 1, nan, 0, 4, 4, 41, 0.5, 0.5, 1, nan, 0, 6, 1, 43, 0, 0.5, 1, nan, 0, 8, 4, 43, 0.5, 0.5, 1, nan, 0])
+        drum = array("f", [0, 0.5, nan, 0.5, 0.5, 0, 48.0, 0, 2, 0.5, nan, 0.5, 0.5, -1, nan, 0])
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 0, "bass", None, None, bass.tobytes()))
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 1, "drums", None, None, drum.tobytes()))
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 2, "melody", None, '{"roll": true}', bass.tobytes()))
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 3, "double", 0, None, bass.tobytes()))
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 203, "accompaniment", None, None, bass.tobytes()))   # channel 3's second instrument (round 89)
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 6, "melody", 2, '{"with_tune": 0.75, "was": "counter"}', bass.tobytes()))   # a layer of the tune (round 90)
-        silent = array("f", [0, 4, 60, 0.0, 0.5, 1, nan, 4, 4, 64, 0.0, 0.5, 1, nan])                 # a voice whose notes are all at no level
+        silent = array("f", [0, 4, 60, 0.0, 0.5, 1, nan, 0, 4, 4, 64, 0.0, 0.5, 1, nan, 0])                 # a voice whose notes are all at no level
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", ("beat", 4, "harmony", None, None, silent.tobytes()))
         songs, left_out = load(db)
         self.assertEqual(left_out, {"free time": 1, "mostly silent": 1})
@@ -1491,16 +1492,16 @@ class Games(unittest.TestCase):
             for bar, root in enumerate((36, 41, 43, 36)):
                 pitches = (root, root + 2, root + 4, root + 5) if walking else (root, root + 12, root, root + 12)
                 for beat, m in enumerate(pitches):
-                    bass.extend((bar * 4 + beat, 1, m, 0.5, 0.5, -1, nan))
+                    bass.extend((bar * 4 + beat, 1, m, 0.5, 0.5, -1, nan, 0))
             db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", (sid, 0, "bass", None, None, bass.tobytes()))
             tune = array("f")                                                       # eighths by step, C D E F G A B C
             for i, m in enumerate((60, 62, 64, 65, 67, 69, 71, 72) * 4):
-                tune.extend((i / 2, 0.5, m, 0.8, 0.5, -1, nan))
+                tune.extend((i / 2, 0.5, m, 0.8, 0.5, -1, nan, 0))
             db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", (sid, 1, "melody", None, None, tune.tobytes()))
             if drums:
                 hits = array("f")
                 for beat in range(16):
-                    hits.extend((beat, 0.2, nan, 0.5, 0.5, -1, nan))
+                    hits.extend((beat, 0.2, nan, 0.5, 0.5, -1, nan, 0))
                 db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", (sid, 2, "drums", None, None, hits.tobytes()))
         # Alpha and Beta share a driver and a composer; Gamma and Delta share the other driver
         song("a1", "Alpha", "A. Composer", "one", "major", 120.0, 0.5, True, True, False)
@@ -1725,7 +1726,8 @@ class Phrases(unittest.TestCase):
             for a, b, root in ((0, 4, 0), (4, 8, 5), (8, 12, 7), (12, 16, 0)):
                 db.execute("INSERT INTO chords VALUES (?,?,?,?,?,?)", (sid, a, b, root, "", 0.9))
             nan = float("nan")
-            tune = array("f", [0, 1, 60, 0.8, 0.5, -1, nan, 1, 1, 64, 0.8, 0.5, -1, nan, 2, 1, 67, 0.8, 0.5, -1, nan, 9, 1, 72, 0.8, 0.5, -1, nan])
+            tune = array("f", [0, 1, 60, 0.8, 0.5, -1, nan, 0, 1, 1, 64, 0.8, 0.5, -1, nan, 0, 2, 1, 67, 0.8, 0.5, -1, nan, 0,
+                               9, 1, 72, 0.8, 0.5, -1, nan, 0])
             db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", (sid, 0, "melody", None, None, tune.tobytes()))
         db.execute("INSERT INTO form VALUES (?,?,?,?,?,?,?,?)", ("form", 0, "A", 0, 2, 0.0, None, "part"))
         db.execute("INSERT INTO form VALUES (?,?,?,?,?,?,?,?)", ("form", 1, "A", 2, 2, 4.0, 0, "part"))

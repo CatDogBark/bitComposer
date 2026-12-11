@@ -1113,12 +1113,14 @@ class BalanceLevelTests(unittest.TestCase):
                  note(0, 5.0, 0.4, [(0.21, 2.0)]), note(0, 6.0, 0.8, [(0.37, 3.0), (0.6, 0.0)]),                # two notes on one key-on:
                  note(0, 7.0, 0.3, [(0.16, -2.0)]), note(0, 8.0, 0.2, [(0.1, 2.0)])]                            # slurs, not bends
         f = reading.bends_of_notes(notes)
-        self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_0_") and k[8:] in ("notes", "up", "down", "late", "moves")},
-                         {"voice_0_notes": 9.0, "voice_0_up": 2.0, "voice_0_down": 1.0, "voice_0_late": 4.0, "voice_0_moves": 9.0})
+        self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_0_") and k[8:] in ("notes", "up", "down", "late", "slurs", "moves")},
+                         {"voice_0_notes": 9.0, "voice_0_up": 2.0, "voice_0_down": 1.0, "voice_0_late": 4.0, "voice_0_slurs": 5.0,
+                          "voice_0_moves": 9.0})                                          # the four late notes hold five slurred ones
         self.assertAlmostEqual(f["voice_0_size"], 1.5, places=2)                         # the median of 2 and 1
         self.assertAlmostEqual(f["voice_0_when"], 0.11, places=3)                        # of 0.10 and 0.12 s
         self.assertEqual({k: v for k, v in f.items() if k.startswith("voice_1_")},
-                         {"voice_1_notes": 2.0, "voice_1_up": 0.0, "voice_1_down": 0.0, "voice_1_late": 0.0, "voice_1_moves": 0.0})   # read, none bent: no size
+                         {"voice_1_notes": 2.0, "voice_1_up": 0.0, "voice_1_down": 0.0, "voice_1_late": 0.0, "voice_1_slurs": 0.0,
+                          "voice_1_moves": 0.0})                                          # read, none bent: no size
         self.assertFalse(any(k.startswith("voice_2_") for k in f))                       # a noise voice: not read
         db = store.connect(":memory:")
         store.keep_bends(db, "sid", f)
@@ -1126,9 +1128,59 @@ class BalanceLevelTests(unittest.TestCase):
         db.close()
         self.assertEqual(kept, f)
         back = rhythm.readings.bends_of_features(kept)
-        self.assertEqual(back[0], {"notes": 9, "up": 2, "down": 1, "late": 4, "moves": 9, "size": f["voice_0_size"], "when": f["voice_0_when"]})
-        self.assertEqual(back[1], {"notes": 2, "up": 0, "down": 0, "late": 0, "moves": 0})
+        self.assertEqual(back[0], {"notes": 9, "up": 2, "down": 1, "late": 4, "slurs": 5, "moves": 9, "size": f["voice_0_size"],
+                                   "when": f["voice_0_when"]})
+        self.assertEqual(back[1], {"notes": 2, "up": 0, "down": 0, "late": 0, "slurs": 0, "moves": 0})
         self.assertEqual(rhythm.readings.bends_of_features({}), {})                       # never read: nothing, not a voice of no bends
+
+    def test_notes_slurred_on_one_key_on_are_kept_as_notes(self):
+        """A driver plays a second note without keying on again: it writes the new pitch while the voice sounds. In a
+        note whose first held move lands late, each held move the pitch reaches at once (SLUR_STEP before it lands the
+        pitch is still the one held before) is a slurred note (reading.note_slurs); one reached by a slide is not, and
+        neither is anything in a note bent early. The store keeps a voice's notes with the slurred ones as notes of
+        their own (store.pack): the keyed note ends where the first starts, and each has the pitch stepped to, the
+        keyed note's level, side and sample, and the mark that it was slurred; a kit's voice keeps a note a key-on.
+        The readings count the slurred notes among a part's notes for its share of bent ones (rhythm.bend_units)."""
+        import math
+        from types import SimpleNamespace
+        from bitcomposer.translate import reading, store
+        p0 = 0x1000
+        st = lambda semitones: round(p0 * 2 ** (semitones / 12))   # noqa: E731
+
+        def note(start, length, writes=()):
+            return SimpleNamespace(voice=0, start=start, end=start + length, pitch=p0, noise=False,
+                                   bends=[(start + t, st(s)) for t, s in writes])
+        slurs = lambda n: [(round(s, 2), round(t, 3)) for s, t in reading.note_slurs(n)]   # noqa: E731
+        self.assertEqual(slurs(note(0.0, 0.8, [(0.4, 2.0)])), [(2.0, 0.4)])              # two notes of equal length on one key-on
+        self.assertEqual(slurs(note(0.0, 1.2, [(0.4, 2.0), (0.8, 3.0), (1.0, 0.0)])), [(2.0, 0.4), (3.0, 0.8), (0.0, 1.0)])   # a line of four
+        self.assertEqual(slurs(note(0.0, 0.8, [(0.1, 2.0), (0.4, 0.0)])), [])            # bent early and released: a bend, no slur
+        slide = [(0.30 + 0.016 * k, 2.0 * (k + 1) / 8) for k in range(8)]                # a whole step over 128 ms, landing 0.41 s in
+        self.assertEqual(slurs(note(0.0, 0.8, slide)), [])                               # a slide into a pitch that holds: no note
+        self.assertEqual(slurs(note(0.0, 1.2, slide + [(0.8, 4.0)])), [(4.0, 0.8)])      # a step after it is one, from the pitch slid to
+        self.assertEqual(slurs(note(0.0, 0.8, [(0.384, 1.0), (0.4, 2.0)])), [(2.0, 0.4)])   # there in 16 ms: at once
+        wobble = [(0.05 + 0.016 * k, 0.25 * math.sin(2 * math.pi * 5.5 * 0.016 * k)) for k in range(21)]   # a vibrato on the first note
+        self.assertEqual(slurs(note(0.0, 0.8, wobble + [(0.4, 2.0)])), [(2.0, 0.4)])
+        self.assertEqual(slurs(note(0.0, 0.8)), [])
+
+        grid = SimpleNamespace(beats=lambda t: 2.0 * t)                                  # 120 beats a minute
+        sample = SimpleNamespace(key="k")
+        played = lambda n, midi=60.0: SimpleNamespace(voice=0, start=n.start, end=n.end, sample=sample, midi=midi, level=0.5,   # noqa: E731
+                                                      pan=0.25, note=n)
+        notes = [played(note(0.0, 1.2, [(0.4, 2.0), (0.8, 3.0)])), played(note(2.0, 0.5, [(0.1, 2.0)]), 62.0), played(note(3.0, 0.5))]
+        rows = store.unpack(store.pack(notes, grid, {"k": 4}))
+        self.assertEqual(store.NOTE_FIELDS, 8)
+        self.assertEqual([(round(r[0], 3), round(r[1], 3), round(r[2], 2), r[3], r[4], int(r[5]), round(r[6], 2), r[7]) for r in rows],
+                         [(0.0, 0.8, 60.0, 0.5, 0.25, 4, 60.0, 0.0), (0.8, 0.8, 62.0, 0.5, 0.25, 4, 62.0, 1.0),
+                          (1.6, 0.8, 63.0, 0.5, 0.25, 4, 63.0, 1.0), (4.0, 1.0, 62.0, 0.5, 0.25, 4, 60.0, 0.0),    # the bent note: one note
+                          (6.0, 1.0, 60.0, 0.5, 0.25, 4, 60.0, 0.0)])
+        self.assertEqual(len(store.unpack(store.pack(notes, grid, {"k": 4}, slurs=False))), 3)   # a kit's voice: a note a key-on
+        f = reading.bends_of_notes([p.note for p in notes])
+        self.assertEqual((f["voice_0_notes"], f["voice_0_slurs"], f["voice_0_up"]), (3.0, 2.0, 1.0))   # five notes kept: three keyed, two slurred
+        notes[0].midi = None                                                              # a sample whose pitch was not read: the note is kept
+        self.assertEqual(len(store.unpack(store.pack(notes, grid, {"k": 4}))), 3)         # whole, and the reading counts no slurred note on it
+        self.assertEqual(reading.bends_of_notes([p.note for p in notes], unpitched=[notes[0].note])["voice_0_slurs"], 0.0)
+        song = SimpleNamespace(sid="s", game="g", bends=rhythm.readings.bends_of_features(f), voice_notes={0: ("melody", [])})
+        self.assertEqual([u.outcome for u in rhythm.bend_units([song])], ["0.20:2:0.10"])   # one note in five bent, not one in three
 
     def test_a_parts_held_bends_are_a_counted_word(self):
         """The `bends` word: one unit a part a song for the tune and the counter (BEND_PARTS), its outcome the share of

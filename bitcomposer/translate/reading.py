@@ -57,12 +57,23 @@ VIBRATO_CLASSES = ((0.3, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, float("inf")))
 BEND_STEP = 0.9                       # semitones from the pitch held before: most of a semitone (a vibrato's swing is a tenth of one)
 BEND_HOLD = 0.040                     # seconds the new pitch must sound before the next write: a slide's steps come every 16 ms
 BEND_TAIL = 0.040                     # seconds: a write in the note's last this-many is the driver setting the next note's pitch
-# A bend INTO a note lands early in it; a move that lands later is another note played on the same key-on (a slur), which
-# is no bend and is read as nothing yet. Final Fantasy VI's tunes and counters hold 468 first moves upward: 227 land 0.5
+# A bend INTO a note lands early in it; a move that lands later is another note played on the same key-on (a slur, below)
+# or a late slide, and is no bend. Final Fantasy VI's tunes and counters hold 468 first moves upward: 227 land 0.5
 # to 0.7 of the way through the note (two notes of equal length on one key-on, 0.15 to 0.5 s in), 233 in its first 0.4,
 # none between; Mega Man X's 233 land in the first 0.4 of the note in 218 and within 0.15 s of key-on in 224.
 BEND_EARLY = 0.45                     # of the note's length: a bend lands in the note's first this-much
 BEND_SOON = 0.2                       # seconds from key-on: and within this (a slurred line's first move comes 0.37 s in on Shadow)
+# A SLURRED NOTE: in a note whose first held move lands late, each held move the pitch reaches at once is another note
+# played on the same key-on, and is kept as a note where the notes are stored (store.pack). "At once": SLUR_STEP seconds
+# before the move lands the pitch still sounds within half a BEND_STEP of the pitch held before it. A pitch that takes
+# longer to get there is a slide, and stays inside the note it is in. Measured before the rule was set, by the time
+# from the first pitch write off the pitch held before to the landing: Final Fantasy VI's 1,628 held moves in late notes
+# are reached with no write on the way in 1,381 (the tunes of Shadow, Under Martial Law, Strago, Gau and Cyan, the
+# basses of Setzer and Slam Shuffle) and by a slide of 40 to 120 ms in 231 (221 of them Slam Shuffle's accompaniment, a
+# slide into every note); Super Castlevania IV's 1,759 with none in 1,722; EarthBound's 1,641 by a slide of 120 ms or
+# more in 1,384, and with none in 5; Secret of Mana's 35 and Super Metroid's 90 by such a slide every one; Mega Man
+# X's 99 with none in 25 and in under 40 ms in 18.
+SLUR_STEP = 0.040                     # seconds: the pitch gets to a slurred note within this (a slide's steps come every 16 ms)
 # A HALF-WRITTEN pitch (round 179): the SNES chip's pitch is two registers, the low byte and the high, written one after the
 # other, and the decoder notes the pitch after each write. Where a pitch crosses a high-byte boundary the register holds, between
 # the two writes, the new low byte under the old high byte: a value as much as a semitone off that lasts under a tenth of a
@@ -188,13 +199,47 @@ def note_bends(note) -> list:
     return out
 
 
-def bends_of_notes(notes) -> dict:
+def lands_late(when: float, length: float) -> bool:
+    """Whether a note's first held move, `when` seconds into a note `length` seconds long, lands too late to be a bend
+    into it: past its first BEND_EARLY, or more than BEND_SOON seconds in."""
+    return when > BEND_SOON or when > BEND_EARLY * length
+
+
+def note_slurs(note) -> list:
+    """The notes slurred on a decoded note's key-on, in time order: [(semitones from the key-on pitch, seconds from
+    key-on)], empty for a note that holds none. A note whose first held move (note_bends) lands late (`lands_late`) holds
+    another note at each held move its pitch reaches at once: SLUR_STEP seconds before the move lands, the pitch still
+    sounds within half a BEND_STEP of the pitch held before it (a vibrato on the note before is well inside that). A
+    held move reached by a slide starts no note, and the pitch it lands on is what a later slurred note is measured
+    from. A note bent early (a bend into it, and its release) holds no slur."""
+    moves = note_bends(note)
+    if not moves or not lands_late(moves[0][1], note.end - note.start):
+        return []
+    writes = [(t, 12.0 * math.log2(p / note.pitch)) for t, p in note.bends if p > 0]
+    out, held = [], 0.0
+    for semitones, when in moves:
+        before = note.start + when - SLUR_STEP
+        was = 0.0                                            # the pitch sounding SLUR_STEP before the landing: the key-on's, or
+        for t, at in writes:                                 # the last write's by then
+            if t > before:
+                break
+            was = at
+        if abs(was - held) < BEND_STEP / 2:
+            out.append((held + semitones, when))
+        held += semitones
+    return out
+
+
+def bends_of_notes(notes, unpitched=()) -> dict:
     """Each voice's bends that hold (note_bends), from the decoded notes: {"voice_N_notes": the notes read (pitched and
     ended), "voice_N_up": how many of them are bent up and held (their first held bend upward and early in the note, in
     its first BEND_EARLY and within BEND_SOON seconds of key-on: a bend and its release back down is a bend up),
     "voice_N_down": how many bent down first, as early, "voice_N_late": how many whose first held move lands later than
-    that (another note on the same key-on, a slur: no bend, counted so the reading says how many there are),
-    "voice_N_moves": the held moves in all (a note bent and released holds two), and where any is bent up,
+    that (another note on the same key-on, a slur, or a late slide: no bend), "voice_N_slurs": the notes slurred on
+    those notes' key-ons (note_slurs: the notes the store keeps beside the voice's keyed ones, so the voice's notes
+    are its "notes" and its "slurs" together; none on a note in `unpitched`, the decoded notes whose sample's pitch
+    was not read, which the store keeps whole), "voice_N_moves": the held moves in all (a note bent and released
+    holds two), and where any is bent up,
     "voice_N_size": the median semitones of those first upward bends and "voice_N_when": the median seconds from key-on
     to them}; a voice with no note read has no entries. The count is the note's, by its first bend, since a performance keys a note on under its written pitch and bends it up
     to it. Across 39 games 2% of the tune's notes are bent up or down and held (Contra III 13.7%, EarthBound 10.8%);
@@ -202,18 +247,21 @@ def bends_of_notes(notes) -> dict:
     90 and 70 ms in at the median. Bent-up notes are local high points 2 to 3 times as often as plain notes and longer
     (a median 250 to 460 ms against 100 to 200); the bend comes 14 to 233 ms into the note by the game."""
     counts, sizes, whens = {}, {}, {}
+    whole = {id(n) for n in unpitched}
     for n in notes:
         if n.end is None or getattr(n, "noise", False) or n.pitch <= 0:
             continue
-        c = counts.setdefault(n.voice, {"notes": 0, "up": 0, "down": 0, "late": 0, "moves": 0})
+        c = counts.setdefault(n.voice, {"notes": 0, "up": 0, "down": 0, "late": 0, "slurs": 0, "moves": 0})
         c["notes"] += 1
         moves = note_bends(n)
         if not moves:
             continue
         c["moves"] += len(moves)
         semitones, when = moves[0]
-        if when > BEND_SOON or when > BEND_EARLY * (n.end - n.start):
+        if lands_late(when, n.end - n.start):
             c["late"] += 1
+            if id(n) not in whole:
+                c["slurs"] += len(note_slurs(n))
         elif semitones > 0:
             c["up"] += 1
             sizes.setdefault(n.voice, []).append(semitones)
@@ -336,7 +384,8 @@ def _read(song: events.Song, snap, grid: beat.Grid | None = None) -> Reading:
     r.echo = echo_of_notes([p.note for p in song.notes if p.note is not None],
                            {p.note.sample: p.sample.key for p in song.notes if p.note is not None and p.sample is not None})
     r.vibrato = vibrato_of_notes([p.note for p in song.notes if p.note is not None])
-    r.bends = bends_of_notes([p.note for p in song.notes if p.note is not None])
+    r.bends = bends_of_notes([p.note for p in song.notes if p.note is not None],
+                             unpitched=[p.note for p in song.notes if p.note is not None and p.midi is None])
     if grid:
         r.chords = harmony.chords(song, grid, roles)
         r.scale = harmony.scale(song, grid, roles, r.chords)       # (tonic, the scale's name, fit)

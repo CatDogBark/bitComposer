@@ -4300,7 +4300,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4221)
+        self.assertEqual(len(answers), 4238)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)
@@ -7418,7 +7418,8 @@ class ChordPartVoicesTests(unittest.TestCase):
         balance = vocabularies.load("default")["balance"]
         outcomes = {o for votes in getattr(balance, "table", balance).votes.values() for o in votes}
         said = [o for o in outcomes if " pulse=" in o]
-        self.assertEqual(len(said), 34)                                                            # 34 of the 68 songs have a moving line with a pulse (not Mt. Koltz, whose was its toms: round 175)
+        self.assertEqual(len(said), 36)                                                            # 36 of the 68 songs have a moving line with a pulse (not Mt. Koltz, whose was its toms: round 175;
+                                                                                                   # 34 before the slurred notes were kept as notes: three lines gained one with them, The Prelude's lost its)
         for o in said:
             tail = [w for w in o.split() if w.startswith(self.LATER[2:])]                          # the last word, but for the later rounds':
             self.assertEqual(o.split()[-len(tail):], tail, o[-60:])                                # no token's place moved

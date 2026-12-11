@@ -3285,7 +3285,8 @@ def bend_units(songs) -> list:
     the part's notes bent up and held (in hundredths, BEND_SHARE_BIN), the usual size of those bends in whole semitones
     (the median, at least 1) and the usual time into the note the bend lands (the median, to BEND_WHEN_BIN seconds),
     "0.05:2:0.10"; "0.00:0:0.00" for a part read that bends no note up; its value the part. The part's notes are every
-    voice of it the readings name (a tune's second voice too), counted together; the size and the time are the voice's
+    voice of it the readings name (a tune's second voice too), counted together, the notes slurred on another's key-on
+    among them (they are notes of the part, and none of them is bent); the size and the time are the voice's
     that bends the most notes up, as the vibrato word's shape is its busiest voice's. Upward bends only: a note bent down
     and held is read and kept (bends_of_notes's "down") and is no part of the word, which the performance plays as a
     note keyed under its written pitch and bent up to it. A song never read for bends (a reading made before they were)
@@ -3298,7 +3299,7 @@ def bend_units(songs) -> list:
             continue
         for role in BEND_PARTS:
             voices = [v for v, (r, ns) in s.voice_notes.items() if r == role and v in s.bends]
-            notes = sum(s.bends[v]["notes"] for v in voices)
+            notes = sum(s.bends[v]["notes"] + s.bends[v].get("slurs", 0) for v in voices)   # the keyed notes and the slurred
             if not notes:
                 continue
             up = sum(s.bends[v]["up"] for v in voices)

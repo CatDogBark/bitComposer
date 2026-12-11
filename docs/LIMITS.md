@@ -159,18 +159,42 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   the reader still takes a note's pitch at its key-on, so a game's bent
   note is counted in its tune's moves at the pitch under the one heard
   (17 of Spark Mandrill's lead's 346 notes).
-- **Two notes slurred on one key-on are read as one.** A driver can
-  play a second note without keying on again, by writing its pitch
-  while the first still sounds. The reader takes a note's pitch at its
-  key-on and its length to its key-off, so such a pair is one note at
-  the first's pitch for the length of both. Since 2026-12-10 the pairs
-  are counted (a held move that lands past a note's first 0.45, or more
-  than 0.2 s in: `late` among the readings' bend features) and kept out
-  of the `bends` word; they are not yet read as notes. FFVI's tunes
-  and counters hold 227 such upward moves and about as many downward:
-  34 of the 36 notes read in Shadow's tune and 42 of the 96 in
-  Strago's are such pairs or longer runs, so those tunes are counted
-  with about half the notes heard.
+- **Notes slurred on one key-on are kept as notes, and nowhere else
+  yet.** A driver can play a second note without keying on again, by
+  writing its pitch while the first still sounds. The reader takes a
+  note's pitch at its key-on and its length to its key-off, so such a
+  run was one note at the first's pitch for the length of all of them.
+  Since 2026-12-10 (the reader's version 19) each is a note of its own
+  where the notes are stored (`reading.note_slurs`, `store.pack`): in a
+  note whose first held pitch move lands late (past the note's first
+  0.45, or more than 0.2 s in), every held move the pitch reaches at
+  once (40 ms before it lands, the pitch held before still sounds)
+  starts a note at the pitch stepped to, with the keyed note's level,
+  side and sample, marked as slurred. FFVI holds 1,398 of them in 35 of
+  its 82 files: Shadow's tune is 97 notes where 36 were read, Strago's
+  158 for 96, Under Martial Law's 122 for 73, Setzer's bass 498 for
+  382, and a voice of the tune or of a counter-line gains a tenth or
+  more of its notes in fifteen songs. What is not there:
+  - **The readers before the store see one note a key-on, as they
+    did.** The beat, the bar, the key, the chords, each voice's part and
+    the form are read from the keyed notes, and so are the measures
+    kept with a reading. Reading the slurred notes there was tried on
+    FFVI and moved the tempo, the bar, the key or a voice's part in 27
+    of the 36 songs that slur (Shadow's tempo doubled, Last Dungeon
+    went to three beats a bar), each a thing only an ear settles. So a
+    chord read under a slurred run is still read from its first pitch.
+  - **A slide to the next note is no note.** A pitch that takes longer
+    than 40 ms to get there (a portamento) stays inside the note it is
+    in: Slam Shuffle's accompaniment slides 40 to 120 ms into a second
+    pitch on every one of its 224 notes, EarthBound and Donkey Kong
+    Country 2 glide 120 ms or more to most of theirs, and all of those
+    are still one note at the key-on's pitch. An unpitched note and a
+    kit's voice are never split.
+  - **A written song slurs nothing.** Every written note is struck. The
+    mark is kept with each note so that a later word can say which
+    notes a tune slurs.
+  - **The vibrato's count still takes a slurred run for one held
+    note,** by its whole length (`reading.vibrato_of_notes`).
 - **A voice beside a line follows its word whole.** Since round 90 the
   balance token says what a voice beyond a line does beside which part,
   stretch by stretch (a double, parallel at an interval, or its own line),

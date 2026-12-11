@@ -2871,7 +2871,9 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   `store.keep_bends`). A bend lands early in its note, in the note's
   first 0.45 and within 0.2 s of key-on (`reading.BEND_EARLY`,
   `BEND_SOON`): a move that lands later is another note played on the
-  same key-on, a slur, counted apart (`late`) and no bend. FFVI's tunes
+  same key-on, a slur, or a late slide, counted apart (`late`) and no
+  bend; the notes slurred there (`slurs`, `reading.note_slurs`) are
+  kept as notes of the part and counted among its notes here. FFVI's tunes
   and counters hold 468 first moves upward, 227 of them 0.5 to 0.7 of
   the way through the note and 233 in its first 0.4, none between;
   Mega Man X's land within 0.15 s in 224 of 233. The part's notes are
