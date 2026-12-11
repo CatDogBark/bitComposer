@@ -887,8 +887,72 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   quarter of the beat before and after, note for note. What makes a
   tune run is not this word. The game's tune there plays 0 to 16 notes
   a bar, in bursts and held notes; the token says its onsets a bar as
-  one number for each part of the form, and the written tune plays 2
-  to 9 in every bar.
+  one number for each part of the form, and until 2026-12-11 the
+  written tune played 2 to 9 in every bar (the next entry).
+- **A tune builds its riffs by five words of its song's own, and no
+  further.** Since 2026-12-11 (`rhythm/riffs.py`; the `song_answers`
+  words `tune_bars`, `tune_bunch`, `tune_pickups`, `bar_returns` and
+  `return_lags`) a written tune takes its token song's onsets bar by
+  bar, strikes nothing where its song's line strikes nothing, bunches
+  a bar's notes as its song does for a bar of that many, runs into the
+  next bar and lands on a held note as often as its song, and brings a
+  bar back (whole, with notes added or left out, from as far back) at
+  its song's shares. Over 1,500 songs on each game's bands the spread
+  of a tune's notes a bar went from 0.35 to 0.55 on Final Fantasy VI's
+  (the game's tunes 0.60) and from 0.30 to 0.35 on Mega Man X's
+  (0.51); a pickup crosses 0.42 of the bar lines on FFVI's (0.26
+  before, the game 0.43) and 0.23 on Mega Man X's (0.15; 0.31). On
+  Spark Mandrill's band the tune has bars of one note or none in 0.15
+  of its bars (0.03 before; the game 0.15) and bars of nine or more in
+  0.12 (0.03; 0.15), 0.34 of its notes in runs of sixteenths (0.07;
+  0.41), the longest run 13 (6; 29), and half its runs cross a bar
+  line (none; 0.57). What is not there:
+  - **The tune alone.** A counter-line beside a tune is a mask over
+    the tune's bar and keeps its part's median; a second lead follows
+    the tune it is written from.
+  - **Only where the form is the song's.** The bars go one by one
+    where the plan's form is its token song's and the part is as long
+    as its song's: 274 of 400 songs on Mega Man X's bands, 378 of 400
+    on FFVI's. A song read as one part (12 of Mega Man X's 35) has no
+    bars by a letter and keeps its one number; the four shares are
+    asked all the same.
+  - **A bar is a rhythm the table knows.** A bar asked 16 notes is
+    written 13 where the table holds no rhythm of 16 for it; and where
+    no rhythm keeps a bar's onsets, its bunching and its pickup
+    together the pickup goes first (one new bar in eight), then the
+    bunching.
+  - **Notes off the eighth that are not bunched.** A line that sits a
+    sixteenth late (an echo, a syncopation) is not what the bunching
+    counts: on Mega Man X's bands 0.08 of a written tune's notes fall
+    between the eighths (0.04 before) where the game's tunes have
+    0.18. The places word is a ceiling still (the entry above), and a
+    bar moved onto its song's places or the kit's hits is not asked
+    the bunching and the pickups again.
+  - **A pickup is a rhythm.** What its notes are is the half bar's
+    shape and the moves, drawn before the bar they land in is: on
+    Spark Mandrill's band a run ends on its highest note in 0.33 of
+    the runs (0.25 before) where the game's lead does in 0.57.
+  - **Returns the urn does not draw.** A part of the form that
+    returns, a phrase the letters bring back and a half bar that comes
+    back are as they were, counted by the hold but not drawn by it: on
+    Mega Man X's bands 0.40 of the tune's bars are a bar before them
+    again where the songs' own share is 0.37 (FFVI's: 0.42 written,
+    0.46 the songs'). And the word counts a bar that comes back whole,
+    or with notes added or left out. A bar restated with half its
+    notes changed is new to it, and is the half-bar urn's work alone,
+    chosen by how far back but not asked for: Spark Mandrill's lead
+    restates its riff that way from four bars back, the word reads
+    0.79 of its bars new, and the written tunes on its band are new in
+    0.64 of theirs.
+  - **A riff shared between two voices.** Where the game's second
+    guitar keeps the riff while the lead holds long notes over it,
+    the words are counted on the lead's line alone.
+  - **Long notes.** With more bars of one note the tune spends more
+    of its sounding time on notes of two beats or more: 0.32 on FFVI's
+    bands (0.23 before, and 0.23 in the game), 0.47 on Mega Man X's
+    (0.45; 0.43). A note before a long gap sounds the line's whole
+    share of it where its song has no count for so long a gap.
+  - **Speed.** A song is written in about a tenth more time.
 - **The half beat is not held.** The token's places are those finer
   than the half beat; a written tune's notes on the half beat are the
   bar table's. The written Terra's tune plays its half-beat note inside
