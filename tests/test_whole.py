@@ -5010,9 +5010,9 @@ class NewTablesTests(unittest.TestCase):
         self.assertTrue(tokens[-2].startswith("top="), tokens)                                      # the loudest part's level before it (round 59; loud= where measured)
         tokens = [t for t in tokens if not t.startswith(("tempo=", "top=", "loud=", "key="))]
         parts, _ = rhythm.token_words(" ".join(tokens))                                             # the reader's own split: whatever is not a word of the song (rhythm.SONG_WORDS) is a part
-        self.assertEqual([(part, rhythm.PartFields(fields).level) for part, fields in parts], [("bass", "1.0"), ("drums", "0.5"), ("melody", "0.8")])   # shares of the loudest
-        self.assertTrue(tokens[0].startswith("bass=") and tokens[0].count(":") >= 8 and tokens[0].split(":")[4] == "1.0", tokens)   # weight:register:sounded share:voices:level:::sample:habit (a period field after, round 106)
-        self.assertTrue(tokens[1].startswith("drums=:::Kc:0.5:::") and tokens[1].split(":")[8].endswith("+mixed") and tokens[1].split(":")[7].startswith("K="), tokens)   # level, kit, habit                             # the drums keep a level, then their habit (round 62)
+        self.assertEqual([(part, rhythm.PartFields(fields).level) for part, fields in parts], [("bass", "1.00"), ("drums", "0.50"), ("melody", "0.79")])   # shares of the loudest, in hundredths
+        self.assertTrue(tokens[0].startswith("bass=") and tokens[0].count(":") >= 8 and tokens[0].split(":")[4] == "1.00", tokens)   # weight:register:sounded share:voices:level:::sample:habit (a period field after, round 106)
+        self.assertTrue(tokens[1].startswith("drums=:::Kc:0.50:::") and tokens[1].split(":")[8].endswith("+mixed") and tokens[1].split(":")[7].startswith("K="), tokens)   # level, kit, habit                             # the drums keep a level, then their habit (round 62)
         s.levels = {}
         self.assertTrue(rhythm.balance_units([s])[0].outcome.split()[1].startswith("drums=:::Kc::::K="))   # no levels read: the channels, the kit and habit alone (round 87)
         units = lambda name, outcome, part, **more: [tables.Unit(f"s{i}", "g", outcome, {"part": part, **more}) for i in range(3)]   # noqa: E731
@@ -5030,7 +5030,7 @@ class NewTablesTests(unittest.TestCase):
             self.assertEqual(p.levels["counter"], 0.8)                                              # and counter_shares under the tune's 0.7
             self.assertEqual(p.level_from, {"accompaniment": "levels", "bass": "balance", "counter": "counter_shares", "drums": "balance", "melody": "balance"})
             self.assertEqual(p.extras["counter"]["level"], 0.8)
-            self.assertIn("levels from the balance: bass=1.0 drums=0.6 melody=0.7; drawn from levels: accompaniment=0.3 counter=0.4; the loudest bass", p.log)
+            self.assertIn("levels from the balance: bass=1.00 drums=0.60 melody=0.70; drawn from levels: accompaniment=0.3 counter=0.4; the loudest bass", p.log)
             self.assertIn("counter beside the tune: other sample, level 0.8 of the loudest under the tune's 0.7", p.log)
             self.assertEqual(p.weights, {"accompaniment": "half", "bass": "half", "counter": "minor", "melody": "main"})   # the drums' empty weight is no weight
             self.assertEqual(p.registers["bass"], (36, 44))
@@ -5057,7 +5057,7 @@ class NewTablesTests(unittest.TestCase):
         s.voice_notes = {0: ("bass", s.notes["bass"]), 1: ("melody", s.notes["melody"]), 2: ("drums", s.notes["drums"]), 3: ("counter", s.notes["counter"])}
         s.levels = {"melody": 0.22, "bass": 0.28, "drums": 0.14, "counter": 0.22}
         ctr = [t for t in rhythm.balance_units([s])[0].outcome.split() if t.startswith("counter=")][0]
-        self.assertTrue(":0.8::same:" in ctr and ctr.count(":") == 21 and ctr.endswith(":eB:nB2"), ctr)   # the kind the seventh field; the parts of the form it sounds in the twenty-first (round 124), its onsets a bar there the twenty-second (round 125)
+        self.assertTrue(":0.79::same:" in ctr and ctr.count(":") == 21 and ctr.endswith(":eB:nB2"), ctr)   # the kind the seventh field; the parts of the form it sounds in the twenty-first (round 124), its onsets a bar there the twenty-second (round 125)
         s.notes["counter"] = [(a, b, c, "x") for a, b, c, _ in s.notes["counter"]]; s.voice_notes[3] = ("counter", s.notes["counter"])
         self.assertIn("::other:", [t for t in rhythm.balance_units([s])[0].outcome.split() if t.startswith("counter=")][0])
         s.levels = {}
@@ -5486,12 +5486,12 @@ class NewTablesTests(unittest.TestCase):
         self.assertIsNone(rhythm.voice_level_shares(s, "bass"))                                      # one voice
         self.assertEqual([u.outcome for u in rhythm.layer_level_units([s])], ["1.3"])               # the word's own unit is the first share
         tokens = [f"{part}={fields}" for part, fields in rhythm.token_words(rhythm.balance_units([s])[0].outcome)[0]]   # the parts, by the reader's own split
-        self.assertTrue(tokens[0].startswith("accompaniment=") and ":3:0.8:1.3@" in tokens[0] and "/2.5@" in tokens[0], tokens)   # each voice beyond the line: level@sample@note share (round 65)
+        self.assertTrue(tokens[0].startswith("accompaniment=") and ":3:0.79:1.3@" in tokens[0] and "/2.5@" in tokens[0], tokens)   # each voice beyond the line: level@sample@note share (round 65)
         self.assertTrue(tokens[1].startswith("bass=") and tokens[1].split(":")[5] == "", tokens)     # one voice: no layer field
-        self.assertTrue(tokens[2].startswith("drums=:::Kc:0.5:::"), tokens)   # the kit's channel (round 87)
+        self.assertTrue(tokens[2].startswith("drums=:::Kc:0.50:::"), tokens)   # the kit's channel (round 87)
         s.voice_levels.pop(5)
         self.assertIsNone(rhythm.voice_level_shares(s, "accompaniment"))                             # a voice without a level: no field
-        self.assertIn(":3:0.8:", rhythm.balance_units([s])[0].outcome.split()[0])
+        self.assertIn(":3:0.79:", rhythm.balance_units([s])[0].outcome.split()[0])
         units = lambda name, outcome, part, **more: [tables.Unit(f"s{i}", "g", outcome, {"part": part, **more}) for i in range(3)]   # noqa: E731
         layer = tables.Table(("part",), "layer_levels", votes=tables.SHARES).fit(
             units("layer_levels", "0.5", "accompaniment") + units("layer_levels", "0.5", "bass") + units("layer_levels", "1.5", "counter") + units("layer_levels", "1.5", "harmony"))
