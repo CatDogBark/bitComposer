@@ -3298,10 +3298,11 @@ class CounterLineTests(unittest.TestCase):
             theme, returns = mel.get("theme_bars"), mel.get("returns") or []
             pace = p.section_onsets.get("melody")
             said = [l for l in p.log if "(round 157)" in l]
-            kept = [r for r in returns if "chords" not in r["with"] and not whole.theme_fits(pace, theme[0], r["bars"][0])]
+            exact = p.bars_own.get("melody")                                                        # the bars whose number is the bar's own (the tune_bars word)
+            kept = [r for r in returns if "chords" not in r["with"] and not whole.theme_fits(pace, theme[0], r["bars"][0], exact)]
             for r in returns:
                 if "chords" in r["with"]:
-                    self.assertTrue(whole.theme_fits(pace, theme[0], r["bars"][0]), (seed, r))
+                    self.assertTrue(whole.theme_fits(pace, theme[0], r["bars"][0], exact), (seed, r))
                     self.assertEqual([p.chords[b] for b in r["bars"]], [p.chords[a] for a in theme[:len(r["bars"])]], (seed, r))
             self.assertEqual(bool(said), any(str(r["bars"][0]) in said[0].split(" brings ")[0] for r in kept) if said else False, (seed, said))
             refused += len(said)
@@ -3966,6 +3967,7 @@ class TunePlacesTests(unittest.TestCase):
         def line(seed, places, token_feel="duple", together=None):
             p = whole.plan(models, seed, "g", max_bars=16)
             p.section_onsets = {}                                                                   # the one-part test song's pace apart (round 153): the places on the tune's own bars
+            p.riffs = {}                                                                            # and its riff words (rhythm/riffs.py): the pooled draws, as the test was written on
             p.plays[R.MELODY] = [True] * p.bars
             p.tune_places, p.token_feel = ({R.MELODY: places} if places else {}), token_feel
             p.tune_together = {R.MELODY: together} if together else {}                             # the places alone, unless the tune is brought back with the bass too
@@ -4040,13 +4042,13 @@ class SongsOwnAnswersTests(unittest.TestCase):
     def test_the_tables_keep_each_songs_own_answers(self):
         from bitcomposer.translate import packtables
         for word, (module, builder, shape) in rhythm.OWN.items():
-            if word in (rhythm.KIT_PLACES, rhythm.COUNTER_WITH, rhythm.COUNTER_INTERVALS):         # rounds 176, 177: words with no pooled table behind them
+            if word in (rhythm.KIT_PLACES, rhythm.COUNTER_WITH, rhythm.COUNTER_INTERVALS) + rhythm.RIFF_WORDS:   # rounds 176, 177 and the riff words: no pooled table behind them
                 self.assertNotIn(word, packtables.KEPT)
                 continue
             self.assertEqual(packtables.KEPT[word][:2], (module, builder), word)                   # the pooled table's own module, builder and shape
             self.assertEqual(tuple(packtables.KEPT[word][3]), shape, word)
-        self.assertEqual(len(rhythm.OWN), 23)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
-                                                                                                   # two in 177, the held bends and the tune's shape habit
+        self.assertEqual(len(rhythm.OWN), 28)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
+                                                                                                   # two in 177, the held bends, the tune's shape habit, the five riff words
         self.assertEqual(tuple(packtables.KEPT["song_answers"][3]), rhythm.OWN_SHAPE)
         self.assertEqual(rhythm.own_context(("melody", "major", "strong")), "melody|major|strong")
         units = rhythm.own_units([self._song()])
@@ -4300,10 +4302,10 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4238)
+        self.assertEqual(len(answers), 5293)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
-        self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)
+        self.assertEqual(many, {"gap_sounds", "counter_intervals", "bar_returns", "return_lags"})  # the words counted a note at a time (rounds 174, 177), and a bar at a time
         self.assertEqual(len({k[0] for k in answers}), 68)                                         # every song answers some of the sixteen
         self.assertTrue({k[0] for k in answers} <= {o.split()[-1][5:] for o in outcomes})
 
@@ -7518,6 +7520,128 @@ class TokenUnpackTests(unittest.TestCase):
         attrs = [e.attr for e in taken[0].value.elts]
         self.assertEqual(names, attrs)                          # each local is the fact of its own name, in the same place
         self.assertEqual(sorted(attrs), sorted(facts))          # and every fact the token holds is taken, none twice
+
+
+class RiffWordsTests(unittest.TestCase):
+    """How a tune builds its riffs (rhythm/riffs.py): five words of a song's own with no pooled table. tune_bars: a part
+    of the form's bars one by one. tune_bunch: how bunched a bar's notes are, by how many it holds. tune_pickups: the
+    run into the next bar. bar_returns and return_lags: what a bar is to the bars before it, and how far back an
+    earlier one comes from."""
+
+    def song(self):
+        from bitcomposer.translate.vocab import Span
+        riff = [(0, 60), (1, 62), (2, 64), (3.5, 65), (3.75, 67)]                  # five notes, the last two a pickup
+        bars_ = [riff, [(0, 69)], riff, [(0, 69)],                                 # A: the riff, a held note, the riff again, a held note
+                 [(0, 60), (0.5, 61), (1, 62), (2, 64), (3.5, 65), (3.75, 67)],    # B: the riff with a note added,
+                 [(0, 69), (1, 67)], [(0, 69), (1, 67)], [],                       #    two notes, the same two again, a bar it strikes nothing in
+                 [(0, 60), (1, 62), (2, 64), (3.5, 65)],                           # C: the riff with a note left out,
+                 [(0, 72), (1.5, 71), (3, 69)], [(0, 72), (1.5, 71), (3, 69)], [(0, 69)]]   # a new bar, the same again, a held note
+        tune = [(4.0 * k + t, 0.2, float(m), "m") for k, bar in enumerate(bars_) for t, m in bar]
+        return rhythm.Song("t", 4, 12, [(4.0 * k, 4.0 * k + 4.0) for k in range(12)], [Span(0.0, 48.0, 0, "", 1.0)], notes={"melody": tune}, bpm=120.0,
+                           sid="song1", game="g", numbers=list(range(12)), parts=[(0, 4, None, "A"), (4, 4, None, "B"), (8, 4, None, "C")], tonic=0, mode="major")
+
+    def test_what_a_bar_is_to_another_and_where_its_notes_sit(self):
+        at = lambda *ps: [Fraction(p).limit_denominator(12) for p in ps]         # noqa: E731
+        self.assertEqual([rhythm.bunched(at(*ps)) for ps in ((0, 1, 2), (0, 0.25, 0.5, 2), (0, 0.5, 3.5, 3.75), (0,), ())], [0, 2, 1, 0, 0])
+        self.assertEqual([rhythm.bunch_class(n) for n in (1, 4, 5, 8, 9, 16)], ["1-4", "1-4", "5-8", "5-8", "9+", "9+"])
+        self.assertEqual([rhythm.leads_out(at(*ps), 4) for ps in ((0, 3.5, 3.75), (0, 3), (3, 3.5), (0, 2.75, 3.5))], [True, False, True, False])
+        self.assertEqual([(rhythm.lands(at(*ps)), rhythm.lands_held(at(*ps))) for ps in ((0,), (0, 1), (0, 0.5), (0.5, 1), ())],
+                         [(True, True), (True, True), (True, False), (False, False), (False, False)])
+        self.assertEqual([rhythm.lag_class(n) for n in (2, 3, 4, 6, 8, 12)], ["2", "3", "4", "5-7", "8", "9+"])
+        riff = {0: 60, 12: 62, 24: 64, 42: 65, 45: 67}                                              # (a bar: each onset's place -> its pitch)
+        self.assertEqual(rhythm.bar_match(riff, dict(riff)), "")
+        self.assertEqual(rhythm.bar_match(riff, {p: m + 5 for p, m in riff.items()}), "")           # moved whole: the same bar
+        self.assertEqual(rhythm.bar_match(riff, {**riff, 6: 61}), "+")
+        self.assertEqual(rhythm.bar_match({**riff, 6: 61}, riff), "-")
+        self.assertEqual(rhythm.bar_match(riff, {0: 60, 12: 62, 24: 64, 42: 70, 45: 72}), "~")     # three notes of five kept, the ending another
+        self.assertIsNone(rhythm.bar_match(riff, {0: 72, 18: 71, 36: 69}))                          # one place shared: another bar
+        self.assertIsNone(rhythm.bar_match(riff, {0: 60, 12: 67, 24: 61, 42: 70, 45: 60}))          # the rhythm alone
+        self.assertIsNone(rhythm.bar_match({0: 60, 24: 64}, {**riff, 6: 61}))                       # two notes are not a bar of six with notes added:
+        self.assertEqual(rhythm.bar_match({0: 60, 12: 62, 24: 64}, {**riff, 6: 61}), "+")           # half the bigger bar or more must be the other's
+        rows = [riff, {0: 69}, dict(riff), {**riff, 6: 61}, {0: 60, 12: 62, 24: 64, 42: 70, 45: 72}]
+        self.assertEqual([rhythm.bar_return(rows, i) for i in range(5)], [("new", 0), ("new", 0), ("earlier", 2), ("same+", 1), ("new", 0)])
+        self.assertEqual(rhythm.bar_return(rows, 4, loose=True), ("same~", 1))                      # a looser variant of the bar before, said only on asking
+        self.assertEqual(rhythm.bar_return(rows[:3] + [rows[4]], 3, loose=True), ("same~", 1))
+        self.assertEqual(rhythm.bar_return([riff, {0: 69}, rows[4]], 2, loose=True), ("earlier~", 2))   # (what the return_lags word counts how far back by)
+
+    def test_the_words_are_counted_from_a_songs_tune(self):
+        song = self.song()
+        said = lambda f: {tuple(v for k, v in sorted(u.values.items()) if k != "part"): u.outcome for u in f([song]) if u.values["part"] == "melody"}   # noqa: E731
+        self.assertEqual(said(rhythm.tune_bar_units), {("A",): "5.1.5.1", ("B",): "6.2.2.0", ("C",): "4.3.3.1"})
+        self.assertEqual(said(rhythm.tune_bunch_units), {("1-4",): "0.00", ("5-8",): "0.19"})        # 3 of the 16 notes of its bars of five and six
+        self.assertEqual(said(rhythm.tune_pickup_units), {(rhythm.CROSSED,): "0.33", (rhythm.HELD,): "1.00"})   # three of nine bar lines, each onto a held note
+        returns = Counter(u.outcome for u in rhythm.bar_return_units([song]))
+        self.assertEqual(returns, Counter({"new": 3, "same": 2, "earlier": 1, "earlier+": 1, "earlier-": 1}))
+        self.assertEqual(Counter(u.outcome for u in rhythm.return_lag_units([song])), Counter({"2": 2, "4": 1}))
+        self.assertEqual({u.values["word"] for u in rhythm.own_units([song])} & set(rhythm.RIFF_WORDS), set(rhythm.RIFF_WORDS))
+        one_part = rhythm.Song("t", 4, 12, song.bars, song.chords, notes=song.notes, bpm=120.0, sid="s2", game="g", numbers=list(range(12)), parts=[(0, 12, None, "A")])
+        self.assertEqual(rhythm.tune_bar_units([one_part]), [])                                      # a song the token carries no form of: no bars by a letter
+
+    def test_the_plan_takes_them_from_its_token_song(self):
+        from types import SimpleNamespace
+        import importlib
+        P = importlib.import_module("bitcomposer.translate.whole.plan")
+        song = self.song()
+        models = {"song_answers": tables.Table(rhythm.OWN_SHAPE, "song_answers", votes=tables.SHARES).fit(rhythm.own_units([song]))}
+
+        def plan(parts, form_own=True, token="song1"):
+            total = parts[-1][0] + parts[-1][1]
+            return SimpleNamespace(band=[R.MELODY, R.BASS], token_song=token, form_own=form_own, parts=parts, log=[], riffs={}, bars_own={}, tune_rests={},
+                                   section_onsets={R.MELODY: [3.0] * total}, plays={R.MELODY: [True] * total}, section_densities={}, habits={R.MELODY: "medium varied"})
+        def laid(p):                                                                               # as _plan_once lays them, with the plan's sections
+            exact, rests = P.lay_tune_bars(models, p.token_song, R.MELODY, p.parts, p.plays, p.section_onsets[R.MELODY], p.log) if p.form_own else ([], set())
+            if any(exact):
+                p.bars_own[R.MELODY] = exact
+                if rests:
+                    p.tune_rests[R.MELODY] = rests
+            P._plan_riffs(models, p)
+        p = plan([(0, 4, None, "A"), (4, 4, None, "B"), (8, 4, 0, "A")])                             # A comes back: its statement's bars again
+        laid(p)
+        self.assertEqual(p.section_onsets[R.MELODY], [5.0, 1.0, 5.0, 1.0, 6.0, 2.0, 2.0, 3.0, 5.0, 1.0, 5.0, 1.0])
+        self.assertEqual((p.bars_own[R.MELODY], p.tune_rests), ([True] * 7 + [False] + [True] * 4, {R.MELODY: {7}}))   # B's last bar: struck in nowhere,
+                                                                                                     # its number the median's still, and not its own
+        self.assertEqual(p.riffs[R.MELODY]["bunch"], {"1-4": 0.0, "5-8": 0.19})
+        self.assertEqual(p.riffs[R.MELODY]["pickups"], {rhythm.CROSSED: 0.33, rhythm.HELD: 1.0})
+        self.assertEqual(p.riffs[R.MELODY]["returns"], {"earlier": 0.125, "earlier+": 0.125, "earlier-": 0.125, "new": 0.375, "same": 0.25})
+        self.assertEqual(p.riffs[R.MELODY]["lags"], {"2": 2 / 3, "4": 1 / 3})
+        self.assertEqual(sorted(P.riff_words(p, R.MELODY)), ["bunch", "lags", "pickups", "returns"])
+        self.assertIsNone(P.riff_words(p, R.BASS))
+        self.assertEqual(P.tune_plays(p, R.MELODY), [True] * 7 + [False] + [True] * 4)
+        self.assertEqual(p.plays[R.MELODY], [True] * 12)                                             # the plan's own bars for the part stand
+        env = P.envelope_at_for(p, R.MELODY)
+        self.assertEqual([env(k) for k in (0, 1, 4, 5)], [(4, 6), (1, 1), (5, 7), (2, 2)])           # within EXACT of the bar's own number
+        self.assertEqual([P.own_bounds(n, exact=True) for n in (1, 2, 3, 4, 8, 13, 16)], [(1, 1), (2, 2), (3, 3), (4, 5), (7, 10), (11, 16), (13, 20)])
+        self.assertEqual([P.own_bounds(n) for n in (1, 4, 6)], [(1, 1), (2, 6), (3, 9)])             # within writer.TIGHT of a part's median, as before
+        short = plan([(0, 4, None, "A"), (4, 3, None, "B")])                                         # a part not as long as its song's keeps its median
+        laid(short)
+        self.assertEqual((short.section_onsets[R.MELODY], short.bars_own[R.MELODY]), ([5.0, 1.0, 5.0, 1.0, 3.0, 3.0, 3.0], [True] * 4 + [False] * 3))
+        self.assertEqual(P.envelope_at_for(short, R.MELODY)(5), (2, 4))
+        other = plan([(0, 4, None, "A"), (4, 4, None, "B")], form_own=False)                         # a form not the song's: no bars one by one, the shares all the same
+        laid(other)
+        self.assertEqual((other.bars_own, other.tune_rests, sorted(other.riffs[R.MELODY])), ({}, {}, ["bunch", "lags", "pickups", "returns"]))
+        none = plan([(0, 4, None, "A")], token="another")                                            # a song with no answer: the plan as it was
+        laid(none)
+        self.assertEqual((none.riffs, none.bars_own, none.log), ({}, {}, []))
+
+    def test_a_written_tune_goes_by_them(self):
+        """On the shipped vocabulary: a tune whose plan has its bars one by one strikes nothing in the bars its token song's
+        line strikes nothing in, and the tune's log says its bunching, its pickups and its returns against the song's."""
+        def has(o):
+            p = o["plan"]
+            return R.MELODY in o["written"] and p.tune_rests.get(R.MELODY) and all(k in p.riffs.get(R.MELODY, {}) for k in ("bunch", "pickups", "returns"))
+        _, out = support.written_where(has, 1)
+        p, notes = out["plan"], sorted(n for n in out["written"][R.MELODY].notes if n[3] == 0)
+        import importlib
+        meter = importlib.import_module("bitcomposer.translate.whole.plan").METER                    # a written song's beats a bar
+        rests = p.tune_rests[R.MELODY]
+        self.assertTrue(rests and all(p.plays[R.MELODY][k] for k in rests))                         # bars of parts the plan has the tune play in
+        struck = {int(n[0] // meter) for n in notes}
+        self.assertFalse(struck & rests)
+        log = out["written"][R.MELODY].log
+        self.assertTrue(any(line.startswith("notes bunched, by the bar's notes: ") and "bar lines a pickup crosses: " in line for line in log))
+        self.assertTrue(any(line.startswith("bars that are a bar before them again: ") for line in log))
+        self.assertTrue(any("how the balance's song's melody builds its riffs" in line for line in p.log))
+        self.assertTrue(any(line.startswith("the melody's onsets bar by bar from the balance's song (tune_bars): ") for line in p.log))
 
 
 class SectionAliasTests(unittest.TestCase):

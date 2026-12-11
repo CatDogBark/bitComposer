@@ -2527,7 +2527,77 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   shares and the `voice_moves` word, the same interval an octave off
   where the span holds none, the pooled `voice_intervals` word else
   (`writer.tune.beside_pitch`, `own_intervals`). FFVI: 219 and 309
-  contexts in 54 and 53 songs. A unit is
+  contexts in 54 and 53 songs. Since 2026-12-11 five more such words
+  say how a song's tune builds its riffs (`rhythm/riffs.py`), counted
+  on the tune's line (the melody's, and the counter-line's for a band
+  whose tune it carries) in the song as its balance token counts it:
+  - `tune_bars`: a part of the form's bars one by one, the line's
+    onsets in each over the letter's first part (`melody|D`
+    `6.4.3.9.1.1.1.6.5.7.13.16.6.11.6.0.0.3`). The plan lays them with
+    its sections where the form's letters are the token song's and
+    the part is as long as its song's (`plan.lay_tune_bars`,
+    `Plan.bars_own`): each bar's own number in place of the part's
+    median (round 125's `onsets` field), a bar written within 0.8 to
+    1.25 times it (`plan.EXACT`; a median's bar within half to one
+    and a half times it as before), and the tune strikes nothing in a
+    bar its song's line strikes nothing in (`Plan.tune_rests`; a note
+    before it ends at the bar line, as before any bar the tune rests
+    in).
+  - `tune_bunch`: the share of a bar's onsets that come a quarter of
+    a beat or less after the onset before them, by the bar's onsets
+    (`melody|1-4`, `5-8`, `9+`; a class with eight onsets or more over
+    the song). A new bar's rhythm is one that keeps the tune's bars of
+    its class within a note of the share, this bar counted in
+    (`writer.tune`, `bunch_fits`).
+  - `tune_pickups`: of the bar lines the line plays across, the share
+    a pickup crosses (two onsets or more in the bar's last beat and
+    the next bar's first beat struck: `melody|crossed`), and of those
+    the share that land on a held note (nothing more for a beat:
+    `melody|held`). A new bar after one that ends in a pickup strikes
+    its first beat, held at the song's share; and it ends in a pickup
+    itself where the next bar plays and the tune's crossed bar lines
+    are under the song's share (`pickup_fits`). Where no rhythm the
+    table knows keeps the bar's onsets, the bunching and the pickup
+    together, the pickup is let go first, then the bunching.
+  - `bar_returns`: a unit a bar of two notes or more, its outcome what
+    the bar is to the bars before it: `new`, the bar before again
+    (`same`: every onset, the notes the same or all moved by one
+    interval), an earlier bar again (`earlier`, the nearest), and
+    either with notes added (`same+`, `earlier+`: every onset of the
+    earlier bar kept with its note, and more, the earlier bar half the
+    later one or more) or left out (`same-`, `earlier-`); for a line
+    with six such bars or more. A bar's onsets are read at their steps
+    of the song's grid, in every bar whatever its length. Many answers a
+    song, read as shares. The bar urn draws at the song's shares in
+    place of `pair_bar_recall`'s, and the share of returning bars is
+    held over the tune as written, every bar counted as the word
+    counts it whatever brought it: a return the urn or the pair urn
+    draws is left new while the tune is over, a new bar brought back
+    while it is under (`returns_asked`). A bar that comes back into a
+    bar asked other onsets comes back with notes added or left out
+    while the tune's such returns are under the song's share: its
+    onsets a rhythm the table knows that holds every onset it has and
+    more, or its onsets alone; a note added a scale step from the note
+    before it toward the note after (`fitted`).
+  - `return_lags`: a unit a bar that an earlier bar than the bar
+    before comes back in, whole, with notes added or left out, or
+    varied (half of each bar the other's notes or more); its outcome
+    how many bars back (`2`, `3`, `4`, `5-7`, `8`, `9+`). Many answers
+    a song, read as shares. An earlier bar, an earlier pair and an
+    earlier half bar are chosen by how often they were played times
+    the song's share for how far back they are (0.02 for a distance
+    the song never comes back from).
+  The four shares are asked whatever the form; a song with no answer
+  is written as before, note for note. Each hold counts the tune as
+  it will be played: a bar of a part of the form that returns later
+  is counted once more for each return (`times_from`), and a bar or a
+  half bar the urns bring back is asked the bunching and the pickups
+  as a new bar's rhythm is (`riff_keeps`). FFVI: 371, 247, 215, 113
+  and 109 contexts in 62 to 65 songs; its tunes' bars are new in 0.60
+  at the mean, an earlier bar again in 0.29, the bar before in 0.04,
+  with notes added in 0.04 and left out in 0.03; an earlier bar comes
+  from two bars back in 0.30 and four in 0.27; a pickup crosses 0.42
+  of a tune's bar lines at the median (quartiles 0.18 to 0.53). A unit is
   one of those tables' own units, kept under its song's id, the table's
   name and its context joined by `|` (`melody|major|strong`). It is not
   drawn: the plan's draw of such a word is given its balance token's
@@ -2538,7 +2608,7 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   answers many times under one context (`gap_sounds`, counted a unit a
   note: 387 of the contexts) gives its middle answer, the one at half
   the song's units in the answers' numeric order; answers that are not
-  numbers have no middle and the draw stands. FFVI's songs give 4,067
+  numbers have no middle and the draw stands. FFVI's songs give 5,293
   answers, every one of the 68 songs some.
   A pooled draw is another song's kind of answer three times in four
   (the commonest answer under a context is 0.28 of the songs' for the

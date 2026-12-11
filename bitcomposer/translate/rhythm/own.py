@@ -48,6 +48,14 @@ OWN = {                               # the once-a-song words answered by the to
     "bends": ("rhythm", "bend_units", ("part",)),
     # how directed the tune is half bar by half bar (runs, arpeggios, pedals): the habit its new half bars' shapes are drawn under
     "shape_habits": ("rhythm", "shape_habit_units", ("part",)),
+    # how a tune builds its riffs (rhythm/riffs.py), each with no pooled table: a part of the form's bars one by one, how bunched a
+    # bar's notes are by how many it holds, the run into the next bar, and what a bar is to the bars before it (many answers a
+    # song: its own shares) with how far back an earlier bar comes from
+    "tune_bars": ("rhythm", "tune_bar_units", ("part", "place")),
+    "tune_bunch": ("rhythm", "tune_bunch_units", ("part", "notes")),
+    "tune_pickups": ("rhythm", "tune_pickup_units", ("part", "what")),
+    "bar_returns": ("rhythm", "bar_return_units", ("part",)),
+    "return_lags": ("rhythm", "return_lag_units", ("part",)),
 }
 
 
