@@ -1995,6 +1995,190 @@ class BassDownbeatTests(unittest.TestCase):
         self.assertEqual(first_pcs(notes), [7] * 8)                                                 # without the share: the figures' own fifth
 
 
+class HalfShapesTests(unittest.TestCase):
+    """What a half bar of the tune's notes does as a whole: the half_shapes word (a busy half bar's pitches as scale steps
+    from its first note, by its onsets and the song's shape habit) and the shape_habits word (directed, mixed, free: how
+    many of a song's busy half bars are a run, an arpeggio or a pedal), and the tune writer laying a new half bar of three
+    onsets or more from its first note. The writer had drawn every new note one move at a time: the tunes written from
+    Mega Man X's vocabulary had a run, an arpeggio or a pedal in 0.25 of their busy half bars where the game's have 0.40."""
+
+    C_MAJOR = {0, 2, 4, 5, 7, 9, 11}
+    A_MINOR = {9, 11, 0, 2, 4, 5, 7}
+
+    def test_what_a_half_bars_notes_do(self):
+        kind = rhythm.shape_kind
+        self.assertEqual(rhythm.SHAPE_KINDS, ("run", "arpeggio", "pedal", "other"))
+        self.assertEqual([kind(p) for p in ([60, 62, 64, 65], [72, 71, 69], [60, 60, 62, 64], [67, 65, 65, 64])], ["run"] * 4)   # by step one way,
+        self.assertEqual(kind([60, 60, 62]), "other")                                              # a note played again between; one move is no run
+        self.assertEqual([kind(p) for p in ([60, 64, 67], [72, 67, 64, 60], [60, 62, 65])], ["arpeggio"] * 3)   # one way, none over a fifth,
+        self.assertEqual(kind([60, 64, 72]), "other")                                              # a third or more among them; an octave's leap is neither
+        self.assertEqual(kind([60, 61, 62, 64]), "run")
+        self.assertEqual([kind(p) for p in ([60, 64, 60, 67], [64, 60, 67, 60], [60, 64, 60, 67, 60, 65])], ["pedal"] * 3)   # every other note one note,
+        self.assertEqual(kind([60, 64, 60, 64]), "other")                                          # the notes between not all one note (two notes
+        self.assertEqual(kind([60, 64, 60, 60]), "other")                                          # alternating) and none of them that note
+        self.assertEqual(kind([60, 64, 60]), "other")                                              # a pedal takes four notes: three are an arch
+        self.assertEqual([kind(p) for p in ([60, 62, 60], [60, 65, 62, 67], [60, 60, 60])], ["other"] * 3)   # an arch, a zigzag, one note again
+
+    def test_a_shape_is_its_notes_in_scale_steps_from_the_first(self):
+        text, lay = writer.shape_text, writer.lay_shape
+        self.assertEqual(text([60, 62, 64, 65], self.C_MAJOR), "0 1 2 3")                          # a run up the scale
+        self.assertEqual(text([60, 55, 52], self.C_MAJOR), "0 -3 -5")                              # a triad down
+        self.assertEqual(lay(67, "0 1 2 3", self.C_MAJOR), [67, 69, 71, 72])                       # laid on another degree it stays in the key
+        self.assertEqual(lay(60, text([60, 64, 60, 67, 60, 65], self.C_MAJOR), self.C_MAJOR), [60, 64, 60, 67, 60, 65])
+        self.assertEqual(text([60, 61, 62], self.C_MAJOR), "0 0# 1")                               # a note off the scale: the tone under it, marked
+        self.assertEqual(lay(67, "0 0# 1", self.C_MAJOR), [67, 68, 69])
+        self.assertEqual(lay(64, "0 0# 1", self.C_MAJOR), [64, 65, 65])                            # on a degree a semitone under the next: a scale tone
+        self.assertEqual(text([61, 62, 64], self.C_MAJOR), "0# 1 2")                               # a half that starts off the scale: from the tone under it
+        self.assertEqual(lay(61, "0# 1 2", self.C_MAJOR), [61, 62, 64])                            # its first note is placed, not laid
+        self.assertEqual(text([69, 68, 69], self.A_MINOR), "0 -1# 0")                              # the minor's leading tone is off its natural scale
+        self.assertEqual(lay(76, "0 -1# 0", self.A_MINOR), [76, 75, 76])
+
+    def _song(self, tune, parts=((0, 4, None, "A"), (4, 4, 0, "A")), tonic=0):
+        from bitcomposer.translate.vocab import Span
+        bars = [(4.0 * k, 4.0 * k + 4.0) for k in range(8)]
+        notes = [(t, 0.4, float(m), "m") for t, m in tune]
+        s = rhythm.Song("t", 4, 12, bars, [Span(0.0, 32.0, 0, "", 1.0)], notes={"melody": notes}, bpm=120.0, sid="s1", game="g",
+                        numbers=list(range(8)), parts=list(parts), tonic=tonic, mode="major")
+        s.voice_notes, s.voice_levels, s.levels = {1: ("melody", notes)}, {1: 0.4}, {"melody": 0.4}
+        return s
+
+    TUNE = ([(0.0, 60), (0.5, 62), (1.0, 64), (1.5, 65), (2.0, 67), (2.5, 64), (3.0, 60)]         # bar 0: a run up, a triad down
+            + [(4.0, 60), (4.5, 61), (5.0, 62), (6.0, 60), (6.5, 64), (7.0, 60), (7.5, 67)]        # bar 1: a chromatic step, a pedal
+            + [(8.0, 60), (8.5, 65), (9.0, 62), (9.5, 67), (10.0, 64)]                             # bar 2: a zigzag, then one note
+            + [(12.0, 64), (12.5, 64), (14.0, 72), (14.5, 71), (15.0, 72)]                         # bar 3: two notes, then an arch
+            + [(16.0 + x, 60 + 5 * (i % 2)) for i, x in enumerate((0, 0.5, 1, 1.5, 2, 2.5, 3))])   # bar 4, in the part repeated: not counted
+
+    def test_the_shapes_counted_from_a_songs_tune(self):
+        s = self._song(self.TUNE)
+        self.assertEqual([(k, len(ps)) for k, _, ps in rhythm.busy_halves(s)], [(0, 4), (0, 3), (1, 3), (1, 4), (2, 4), (3, 3)])   # three onsets or more,
+        units = rhythm.half_shape_units([s])                                                     # the parts of the form that are no repeat
+        self.assertEqual([(u.values["onsets"], u.outcome) for u in units],
+                         [("4", "0 1 2 3"), ("3", "0 -2 -4"), ("3", "0 0# 1"), ("4", "0 2 0 4"), ("4", "0 3 1 4"), ("3", "0 -1 0")])
+        self.assertEqual({u.values["habit"] for u in units}, {"directed"})                        # four of six directed: 0.67
+        self.assertEqual([(u.outcome, u.values) for u in rhythm.shape_habit_units([s])], [("directed", {"part": "melody"})])
+        g = self._song(self.TUNE, tonic=7)                                                         # in G major the F is off the scale and the F sharp on it
+        self.assertEqual([u.outcome for u in rhythm.half_shape_units([g])][:2], ["0 1 2 2#", "0 -2 -4"])
+        thin = self._song([(t, m) for t, m in self.TUNE if t < 6.0])                               # three busy halves: under SHAPE_HALVES, no habit, no shapes
+        self.assertEqual((rhythm.half_shape_units([thin]), rhythm.shape_habit_units([thin])), ([], []))
+        keyless = self._song(self.TUNE)
+        keyless.tonic = None
+        self.assertEqual(rhythm.half_shape_units([keyless]), [])
+        whole = self._song(self.TUNE, parts=((0, 8, None, "A"),))                                  # the repeat its own part: its busy halves counted too
+        self.assertEqual(len(rhythm.half_shape_units([whole])), 8)
+
+    def test_a_songs_shape_habit_by_its_share_of_directed_half_bars(self):
+        habit = lambda share: rhythm.habit_of(share, rhythm.SHAPE_HABITS)   # noqa: E731
+        self.assertEqual([habit(x) for x in (0.0, 0.24, 0.25, 0.44, 0.45, 1.0)], ["free", "free", "mixed", "mixed", "directed", "directed"])
+        zigzags = [(4.0 * k + x, m) for k in range(4) for x, m in ((0, 60), (0.5, 65), (1, 62), (1.5, 67), (2, 60), (2.5, 65), (3, 62))]
+        self.assertEqual([u.outcome for u in rhythm.shape_habit_units([self._song(zigzags)])], ["free"])
+
+    def test_the_words_are_kept_and_answered_by_the_song(self):
+        from bitcomposer.translate import packtables
+        self.assertEqual(packtables.KEPT["half_shapes"][:4], ("rhythm", "half_shape_units", {}, ("part", "onsets", "habit")))   # by the onsets
+        self.assertEqual(packtables.KEPT["shape_habits"][:4], ("rhythm", "shape_habit_units", {}, ("part",)))                 # before the habit
+        self.assertEqual(rhythm.OWN["shape_habits"], ("rhythm", "shape_habit_units", ("part",)))   # a song's own answer first (round 172's list)
+        s = self._song(self.TUNE)
+        models = packtables.read({"tables": {name: packtables.fit(name, getattr(rhythm, packtables.KEPT[name][1])([s]))
+                                             for name in ("half_shapes", "shape_habits")}})
+        self.assertEqual(models["half_shapes"].conditionings, ("part", "onsets", "habit"))
+        self.assertIn("0 2 0 4", models["half_shapes"].vocabulary)
+        answers = {(u.values["word"], u.values["context"]): u.outcome for u in rhythm.own_units([s])}
+        self.assertEqual(answers[("shape_habits", "melody")], "directed")
+
+    @staticmethod
+    def _table(outcomes, habit="directed", songs=3):
+        from bitcomposer.translate import packtables
+        units = [tables.Unit(f"s{i}", "g", o, {"part": R.MELODY, "onsets": str(len(o.split())), "habit": habit}) for i in range(songs) for o in outcomes]
+        return packtables.read({"tables": {"half_shapes": packtables.fit("half_shapes", units)}})["half_shapes"]
+
+    def test_a_shape_is_laid_inside_the_register_or_not_at_all(self):
+        shape = lambda t, n, first, reg, seed=1: writer.half_shape(t, n, "directed", first, reg, self.C_MAJOR, random.Random(seed))   # noqa: E731
+        runs = self._table(["0 1 2", "0 -1 -2", "0 1 2 3", "0 2 4 7"])
+        for seed in range(20):
+            laid, how = shape(runs, 4, 60, (48, 84), seed)
+            self.assertEqual((len(laid), laid[0], how), (4, 60, "shape"))                          # as many notes as the half, from its first note,
+            self.assertTrue(all(48 <= m <= 84 for m in laid))                                      # inside the register
+            self.assertEqual(shape(runs, 4, 60, (48, 84), seed), (laid, how))                      # the same draw for the same stream
+        wide = self._table(["0 7 9"])                                                              # an octave and a third up from the top:
+        self.assertEqual(shape(wide, 3, 72, (55, 80)), ([60, 72, 76], "octave"))                   # moved whole an octave down
+        self.assertEqual(shape(self._table(["0 14 28"]), 3, 60, (48, 84)), (None, "register"))     # four octaves fit no register: the moves draw the half
+        rng = random.Random(3)
+        self.assertEqual(writer.half_shape(runs, 5, "directed", 60, (48, 84), self.C_MAJOR, rng), (None, "onsets"))   # no shape of five onsets:
+        self.assertEqual(rng.random(), random.Random(3).random())                                  # nothing drawn
+        mixed = self._table(["0 1 2", "0 4 0 5"])
+        self.assertEqual({len(shape(mixed, 3, 60, (36, 96), seed)[0]) for seed in range(40)}, {3})   # floored at the onsets: never a four-note shape
+        free = self._table(["0 -1 0"], habit="free")
+        laid, _ = writer.half_shape(free, 3, "directed", 60, (48, 84), self.C_MAJOR, random.Random(1))   # a habit the table has no shape for:
+        self.assertEqual(laid, [60, 59, 60])                                                       # every habit's of as many onsets
+        both = self._table(["0 0 0", "0 1 2"])                                                     # a shape the tune's holds refuse is passed over
+        again = lambda laid: any(b == a for a, b in zip(laid, laid[1:]))                           # noqa: E731  (melody's shape_refused: over its repeats)
+        got = {tuple(writer.half_shape(both, 3, "directed", 60, (48, 84), self.C_MAJOR, random.Random(seed), refused=again)[0] or ()) for seed in range(30)}
+        self.assertLessEqual(got, {(60, 62, 64), ()})                                              # the run, or no shape in four draws: never the note again
+        self.assertIn((60, 62, 64), got)
+        self.assertIn((60, 60, 60), {tuple(writer.half_shape(both, 3, "directed", 60, (48, 84), self.C_MAJOR, random.Random(seed))[0]) for seed in range(30)})
+
+    def _models(self, outcomes):
+        from bitcomposer import vocabularies
+        from bitcomposer.translate import packtables
+        m = dict(vocabularies.load("default"))
+        m["half_shapes"] = self._table(outcomes)
+        m["shape_habits"] = packtables.read({"tables": {"shape_habits": packtables.fit(
+            "shape_habits", [tables.Unit(f"s{i}", "g", "directed", {"part": R.MELODY}) for i in range(3)])}})["shape_habits"]
+        return m
+
+    @staticmethod
+    def _shape_line(out):
+        return next((line for line in out["written"]["melody"].log if "written as a shape" in line), None)
+
+    def test_a_tune_without_a_shape_for_its_halves_is_the_tune_it_was(self):
+        """The two words in the vocabulary with no shape for any half the tune writes (shapes of 99 onsets): the habit is
+        drawn on its own stream and every half is drawn a move at a time as without the words, so every part is the
+        same note for note. The half's moves are drawn whether a shape is laid or not, so a shape moves no draw of the
+        tune's own stream."""
+        from unittest import mock
+        from bitcomposer import vocabularies, written
+        m = self._models([" ".join(["0"] * 99)])
+        with mock.patch.object(vocabularies, "load", lambda name: m):
+            seed, out = support.written_where(lambda o: "melody" in o["written"] and re.search(r": 0 of [1-9]", self._shape_line(o) or ""), 1)
+        self.assertIn(out["plan"].extras["melody"]["shapes"], ("directed", "mixed", "free"))       # the habit drawn (the token song's own first)
+        self.assertRegex(self._shape_line(out), r"\d+ with no shape of their onsets counted")
+        without = {k: v for k, v in vocabularies.load("default").items() if k not in ("half_shapes", "shape_habits")}
+        with mock.patch.object(vocabularies, "load", lambda name: without):
+            bare = written.compose_written(seed=seed)                                              # a vocabulary with neither word
+        self.assertNotIn("shapes", bare["plan"].extras["melody"])
+        self.assertIsNone(self._shape_line(bare))
+        self.assertEqual({r: p.notes for r, p in out["written"].items()}, {r: p.notes for r, p in bare["written"].items()})
+
+    def test_a_new_half_bar_is_written_as_a_shape(self):
+        import importlib
+        from unittest import mock
+        from bitcomposer import vocabularies, written
+        tune_mod = importlib.import_module("bitcomposer.translate.writer.tune")
+        runs = [" ".join(str(i) for i in range(n)) for n in range(3, 13)] + [" ".join(str(-i) for i in range(n)) for n in range(3, 13)]
+        m = self._models(runs)
+        real, laid = tune_mod.half_shape, []
+
+        def kept(table, onsets, habit, first, register, scale, rng, **more):
+            out = real(table, onsets, habit, first, register, scale, rng, **more)
+            laid.append((out, register))
+            return out
+        with mock.patch.object(vocabularies, "load", lambda name: m), mock.patch.object(tune_mod, "half_shape", kept):
+            seed, out = support.written_where(lambda o: "melody" in o["written"] and re.search(r": [1-9]\d* of", self._shape_line(o) or ""), 1)
+            again = written.compose_written(seed=seed)
+        self.assertEqual(out["written"]["melody"].notes, again["written"]["melody"].notes)         # the same seed, the same tune
+        without = {k: v for k, v in vocabularies.load("default").items() if k not in ("half_shapes", "shape_habits")}
+        with mock.patch.object(vocabularies, "load", lambda name: without):
+            self.assertNotEqual(out["written"]["melody"].notes, written.compose_written(seed=seed)["written"]["melody"].notes)   # the words write another
+        shapes = [(p, reg) for (p, how), reg in laid if p is not None]
+        self.assertTrue(shapes)
+        for p, reg in shapes:
+            self.assertTrue(all(reg[0] <= x <= reg[1] for x in p), (p, reg))                       # inside the bar's register
+            steps = [b - a for a, b in zip(p, p[1:])]
+            self.assertTrue(all(0 < d <= 2 for d in steps) or all(-2 <= d < 0 for d in steps), p)   # a run, as the table has only runs
+        written_shapes = int(re.search(r": (\d+) of", self._shape_line(out)).group(1))
+        self.assertGreater(written_shapes, 0)
+
+
 class TuneMovesTests(unittest.TestCase):
     """Round 130: how a tune moves rides its token as four classes (the note again, a step, a third, a fourth or more:
     `j11/58/19/12`), and the tune writer holds the written tune's thirds and far moves to the song's shares. The written
@@ -3861,8 +4045,8 @@ class SongsOwnAnswersTests(unittest.TestCase):
                 continue
             self.assertEqual(packtables.KEPT[word][:2], (module, builder), word)                   # the pooled table's own module, builder and shape
             self.assertEqual(tuple(packtables.KEPT[word][3]), shape, word)
-        self.assertEqual(len(rhythm.OWN), 22)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
-                                                                                                   # two in 177, and the held bends
+        self.assertEqual(len(rhythm.OWN), 23)                                                      # three in round 172, thirteen in 173, two in 174, one in 176,
+                                                                                                   # two in 177, the held bends and the tune's shape habit
         self.assertEqual(tuple(packtables.KEPT["song_answers"][3]), rhythm.OWN_SHAPE)
         self.assertEqual(rhythm.own_context(("melody", "major", "strong")), "melody|major|strong")
         units = rhythm.own_units([self._song()])
@@ -4116,7 +4300,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 4170)
+        self.assertEqual(len(answers), 4221)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals"})                                # the words counted a note at a time (rounds 174, 177)

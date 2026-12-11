@@ -46,6 +46,8 @@ OWN = {                               # the once-a-song words answered by the to
     "counter_intervals": ("rhythm", "counter_interval_units", ("part", "place", "line")),
     # the tune's and the counter-line's notes bent up and held, performed as the song's own (as the vibrato is)
     "bends": ("rhythm", "bend_units", ("part",)),
+    # how directed the tune is half bar by half bar (runs, arpeggios, pedals): the habit its new half bars' shapes are drawn under
+    "shape_habits": ("rhythm", "shape_habit_units", ("part",)),
 }
 
 

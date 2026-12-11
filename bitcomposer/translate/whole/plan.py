@@ -248,7 +248,7 @@ SENDS = {R.MELODY, R.COUNTER, R.HARMONY, R.ACCOMP, R.ARP}   # the parts that sen
 DEFAULTS = {"keys": "0 minor", "tempos": "120", "sizes": "3", "length_habits": "short", "form": "new", "lengths": "4",
             "balance": "bass=half drums melody=main", "drum_habits": "medium mixed", "drum_group_habits": "medium mixed",
             "bass_habits": "medium roots no-octaves", "habits": "medium mixed", "voicing_habits": "full", "motions": "block",
-            "articulation": "mixed", "echo_habits": "mixed", "step_habits": "mixed", "repeat_habits": "some", "sounds": "0.8", "loops": "I",
+            "articulation": "mixed", "echo_habits": "mixed", "step_habits": "mixed", "repeat_habits": "some", "shape_habits": "mixed", "sounds": "0.8", "loops": "I",
             "levels": "0.8", "layer_levels": "0.9", "gap_sounds": "0.8", "bass_locks": "0.9", "counter_samples": "other", "counter_shares": "0.6", "part_speeds": "6", "cell_handoffs": "none",
             "chord_tones": str(writer.CHORD_ON_BEAT), "part_textures": None, "section_levels": "1.0", "section_densities": "d=", "section_fills": "same", "top_levels": str(TOP_LEVEL), "kit_pieces": "KShtco",
             "registers": {R.BASS: "36-52", R.HARMONY: "56-72", R.ACCOMP: "56-72", R.ARP: "60-80", R.MELODY: "64-84", R.COUNTER: "60-80"}}
@@ -2622,6 +2622,9 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
             if "tune_sounds" in render_mod.models_or_empty(models):   # the share of its gap a held and a detached note sounds (round 98), own streams
                 extras[role]["tune_sounds"] = {kind: float(_draw(models, "tune_sounds", (role, kind), random.Random(f"whole:{seed}:tune_sounds:{role}:{kind}"), log, own=token_song))
                                                for kind in rhythm.TUNE_KINDS}
+            if "half_shapes" in render_mod.models_or_empty(models):   # how directed the tune is half bar by half bar, the habit its new halves' shapes
+                extras[role]["shapes"] = _draw(models, "shape_habits", (R.MELODY,), random.Random(f"whole:{seed}:shape_habits:{role}"), log, own=token_song)   # are drawn
+                                                            # under: its token song's own (rhythm.OWN), an own stream; a vocabulary without the word draws nothing
     if R.DRUMS in band and "part_entries" in render_mod.models_or_empty(models) and not own_textures and not kit_through:   # the drums' entrances under the kit's tier (round 59), on an own stream; the token song's own stand (round 124)
         textures, plays = drum_entrances(models, parts, textures, band, str(habits[R.DRUMS]).split()[0], random.Random(f"whole:{seed}:entries"), log)
     section_levels = (plan_section_levels(models, parts, band, plays, random.Random(f"whole:{seed}:levels"), log)   # an own stream: drawn on the
@@ -3902,7 +3905,8 @@ def write(plan: Plan, song: rhythm.Song, models: dict, seed: int, reference=None
                                                  bounds_at=line_bounds_at(plan, role), recall_moves=models.get("recall_moves"),
                                                  with_lead=tune_lead(plan, song, role, written),   # the tune comes back with the bass as its token song's does (round 146)
                                                  moves_rng=random.Random(f"{seed}:{role}:recall moves"),   # the recalls' places on an own stream (round 100)
-                                                 habit_at=habit_at_for(plan, role), envelope_at=envelope_at_for(plan, role))   # the habit and envelope a bar: the tier by the section (round 101)
+                                                 habit_at=habit_at_for(plan, role), envelope_at=envelope_at_for(plan, role),   # the habit and envelope a bar: the tier by the section (round 101)
+                                                 shape_habit=x.get("shapes"), shapes_rng=random.Random(f"{seed}:{role}:half shapes"))   # a new half bar written as a shape, on an own stream
         if beside and sum(mask_said.values()):              # the counter-line's bars by its part of the form's own onsets (round 143)
             plog.append(f"bars' masks within the balance's song's own onsets for their part of the form (round 143): {sum(mask_said.values()) - mask_said['none']} of {sum(mask_said.values())}"
                         + f"; {mask_said['again']} drawn again, {mask_said['among']} among the table's masks that fit, {mask_said['none']} no mask fits")
@@ -3981,7 +3985,8 @@ def write(plan: Plan, song: rhythm.Song, models: dict, seed: int, reference=None
                                                     recall=models.get("melody_recall"), step_habit=x["steps"], repeat_habit=x["repeats"], plays=plan.plays[role],
                                                     role=role, chord_rate=x.get("chord_tones"), repeat_rate=x.get("repeat_rate"), grain=x.get("grain"), off_scale=x.get("off_scale"), clash_rates=x.get("clashes"),
                                                     tune_sounds=x.get("tune_sounds"), recall_moves=models.get("recall_moves"),
-                                                    moves_rng=random.Random(f"{seed}:{role}:second:recall moves"), habit_at=habit_at_for(plan, role, habit2), envelope_at=envelope_at_for(plan, role, habit2))
+                                                    moves_rng=random.Random(f"{seed}:{role}:second:recall moves"), habit_at=habit_at_for(plan, role, habit2), envelope_at=envelope_at_for(plan, role, habit2),
+                                                    shape_habit=x.get("shapes"), shapes_rng=random.Random(f"{seed}:{role}:second:half shapes"))
                 song.notes[role] += [(a, b - a, m, role) for a, b, m in notes2]
                 line = line + [(a, b, m, 1) for a, b, m in notes2]
                 figures = [f"{f} || {g}" for f, g in zip(figures, figures2)]

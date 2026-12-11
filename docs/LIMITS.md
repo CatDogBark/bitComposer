@@ -129,6 +129,20 @@ would change it. Rounds are in [idiom/phase-4-writing.md](idiom/phase-4-writing.
   takes the wrong voice for the tune (Mega Man X's Flame Mammoth: the
   rhythm guitar's riff, with the three lead guitars read as the
   counter) the second leads are that voice's, not the lead's.
+- **A new half bar of the tune is one shape, and no more of the tune
+  is.** Since 2026-12-10 a new half bar of three notes or more is laid
+  as a shape counted from the games' tunes (a run, an arpeggio, a
+  pedal, or whatever the half bar did: the `half_shapes` word, under
+  the song's `shape_habits`). What is not there: a figure longer than a
+  half bar (a run over a whole bar is two shapes that need not join),
+  a shape for a half bar of two notes, and a shape's own rhythm (the
+  onsets are drawn before it). A later pass can still move a shape's
+  notes in time or re-pitch its last note (the places in the beat, the
+  phrase's ending): about one shape in seven over 60 songs written
+  from Mega Man X's vocabulary. And the tunes written on songs whose
+  tunes are free are busier than those songs, so the written songs as
+  a whole stay less directed than the game's (0.40 of the game's busy
+  half bars against about 0.35 written).
 - **A bend is one step up into a held note, on the tune and the
   counter.** Since 2026-12-10 a note the game keys on and then moves
   most of a semitone or more up to a pitch that holds is read
