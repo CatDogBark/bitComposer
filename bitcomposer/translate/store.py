@@ -14,14 +14,15 @@ from array import array
 from pathlib import Path
 
 SCHEMA = 5                           # 2: songs.loose; 3: songs.loop_*, form; 4: form.level; 5: samples.piece
-VERSION = "18"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
+VERSION = "19"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
                                      # 11: round 82's echo send a sample; 12: round 83's melodic kit pieces as voices; 13: round 89's second
                                      # instruments as voices, and the pad on a drum-named sample no kit; 14: round 90, a voice doubling
                                      # the tune or parallel with it for half its notes, stretch by stretch, is the melody's; 15: the readers
                                      # as 2.3.0 has them. 14 stood from 2026-11-07 while rounds 102, 105, 107, 175 and 179 and the
                                      # translator's edges changed what is read, so a "14" may be any of them; 16: a loose beat's steps
                                      # as fine as its onsets, beat._steps; 17: the echo's opposite sides kept; 18: a second lead read
-                                     # bar by bar, roles.shadow_bars). It moves whenever a
+                                     # bar by bar, roles.shadow_bars; 19: the notes slurred on one key-on kept as notes, a
+                                     # note eight fields wide). It moves whenever a
                                      # reader's change can alter a reading: tests/test_reader_lock.py holds the readers' files to it.
 
 TABLES = """
@@ -44,8 +45,9 @@ CREATE TABLE IF NOT EXISTS form (song TEXT, idx INTEGER, label TEXT, bar INTEGER
     level TEXT, PRIMARY KEY (song, idx));     -- level: 'part' (a phrase) or 'section' (a short phrase and its repeats)
 CREATE INDEX IF NOT EXISTS chords_song ON chords (song);
 """
-NOTE_FIELDS = 7                      # start and length in beats, midi (NaN: unpitched), level, pan, sample index (-1: noise), rate
-                                      # (the SNES chip's pitch register as a note: 60 the sample at 32 kHz, 48 an octave under; NaN unknown)
+NOTE_FIELDS = 8                      # start and length in beats, midi (NaN: unpitched), level, pan, sample index (-1: noise), rate
+                                      # (the SNES chip's pitch register as a note: 60 the sample at 32 kHz, 48 an octave under; NaN unknown),
+                                      # slurred (1: a note played on the key-on of the note before it, with no strike of its own; 0: keyed)
 
 
 def default_path() -> Path:
@@ -92,18 +94,31 @@ def outdated(db) -> dict:
         "SELECT game, COUNT(*) FROM songs WHERE version IS NULL OR version != ? GROUP BY game ORDER BY game", (VERSION,))}
 
 
-def pack(notes, grid, sample_index: dict) -> bytes:
-    """A voice's notes as a packed array, NOTE_FIELDS a note."""
+def pack(notes, grid, sample_index: dict, slurs: bool = True) -> bytes:
+    """A voice's notes as a packed array, NOTE_FIELDS a note. A note that holds slurred notes (reading.note_slurs: its
+    pitch stepped to another note's while it sounded, with no new key-on) is kept as the notes it is: it ends where the
+    first of them starts, and each of them is a note of its own after it, at the pitch stepped to, with the keyed note's
+    level, side and sample (a slurred note has no key-on to set its own) and marked slurred. The readers upstream (the
+    beat, the bar, the key, the parts, the form) saw one note a key-on and are not asked again: only what is counted
+    from the stored notes sees the slurred ones. `slurs` False keeps a note a key-on (a kit's voice: a drum's falling
+    pitch is no second hit), and so is a note whose pitch was not read. Final Fantasy VI's Shadow keys its tune 36 times
+    in what is read of it and plays 97 notes."""
+    from .reading import note_slurs                         # (here, so that opening the readings loads no reader)
     a = array("f")
     nan = float("nan")
     for p in notes:
-        start = grid.beats(p.start) if grid else p.start
-        end = (grid.beats(p.end) if grid else p.end) if p.end is not None else nan
         chip = getattr(p, "note", None)
         pitch = getattr(chip, "pitch", 0) if chip is not None else 0
-        a.extend((start, end - start, p.midi if p.midi is not None else nan, p.level, p.pan,
-                  sample_index.get(p.sample.key, -1) if p.sample is not None else -1,
-                  60.0 + 12.0 * math.log2(pitch / 4096) if pitch and pitch > 0 else nan))   # the rate as a note (round 78)
+        level, pan, sample = p.level, p.pan, sample_index.get(p.sample.key, -1) if p.sample is not None else -1
+        rate = 60.0 + 12.0 * math.log2(pitch / 4096) if pitch and pitch > 0 else nan   # the rate as a note (round 78)
+        cuts = note_slurs(chip) if slurs and chip is not None and p.midi is not None and p.end is not None else []
+        times = [p.start] + [p.start + when for _, when in cuts] + [p.end]
+        for k, (t0, t1) in enumerate(zip(times, times[1:])):
+            up = cuts[k - 1][0] if k else 0.0               # semitones over the key-on's pitch
+            start = grid.beats(t0) if grid else t0
+            end = (grid.beats(t1) if grid else t1) if t1 is not None else nan
+            a.extend((start, end - start, p.midi + up if p.midi is not None else nan, level, pan, sample,
+                      rate + up, 1.0 if k else 0.0))
     return a.tobytes()
 
 
@@ -147,7 +162,7 @@ def keep(db, reading) -> None:
             evidence["roll"] = True                             # left out of the grid
         db.execute("INSERT INTO voices VALUES (?,?,?,?,?,?)", (
             sid, v, x.role if x else None, x.of if x else None, json.dumps(evidence) if evidence else None,
-            pack(notes, g, index)))
+            pack(notes, g, index, slurs=not (x and x.role == "drums"))))   # (roles.DRUMS)
     if g:
         db.execute("INSERT INTO beats VALUES (?,?,?)", (sid, array("d", g.beat_times).tobytes(),
                                                        array("d", g.bar_times).tobytes()))

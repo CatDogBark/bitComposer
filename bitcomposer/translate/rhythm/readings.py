@@ -431,7 +431,8 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
                     under[role] += low
                 if SAMPLE_LOUDNESS:                         # a level as loudness: the voice volume times its sample's own (round 56; the drums' too, round 63)
                     secs = 60.0 / (bpm or 120.0)                # the note's length in seconds: its strike, then its body (round 65)
-                    rows = [(s, length, m, level * loudness_factor(keys.get(int(i), "noise"), length * secs), pan, i, *rest) for s, length, m, level, pan, i, *rest in rows]
+                    rows = [(s, length, m, level * loudness_factor(keys.get(int(i), "noise"), None if rest[1:] and rest[1] else length * secs), pan, i, *rest)
+                            for s, length, m, level, pan, i, *rest in rows]   # (a slurred note has no strike: its sample's body alone)
                 mine = [(s, length, m, keys.get(int(i), "noise")) for s, length, m, level, _, i, *_ in rows]
                 if not mine:                                # a voice with no note at a level once through is no voice (round 89: Quiet
                     continue                                # Beach's silent pad had counted as a kit channel, then as a harmony voice)
@@ -615,12 +616,13 @@ def vibrato_of_features(rows: dict) -> dict:
     return out
 
 
-BEND_COUNTS = ("notes", "up", "down", "late", "moves")   # a voice's held bends, counted (reading.bends_of_notes's names; "late": slurs, no bends)
+BEND_COUNTS = ("notes", "up", "down", "late", "slurs", "moves")   # a voice's held bends, counted (reading.bends_of_notes's names; "late": notes
+                                      # holding a slur or a late slide, no bends; "slurs": the notes slurred on them, notes of the voice too)
 BEND_SHAPE = ("size", "when")                     # and the median size and time in of its upward ones, where it has any
 
 
 def bends_of_features(rows: dict) -> dict:
-    """The readings' held-bend features (reading.bends_of_notes's names) as {voice: {"notes", "up", "down", "late", "moves", and
+    """The readings' held-bend features (reading.bends_of_notes's names) as {voice: {"notes", "up", "down", "late", "slurs", "moves", and
     "size", "when" where the voice bends any note up}}; empty for a song never read for them, which the counts take as
     no answer, not as a song that bends nothing (bend_units)."""
     out = {}
