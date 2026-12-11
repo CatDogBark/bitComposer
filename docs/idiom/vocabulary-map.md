@@ -12,7 +12,7 @@ flowchart LR
   P[the plan: one draw a song] --> D[drums] --> B[bass] --> U[upper parts] --> M[the tune] --> C[the counter-line] --> R[render]
 ```
 
-### the plan, drawn once a song (58)
+### the plan, drawn once a song (59)
 
 | table | shape | drawn in | conditions | what it counts |
 |---|---|---|---|---|
@@ -43,6 +43,7 @@ flowchart LR
 | `counter_samples` | part | _plan_counter | `voice_intervals`, `voice_moves` | whether a song's counter-line plays the tune's sample (same) or another (other), drawn once a song: the kind its interval and move words are drawn under, and its sample at the rendering |
 | `counter_shares` | part, tune | _plan_counter | - | the counter-line's level as a share of the song's loudest part's, in tenths, by the band the tune's own share falls in, drawn once a song after the tune's |
 | `cell_handoffs` | part, habit, place | hand_off_cells | - | a tune's half-bar cell taken up by another part in a later bar: which part and how many bars on, by the song's echo habit and the cell's place (theme or other) |
+| `shape_habits` | part | _plan_once | `half_shapes` | how directed a song's tune is half bar by half bar (directed: 0.45 or more of its half bars of three onsets or more a run by step one way, an arpeggio one way or a pedal; free: under 0.25; mixed), drawn once a song, its balance token's song's own first: what the half_shapes word is drawn under |
 | `part_speeds` | part, habit | _plan_speeds | `gap_sounds`, `part_samples`, `sample_lengths` | a part's fastest bars (notes a second, a class), by the part and its habit's density: what its sample is fitted to for speed before the part is written |
 | `registers` | part | _plan_once | - | the register a part plays in (midi low-high) |
 | `keys` | part | _plan_once | `cadences`, `chords`, `contour_sizes`, `contours`, `endings`, `moves`, `off_scale`, `peaks`, `phrase_shifts`, `relations` | a song's key, tonic and mode |
@@ -119,7 +120,7 @@ flowchart LR
 | `tone_figures` | part, tier, onsets, line | tone_figure_for, upper | - | a chord part's line bar as its onsets' tone classes against the chord sounding (c a tone of the chord, x a tone off it), by the part, the song's tier, the onset count and the line's own pattern: where the line leaves the chord, drawn a bar under the line's bar by the upper writer (round 96) |
 | `tone_degrees` | part, shape, previous | tone_degree_for, upper | - | the degree a chord part's line plays where it leaves the chord, as semitones from the chord's root (2 a ninth, 5 a fourth, 9 a sixth), by the part, the chord's shape and the bar's previous off-chord degree; drawn an off-chord onset, which takes the degree nearest the voicing tone it replaces (round 96) |
 
-### the tune (16)
+### the tune (17)
 
 | table | shape | drawn in | conditions | what it counts |
 |---|---|---|---|---|
@@ -130,6 +131,7 @@ flowchart LR
 | `moves` | part, mode, habit, place, tone, previous | melody, melody_models, write | - | the tune's move note to note, under the song's stepwise habit, by where the arriving note falls in its beat and the tone the note left stands on against the chord, after the move before |
 | `cell_rhythms` | part | melody | - | a new cell's rhythm: new to the tune, the bar before's, or an earlier one's |
 | `half_recall` | part, habit | melody | - | what a tune's half-bar cell is to the tune so far (same, earlier, new), by the song's echo habit: the tune writer's urn at the half bar |
+| `half_shapes` | part, onsets, habit | _plan_once, melody | - | what a half bar of the tune's notes does as a whole, for each half bar of three onsets or more in a part of the form that is not a repeat: its pitches as scale steps of the song's key from its first note ("0 1 2 3" a run up; a note off the scale the scale tone under it marked #), by the half's onsets and the song's shape habit: the tune writer lays a new half bar of as many onsets from its first note |
 | `recall_continues` | part, habit | melody | - | whether a passage the tune recalls goes on with the bar after its source (yes, no), by the song's echo habit |
 | `pair_recall` | part, habit | melody | - | what a two-bar group of the tune is to the tune so far (same, earlier, new), by the song's echo habit: the tune writer's urn at the pair |
 | `pair_bar_recall` | part, habit | melody | - | what a bar inside a new pair is to the tune so far (same, earlier, new), by the song's echo habit: the bar urn inside a new pair |
@@ -155,11 +157,12 @@ flowchart LR
 | `echo` | part | compose, echo_for, echo_word | - | the song's echo as the chip had it: its volume of full, its delay in ms, its feedback, the parts that send to it and the parts that stay dry, drawn once a song on its own stream (round 70) |
 | `attacks` | part | attack_for | - | whether a part's line plays a struck sample (its strike over 6 dB above its loop body: a sound that decays) or a sustaining one, by the part; a built-in set's pool rule matches the drawn class (FFVI's tunes: sustaining in 63 of 66 songs) |
 
-### the performance (what the player adds to a written song) (1)
+### the performance (what the player adds to a written song) (2)
 
 | table | shape | drawn in | conditions | what it counts |
 |---|---|---|---|---|
-| `vibrato` | part | vibrato_words | - | a part's vibrato on its held notes: the share carrying it in each length class (0.35-0.5 s, 0.5-1, 1-2, 2 and over), its depth in cents, its rate in Hz and its onset in seconds, drawn once a song a part by the player's performance on its own stream (round 72) |
+| `vibrato` | part | vibrato_words | - | a part's vibrato on its held notes: the share carrying it in each length class (0.3-0.5 s, 0.5-1, 1-2, 2 and over; 0.35-0.5 s for the first before the held bends were read), its depth in cents, its rate in Hz and its onset in seconds, drawn once a song a part by the player's performance on its own stream (round 72) |
+| `bends` | part | bend_words | - | the tune's or the counter-line's notes bent up and held (keyed on, then moved most of a semitone or more to a pitch that holds 40 ms or more): the share of the part's notes, the usual size in semitones and the usual time into the note the bend lands, drawn once a song a part by the player's performance on its own stream, the token song's own answer first |
 
 ### counted and kept, read by nothing (10)
 
@@ -214,6 +217,7 @@ flowchart LR
     counter_samples["counter_samples"]
     counter_shares["counter_shares"]
     cell_handoffs["cell_handoffs"]
+    shape_habits["shape_habits"]
     part_speeds["part_speeds"]
     registers["registers"]
     keys["keys"]
@@ -445,6 +449,7 @@ flowchart LR
   articulation(["articulation"])
   echo_habits(["echo_habits"])
   keys(["keys"])
+  shape_habits(["shape_habits"])
   step_habits(["step_habits"])
   subgraph stage_melody["the tune"]
     values["values"]
@@ -454,6 +459,7 @@ flowchart LR
     moves["moves"]
     cell_rhythms["cell_rhythms"]
     half_recall["half_recall"]
+    half_shapes["half_shapes"]
     recall_continues["recall_continues"]
     pair_recall["pair_recall"]
     pair_bar_recall["pair_bar_recall"]
@@ -478,6 +484,7 @@ flowchart LR
   keys -- mode --> phrase_shifts
   keys -- mode --> relations
   relations -- relation --> phrase_shifts
+  shape_habits -- habit --> half_shapes
   step_habits -- habit --> moves
   step_habits -- habit --> relations
 ```
@@ -512,6 +519,7 @@ flowchart LR
 flowchart LR
   subgraph stage_performance["the performance (what the player adds to a written song)"]
     vibrato["vibrato"]
+    bends["bends"]
   end
 ```
 

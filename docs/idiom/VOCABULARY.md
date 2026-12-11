@@ -110,9 +110,11 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   Drawn once, whole: which parts the song has, their weights, their
   registers, how long their notes sound, how many voices each part gets
   (`allot` trims the total to the SNES chip's eight), and since round 32
-  each part's level as a share of the song's loudest part's in tenths
-  (the `levels` unit, the readings' median note level by part; the fifth
-  field, the drums' in the same field of a token with no weight), so a
+  each part's level as a share of the song's loudest part's (the
+  readings' median note level by part; the fifth field, the drums' in
+  the same field of a token with no weight; in hundredths since
+  2026-12-10, in tenths before: a part at 0.45 of the loudest was said
+  at 0.4, a decibel under, and one at 0.14 at 0.1, three under), so a
   song's level layout is one FFVI song's whole, as its registers, sounds
   and voice counts already were, and FFVI's joint of the parts' levels
   holds by construction. The plan keeps its `levels` draws on the stream
@@ -2607,6 +2609,41 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   0.52): its cells are moved and re-intervalled inside the bar where a
   writer whose cell was the bar drew a whole new bar (0.39).
   *`half_recall`: shape (part, habit); drawn in melody.*
+- **half_shapes** — what a half bar of the tune's notes does as a
+  whole, since 2026-12-10: a busy half bar's pitches (three onsets or
+  more) as scale steps of the song's key from its first note (`0 1 2 3`
+  a run up the scale, `0 -2 -4` a triad down, `0 4 0 5 0 6` a pedal
+  under a line; a note off the scale is the scale tone under it marked
+  `#`), one unit a busy half bar of a part of the form that is not a
+  repeat, by the half's onsets and the song's shape habit
+  (`cells.half_shape_units`, the half cut as `half_recall` cuts it).
+  Drawn by the tune writer for a new half bar of three onsets or more
+  (`tune.half_shape`, on a stream of its own, `SEED:melody:half shapes`):
+  the half's first note is placed as before, one move from the note
+  before; a shape of as many onsets is laid from it by scale steps
+  (`tune.lay_shape`) and kept where every note is inside the bar's
+  register, else another is drawn, up to four, else one of them is
+  moved whole by an octave, else the half stays as the moves drew it.
+  The moves are drawn all the same, so a vocabulary without the word
+  writes what it wrote. A shape is held as a single move is: one that
+  repeats a note while the tune is over its token song's share of
+  repeated notes, or moves a third or a fourth or more while it is over
+  those, is passed over. Why: every new note of a tune was drawn one
+  move at a time from `moves`, and nothing chose what a half bar's
+  notes do together. Mega Man X's tunes have a run, an arpeggio or a
+  pedal in 0.40 of their busy half bars and a zigzag or nothing
+  recognisable in 0.17; the tunes written from its vocabulary had 0.25
+  and 0.30, the vocabulary's middling tune on every song.
+  *`half_shapes`: shape (part, onsets, habit); drawn in _plan_once, melody.*
+- **shape_habits** — how directed a song's tune is half bar by half
+  bar, since 2026-12-10: `directed` where 0.45 or more of its busy half
+  bars are a run by step one way, an arpeggio one way or a pedal
+  (`cells.shape_kind`), `free` under 0.25, `mixed` between; one unit a
+  song with four busy half bars or more and a key. Drawn once a song by
+  the plan on a stream of its own, the balance token's song's own
+  answer first (`rhythm.OWN`), and only where the vocabulary has
+  `half_shapes`: it is what that word is drawn under.
+  *`shape_habits`: shape (part); drawn in _plan_once; conditions half_shapes.*
 
 - **recall_moves** — how far a recalled tune cell sits from its last
   occurrence, by whether it is the bar before's cell (same) or one heard
@@ -2811,7 +2848,55 @@ echo, own), with the several senses some of them carry, are in [`../GLOSSARY.md`
   readings hold no vibrato for the part. Over 400 seeds the tune takes a
   vibrato its game song's tune has where the pooled draw gave none in
   109 songs and loses one its game song's has not in 80.
+  Since 2026-12-10 a held note is one of 0.3 s or more, and the first
+  length class runs from 0.3 s (`reading.VIBRATO_HOLD`, the
+  performance's the same number): at 170 beats a minute a beat is
+  0.35 s, so a fast song's written tune had almost no note the old
+  threshold let take vibrato. A note with one held bend takes its
+  vibrato about the pitch it was bent to, from the bend on.
   *`vibrato`: shape (part); drawn in vibrato_words.*
+- **bends** — a part's notes bent up and held, since 2026-12-10: the
+  share of the part's notes keyed on and then moved most of a semitone
+  or more up to a pitch that holds (in hundredths), the usual size of
+  those bends in whole semitones and the usual time into the note the
+  bend lands, to 20 ms (`0.05:2:0.10`; `0.00:0:0.00` for a part that
+  bends no note up), one unit a part a song, for the tune and the
+  counter. Counted from the game's pitch writes while a note sounds
+  (`reading.note_bends`: a write that moves 0.9 semitones or more from
+  the pitch held before it, comes before the note's last 40 ms and
+  holds 40 ms or more; a vibrato's swing is a tenth of that, a slide's
+  steps come every 16 ms and none holds, and the driver's write of the
+  next note's pitch falls in a note's last 40 ms) and kept as features
+  of source `bends` (`reading.bends_of_notes`, written at import by
+  `store.keep_bends`). A bend lands early in its note, in the note's
+  first 0.45 and within 0.2 s of key-on (`reading.BEND_EARLY`,
+  `BEND_SOON`): a move that lands later is another note played on the
+  same key-on, a slur, counted apart (`late`) and no bend. FFVI's tunes
+  and counters hold 468 first moves upward, 227 of them 0.5 to 0.7 of
+  the way through the note and 233 in its first 0.4, none between;
+  Mega Man X's land within 0.15 s in 224 of 233. The part's notes are
+  every voice of it counted together, a second lead's with the tune's; the size and the time are
+  the voice's that bends the most. Upward bends alone: a note bent down
+  and held is read and kept and is no part of the word. Not the
+  writer's: drawn once a song a part by the player's performance on its
+  own stream (`performance.bend_words`,
+  `written:SEED:performance:bends`), the token song's own answer first.
+  The word bends its share of the part's notes, chosen among the notes
+  long enough to hold the bend: a note higher than the notes either
+  side of it first, then the longer (the games' bent notes are local
+  high points two to three times as often as plain notes, and longer).
+  A bent note is keyed on under its written pitch (the scale's note one
+  or two semitones under it) and reaches the written pitch at the
+  word's time in, so the pitch heard held is the written one and no
+  written note changes. Why: a note's pitch was read at its key-on
+  alone, so a lead guitar's bend up to the top note of a riff was
+  counted nowhere and a written song had none. Over 39 games two tune
+  notes in a hundred are bent up and held (Contra III 14, EarthBound
+  11, Mega Man X 3, FFVI 2.5); Mega Man X's Spark Mandrill bends its
+  two lead guitars' riffs up a whole step a tenth of a second in, and
+  with the bends left out the riffs were heard by ear to end low where
+  the game's end on their high note.
+  *`bends`: shape (part); drawn in bend_words.*
 
 - **ranges** — the register a sample is played in, by the sample. Drawn at
   rendering: a part's sample is the one of its pool whose game-played range

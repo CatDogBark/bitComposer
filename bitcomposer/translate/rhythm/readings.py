@@ -161,6 +161,8 @@ class Song:
     loop_bar: int | None = None                   # the bar number the loop returns to
     voices: list = field(default_factory=list)    # every voice the role reader named: (voice, role, of, evidence dict)
     voice_of: dict = field(default_factory=dict)   # voice -> the voice it follows (Role.of): the melody's layers point at the heard tune (round 90)
+    voice_lags: dict = field(default_factory=dict)   # voice -> the beats it plays behind the voice it doubles (a double of the tune: an echo,
+                                                     # a late copy; under 0 where it plays ahead); its notes here are moved back by as much
     bass_voices: dict = field(default_factory=dict)   # voice -> its notes, where the bass role holds two voices or more
     voice_notes: dict = field(default_factory=dict)   # voice -> (role, its notes), every part's voice (rolls left out)
     second_voices: dict = field(default_factory=dict)   # voice -> (role, its notes): a channel's second instrument in its own register, split
@@ -200,6 +202,9 @@ class Song:
     vibrato: dict = field(default_factory=dict)      # voice -> its vibrato on its held notes (round 72; the readings' features of source
                                       # "vibrato", reading.vibrato_of_notes): {"held": [by length class], "vib": [by class], "depth",
                                       # "rate", "onset" (the last three where it carries any)}; empty where never read
+    bends: dict = field(default_factory=dict)        # voice -> its notes bent to another pitch that holds (the readings' features of source
+                                      # "bends", reading.bends_of_notes): {"notes", "up", "down", "late", "moves", and "size", "when" where
+                                      # it bends any note up}; empty where never read (a reading made before they were)
 
 
 def double_time(s: Song) -> Song:
@@ -392,7 +397,9 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
         basses = {}
         under, pitched = Counter(), Counter()                # each pitched part's notes read under LOWEST_NOTE, and its pitched notes
         level_rows, kit_rows, kit_pitch_rows, kit_rate_rows, kit_hold_rows, kit_pan_rows = {}, {}, {}, {}, {}, {}
-        for voice, role, of, evidence, blob in db.execute("SELECT voice, role, [of], evidence, notes FROM voices WHERE song = ?", (sid,)):
+        voice_rows = db.execute("SELECT voice, role, [of], evidence, notes FROM voices WHERE song = ?", (sid,)).fetchall()
+        read_as = {voice: (role, of) for voice, role, of, _, _ in voice_rows}
+        for voice, role, of, evidence, blob in voice_rows:
             if voice >= R.SECOND_BASE:                    # a channel's second instrument, a voice of its own (round 89): kept beside the counts,
                 rows = [r for r in store.unpack(blob) if r[0] < end and r[3] > 0 and not math.isnan(r[2])]   # not in them, until its word
                 rows, _ = _in_range(rows)
@@ -404,13 +411,23 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
                 song.voices.append((voice, role, of, {}))
             if of is not None:
                 song.voice_of[voice] = of
+            tune, lag = _tune_doubled(voice, read_as, song.voices[-1][3], bpm) if role == R.DOUBLE else (None, 0.0)
+            if tune is not None:                            # a double of the tune (its notes again at one delay: an echo, a late copy) is a
+                role = R.MELODY                             # voice of the melody beside its line, its notes moved back by its lag so that
+                song.voice_of[voice] = tune                 # every count of a voice beside a line reads it as the double it is; the lag is
+                song.voice_lags[voice] = lag                # kept (the token's layers field says it, and the song is rendered with it). It
+                                                            # was in no count and no written song: 161 voices of 39 games, five of Mega Man
+                                                            # X's leads' echoes among them
             if role in PARTS:
                 into = song.rolls if evidence and '"roll"' in evidence else song.notes
                 rows = [r for r in store.unpack(blob) if r[0] < end and r[3] > 0 and (role == R.DRUMS or not math.isnan(r[2]))]
-                if role != R.DRUMS:
+                if tune is not None:
+                    into = {}                               # out of the part's own notes: its bars, its levels and its pitches' counts are
+                    rows = [(r[0] - lag, *r[1:]) for r in rows]   # the line's, as they were
+                elif role != R.DRUMS:
                     pitched[role] += len(rows)
                 rows, low = _in_range(rows, drums=role == R.DRUMS)
-                if role != R.DRUMS:
+                if role != R.DRUMS and tune is None:
                     under[role] += low
                 if SAMPLE_LOUDNESS:                         # a level as loudness: the voice volume times its sample's own (round 56; the drums' too, round 63)
                     secs = 60.0 / (bpm or 120.0)                # the note's length in seconds: its strike, then its body (round 65)
@@ -419,7 +436,7 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
                 if not mine:                                # a voice with no note at a level once through is no voice (round 89: Quiet
                     continue                                # Beach's silent pad had counted as a kit channel, then as a harmony voice)
                 into.setdefault(role, []).extend(mine)
-                if into is song.notes:
+                if into is song.notes or tune is not None:
                     song.voice_notes[voice] = (role, mine)
                     pans_ = [r[4] for r in rows if not math.isnan(r[4])]   # where the voice sits in the stereo field (round 84)
                     if pans_:
@@ -429,7 +446,9 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
                             if moves is not None:
                                 song.voice_pan_moves[voice] = moves
                     finite = [r[3] for r in rows if not math.isnan(r[3])]   # a kit's unread levels (NaN) are notes, not levels: a
-                    if finite:                                                   # median over them was NaN, and three FFVI balance tokens
+                    if finite and tune is not None:                              # (a double of the tune: its own level, not the part's)
+                        song.voice_levels[voice] = statistics.median(finite)
+                    elif finite:                                                 # median over them was NaN, and three FFVI balance tokens
                         song.voice_levels[voice] = statistics.median(finite)   # carried "nan" for the drums, which a written song
                         level_rows.setdefault(role, []).extend(finite)         # played at full (2026-10-30)
                         song.note_levels.setdefault(role, []).extend((r[0], r[3]) for r in rows)
@@ -467,12 +486,28 @@ def load(db, game: str | None = None) -> tuple[list[Song], dict]:
             song.echo_sends = {int(k[6:]): float(v) for k, v in echo.items() if k.startswith("voice_")}
             song.echo_sample_sends = {k[7:]: float(v) for k, v in echo.items() if k.startswith("sample_")}   # by the sample's key
         song.vibrato = vibrato_of_features(dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'vibrato'", (sid,)).fetchall()))
+        song.bends = bends_of_features(dict(db.execute("SELECT name, value FROM features WHERE song = ? AND source = 'bends'", (sid,)).fetchall()))
         if any(n > MISREAD * pitched[role] for role, n in under.items()):   # a part's pitch misread: the song is not counted
             out[BELOW_RANGE] += 1
             continue
         song.parts = parts_of_their_own(song)
         songs.append(song)
     return songs, dict(out)
+
+
+def _tune_doubled(voice: int, read_as: dict, evidence: dict, bpm: float | None) -> tuple:
+    """(the tune's voice a double doubles, the beats it plays behind it), or (None, 0.0) for a double of another part
+    or of nothing read. `read_as`: the song's voices -> (role, of). A double of a double is followed to the voice at
+    the end (its own delay kept); the delay is the reader's (`echo_ms` for an echo, `delay` in seconds for a whole
+    voice's copy), in beats at the song's tempo."""
+    top, seen = read_as.get(voice, (None, None))[1], {voice}
+    while top is not None and top not in seen and read_as.get(top, (None, None))[0] == R.DOUBLE:
+        seen.add(top)
+        top = read_as[top][1]
+    if top is None or top >= R.SECOND_BASE or read_as.get(top, (None, None)) != (R.MELODY, None):
+        return None, 0.0
+    seconds = float(evidence.get("echo_ms", 0.0)) / 1000 if "echo_ms" in evidence else float(evidence.get("delay", 0.0) or 0.0)
+    return top, seconds * (bpm or 120.0) / 60
 
 
 RETURN_FAR = 2                        # a return this many times as long as its statement, or its statement as long as it, is not
@@ -576,6 +611,31 @@ def vibrato_of_features(rows: dict) -> dict:
         if len(parts) == 4 and parts[2] in ("held", "vib"):
             d[parts[2]][int(parts[3])] = int(value)
         elif len(parts) == 3 and parts[2] in ("depth", "rate", "onset"):
+            d[parts[2]] = float(value)
+    return out
+
+
+BEND_COUNTS = ("notes", "up", "down", "late", "moves")   # a voice's held bends, counted (reading.bends_of_notes's names; "late": slurs, no bends)
+BEND_SHAPE = ("size", "when")                     # and the median size and time in of its upward ones, where it has any
+
+
+def bends_of_features(rows: dict) -> dict:
+    """The readings' held-bend features (reading.bends_of_notes's names) as {voice: {"notes", "up", "down", "late", "moves", and
+    "size", "when" where the voice bends any note up}}; empty for a song never read for them, which the counts take as
+    no answer, not as a song that bends nothing (bend_units)."""
+    out = {}
+    for name, value in rows.items():
+        parts = name.split("_")
+        if len(parts) != 3 or parts[0] != "voice":
+            continue
+        try:
+            v = int(parts[1])
+        except ValueError:
+            continue
+        d = out.setdefault(v, {k: 0 for k in BEND_COUNTS})
+        if parts[2] in BEND_COUNTS:
+            d[parts[2]] = int(value)
+        elif parts[2] in BEND_SHAPE:
             d[parts[2]] = float(value)
     return out
 

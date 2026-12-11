@@ -14,13 +14,14 @@ from array import array
 from pathlib import Path
 
 SCHEMA = 5                           # 2: songs.loose; 3: songs.loop_*, form; 4: form.level; 5: samples.piece
-VERSION = "17"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
+VERSION = "18"                       # the translator's; a song read by another is read again (9: round 77's drum clause; 10: the note's rate;
                                      # 11: round 82's echo send a sample; 12: round 83's melodic kit pieces as voices; 13: round 89's second
                                      # instruments as voices, and the pad on a drum-named sample no kit; 14: round 90, a voice doubling
                                      # the tune or parallel with it for half its notes, stretch by stretch, is the melody's; 15: the readers
                                      # as 2.3.0 has them. 14 stood from 2026-11-07 while rounds 102, 105, 107, 175 and 179 and the
                                      # translator's edges changed what is read, so a "14" may be any of them; 16: a loose beat's steps
-                                     # as fine as its onsets, beat._steps; 17: the echo's opposite sides kept). It moves whenever a
+                                     # as fine as its onsets, beat._steps; 17: the echo's opposite sides kept; 18: a second lead read
+                                     # bar by bar, roles.shadow_bars). It moves whenever a
                                      # reader's change can alter a reading: tests/test_reader_lock.py holds the readers' files to it.
 
 TABLES = """
@@ -159,6 +160,7 @@ def keep(db, reading) -> None:
                    [(sid, "soundtrack", k, float(v)) for k, v in r.measures.items()])
     keep_echo(db, sid, getattr(r, "echo", None) or {})
     keep_vibrato(db, sid, getattr(r, "vibrato", None) or {})
+    keep_bends(db, sid, getattr(r, "bends", None) or {})
     db.commit()
 
 
@@ -172,6 +174,7 @@ LEAD_MARKS = "source = 'lead' OR (source = 'render' AND name LIKE 'voice_lufs_%'
 
 ECHO = "echo"                        # the features source the song's echo is kept under (reading.echo_of_notes's dict; round 70)
 VIBRATO = "vibrato"                  # and each voice's vibrato on its held notes (reading.vibrato_of_notes's dict; round 72)
+BENDS = "bends"                      # and each voice's notes bent to another pitch that holds (reading.bends_of_notes's dict)
 
 
 def keep_echo(db, sid: str, echo: dict) -> None:
@@ -182,6 +185,12 @@ def keep_echo(db, sid: str, echo: dict) -> None:
 def keep_vibrato(db, sid: str, vibrato: dict) -> None:
     """A song's voices' vibrato (reading.vibrato_of_notes) as features of source VIBRATO, replacing an older one."""
     _keep_features(db, sid, VIBRATO, vibrato)
+
+
+def keep_bends(db, sid: str, bends: dict) -> None:
+    """A song's voices' held bends (reading.bends_of_notes) as features of source BENDS, replacing an older one. A song
+    read before they were has none, and its counts take it as never read for them (rhythm.bend_units), not as unbent."""
+    _keep_features(db, sid, BENDS, bends)
 
 
 def _keep_features(db, sid: str, source: str, values: dict) -> None:
