@@ -2350,14 +2350,14 @@ def lay_tune_bars(models: dict, token_song: str, role: str, parts: list, plays: 
             k, asked = bar + j, mine[min(j, len(mine) - 1)]
             if not (0 <= k < len(own)) or not own[k] or not (k < len(plays[role]) and plays[role][k]):
                 continue                                    # a bar the plan has no number for, or has the tune rest in
-            exact[k] = True
             if asked:
+                exact[k] = True
                 own[k] = float(asked)
             else:
-                rests.add(k)
+                rests.add(k)                                # (its number stays the part's median: not the bar's own)
         if of is None:
             laid.append(f"{label} {' '.join(str(x) for x in mine)}")
-    if any(exact):
+    if any(exact) or rests:
         log.append(f"the {role}'s onsets bar by bar from the balance's song (tune_bars): " + "; ".join(laid) + (f"; {len(rests)} bars it strikes nothing in" if rests else ""))
     return exact, rests
 
@@ -2407,19 +2407,17 @@ def _plan_riffs(models: dict, p: Plan) -> None:
 
 
 def riff_words(plan, role: str) -> dict | None:
-    """The tune's riff words for its writer (Plan.riffs: the token song's own), with the bars its token song's line rests
-    in inside a part it plays in ("rests", Plan.tune_rests: bars a note before them is measured across); None for a
-    part without any."""
-    words = dict((getattr(plan, "riffs", None) or {}).get(role) or {})
-    rests = (getattr(plan, "tune_rests", None) or {}).get(role)
-    if rests:
-        words["rests"] = set(rests)
-    return words or None
+    """The tune's riff words for its writer (Plan.riffs: the token song's own); None for a part without them."""
+    return (getattr(plan, "riffs", None) or {}).get(role) or None
 
 
 def tune_plays(plan, role: str) -> list:
-    """Where the tune's writer plays: the plan's bars for the part, less the bars its token song's line rests in (the
-    tune_bars word, Plan.tune_rests). The plan's own `plays` stands for everything else that asks where the part is."""
+    """Where the tune's writer plays: the plan's bars for the part, less the bars its token song's line strikes nothing in
+    (the tune_bars word, Plan.tune_rests). The plan's own `plays` stands for everything else that asks where the part
+    is. A note before such a bar ends at the bar line, as before any bar the tune rests in (round 140): measured
+    across the bar and sounded at the song's share of that gap, the written tunes spent 0.40 of their sounding time on
+    notes of two beats or more on Final Fantasy VI's bands where the game's tunes spend 0.23 (0.31 ending at the bar
+    line)."""
     rests = (getattr(plan, "tune_rests", None) or {}).get(role)
     return [here and k not in rests for k, here in enumerate(plan.plays[role])] if rests else plan.plays[role]
 
@@ -2779,8 +2777,8 @@ def _plan_once(models: dict, seed: int, rng: random.Random, game: str, title: st
         exact, rests = lay_tune_bars(models, token_song, tune_role, parts, plays, section_onsets[tune_role], log)
         if any(exact):
             bars_own[tune_role] = exact
-            if rests:
-                tune_rests[tune_role] = rests
+        if rests:
+            tune_rests[tune_role] = rests
     for role, kinds in section_fills.items():               # the line's fill rides the density shift its writer reads (habit_at_for, envelope_at_for)
         if any(kinds["line"]):
             shifts = section_densities.setdefault(role, [0] * len(kinds["line"]))

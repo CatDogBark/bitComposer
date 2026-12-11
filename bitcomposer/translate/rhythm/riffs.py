@@ -89,24 +89,25 @@ def lag_class(bars_back: int) -> str:
 
 
 def bar_match(earlier: dict, later: dict) -> str | None:
-    """What a later bar is to an earlier one, each {its onset's place in twelfths of a beat: its pitch}: "" the same bar
+    """What a later bar is to an earlier one, each {an onset's place in the bar: its pitch}: "" the same bar
     (every onset, and the notes the same or all moved by one interval), "+" the earlier bar with notes added (every
     onset of the earlier one kept with its note, moved or not, and more besides), "-" with notes left out, "~" varied
-    otherwise (RETURN_KEPT of each bar or more is the other's notes at the same places, moved or not, two notes at
-    the least); None where it is none of them."""
+    otherwise; None where it is none of them. For all but the same bar, RETURN_KEPT of each bar or more is the other's
+    notes at the same places, moved or not, two notes at the least: a bar of two notes is not every busier bar that
+    holds them with notes added."""
     shared = [p for p in later if p in earlier]
     if len(shared) < RETURN_NOTES:
         return None
     _, kept = Counter(later[p] - earlier[p] for p in shared).most_common(1)[0]
     if kept == len(earlier) == len(later):
         return ""
+    if kept < RETURN_NOTES or kept < RETURN_KEPT * len(later) or kept < RETURN_KEPT * len(earlier):
+        return None
     if kept == len(earlier) < len(later):
         return "+"
     if kept == len(later) < len(earlier):
         return "-"
-    if kept >= RETURN_NOTES and kept >= RETURN_KEPT * len(later) and kept >= RETURN_KEPT * len(earlier):
-        return "~"
-    return None
+    return "~"
 
 
 def bar_return(rows: list, i: int, loose: bool = False) -> tuple:
@@ -138,13 +139,15 @@ def bar_return(rows: list, i: int, loose: bool = False) -> tuple:
 
 def line_rows(song, role: str) -> tuple:
     """(the tune's line's bars as bar_match takes them, each bar's onsets' places in beats) for a song's part, bar by bar
-    over song.bars: the line voice's notes (cells.tune_line), notes struck together the highest."""
+    over song.bars, whatever a bar's length: the line voice's notes (cells.tune_line), notes struck together the highest,
+    each at its step of the song's grid."""
     line = sorted(arrangement_mod._line(cells_mod.tune_line(song, role)))
     rows, places = [], []
     for a, b in song.bars:
         mine = [n for n in line if a - readings_mod.NEAR <= n[0] < b - readings_mod.NEAR]
-        rows.append({round((n[0] - a) * 12): round(n[2]) for n in mine})
-        places.append([max(Fraction(0), readings_mod.position(n[0] - a, song.division)) for n in mine])
+        at = [max(Fraction(0), readings_mod.position(n[0] - a, song.division)) for n in mine]   # on the song's grid: a note a little late
+        rows.append({p: round(n[2]) for p, n in zip(at, mine)})                                  # or early is at its step, as a written one is
+        places.append(sorted(set(at)))
     return rows, places
 
 
@@ -166,10 +169,10 @@ def tune_bar_units(songs) -> list:
             continue
         index = {num: k for k, num in enumerate(getattr(s, "numbers", None) or range(len(s.bars)))}
         for role in RIFF_PARTS:
-            line = cells_mod.tune_line(s, role)
-            if not line:
+            if not cells_mod.tune_line(s, role):
                 continue
-            counts = {index[num]: len(struck) for num, _, struck in readings_mod.numbered_bars_of(s, "", line) if num in index}
+            _, places = line_rows(s, role)                  # every bar, whatever its length: a short bar the tune plays in is no rest
+            counts = {k: len(ps) for k, ps in enumerate(places)}
             seen = set()
             for bar, n, of, label in s.parts:
                 if of is not None or label in seen:

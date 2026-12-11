@@ -1082,13 +1082,6 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
     for the song's echo habit and brought a bar back whole, from
     anywhere: the tunes written on Mega Man X's bands were new in
     0.28 of their bars where the game's are in 0.44.
-    Its "rests": the bars the song's line strikes nothing in inside
-    a part of the form it plays in (the tune_bars word's 0, where the
-    plan has the bars one by one). The tune strikes nothing there,
-    and the note before them is measured across them, to the tune's
-    next note or to their end, and sounds the song's own share of
-    such a gap (`lengths`): a note held over a bar in the game is
-    held over it here, not cut at the bar line.
     Returns [(start, end, midi)], the bars' rhythms and a log."""
     tonic, mode = key if key else (0, "major")
     scale = {(tonic + i) % 12 for i in harmony.MODES["major" if mode == "major" else "natural_minor"]}
@@ -1359,7 +1352,27 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
     riff_bunch = (riffs or {}).get("bunch") or None         # the token song's tune's bunching by the bar's notes, and its pickups (rhythm/riffs.py)
     riff_pickups = (riffs or {}).get("pickups") or None
     riff_said = Counter()                                   # for the log: the new bars' rhythms by what they kept
-    riff_rests = (riffs or {}).get("rests") or ()           # the bars its line strikes nothing in inside a part it plays in (the tune_bars word)
+    riff_memo = {}                                          # what the holds count over the bars before a bar, kept until a bar before it is
+                                                            # written again (riff_forget): (what, the bar) -> the count
+
+    figure_at, figure_fits = {}, {}                         # a rhythm -> its onsets, and whether the song's manner has it: asked of every
+                                                            # rhythm the table knows where a bar is looked for among them
+
+    def at_of(f: str) -> tuple:
+        """A rhythm's onsets, beats from the bar line."""
+        if f not in figure_at:
+            figure_at[f] = tuple(Fraction(t.partition(":")[0]) for t in rhythm._tokens(f))
+        return figure_at[f]
+
+    def manner_ok(f: str) -> bool:
+        if f not in figure_fits:
+            figure_fits[f] = bool(manner.fits(f))
+        return figure_fits[f]
+
+    def riff_forget(k: int) -> None:
+        """Bar k is written, or a note of it changed: what the riff holds counted over it is counted again when asked."""
+        for memo in [key_ for key_ in riff_memo if key_[1] > k]:
+            del riff_memo[memo]
     riff_returns = (riffs or {}).get("returns") or None     # its bars against the bars before, as shares, and how far back an earlier one is
     riff_lags = (riffs or {}).get("lags") or None
     riffs_rng = riffs_rng if riffs_rng is not None else random.Random(f"{role}:riffs")
@@ -1375,7 +1388,10 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
     def riff_run(k: int) -> tuple:
         """(bars of two notes or more, those that are a bar before them again, those of them with notes added, with notes
         left out) over the tune's bars before bar k, counted as the bar_returns word counts a song's (rhythm.bar_return
-        on the bars written, whatever brought each)."""
+        on the bars written, whatever brought each), with the bars the form will play again counted in: each bar of a
+        part of the form that returns after bar k is a bar more, and a bar that is an earlier one again."""
+        if ("run", k) in riff_memo:
+            return riff_memo[("run", k)]
         rows = [{round(float(p) * 12): int(round(m)) for p, m in zip(cells[j].positions, cells[j].pitches)} if j in cells else {} for j in range(k)]
         n = back = plus = minus = 0
         for i, row in enumerate(rows):
@@ -1385,6 +1401,10 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                 back += kind != "new"
                 plus += kind.endswith("+")
                 minus += kind.endswith("-")
+                again_ = times_from(i, k) - 1               # the form's repeats of the bar still to be written (a hold counts the song as
+                n += again_                                 # it will be played)
+                back += again_
+        riff_memo[("run", k)] = (n, back, plus, minus)
         return n, back, plus, minus
 
     def returns_asked(k: int, choice: str, bars_in: int = 1) -> str:
@@ -1430,15 +1450,17 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
         mine = {round(float(p) * 12): int(m) for p, m in zip(cell.positions, cell.pitches)}
 
         def of_it(f) -> bool:
-            at = {round(float(Fraction(t.partition(":")[0])) * 12) for t in rhythm._tokens(f)}
-            return low <= len(at) <= high and (set(mine) < at if more else at < set(mine)) and manner.fits(f)
+            if not low <= len(at_of(f)) <= high:
+                return False
+            at = {round(float(p) * 12) for p in at_of(f)}
+            return (set(mine) < at if more else at < set(mine)) and manner_ok(f)
         h = habit_at(k) if habit_at is not None else habit
         unit = tables.Unit(song.sid, song.game, "", {"part": role, "meter": meters[k], "previous": rhythm_prev or rhythm.START, "habit": h,
                                                      "feel": rhythm.song_feel(song), "tempo": rhythm.band(song.bpm)})
         figure = parts_mod.among(manner, models["rhythm"], unit, riffs_rng, of_it)
         if figure is None:
             return None
-        at = [float(Fraction(t.partition(":")[0])) for t in rhythm._tokens(figure)]
+        at = [float(p) for p in at_of(figure)]
         kept = [mine.get(round(p * 12)) for p in at]
         pitches = []
         for i, m in enumerate(kept):
@@ -1463,17 +1485,38 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
         cls = rhythm.bunch_class(len(positions))
         if riff_bunch is None or cls not in riff_bunch or not positions:
             return True
-        near = notes_ = 0
-        for j, c in cells.items():
-            if j < k and c.positions and rhythm.bunch_class(len(c.positions)) == cls:
-                near += rhythm.bunched(c.positions)
-                notes_ += len(c.positions)
+        if ("bunch", k) not in riff_memo:
+            by = {}
+            for j, c in cells.items():
+                if j < k and c.positions:
+                    a_, times = by.setdefault(rhythm.bunch_class(len(c.positions)), [0, 0]), times_from(j, k)   # once more for each part of
+                    a_[0] += times * rhythm.bunched(c.positions)                                               # the form that will play the
+                    a_[1] += times * len(c.positions)                                                          # bar again (a hold counts the
+            riff_memo[("bunch", k)] = by                                                                       # song as it will be played)
+        near, notes_ = riff_memo[("bunch", k)].get(cls, (0, 0))
         want = min(max(riff_bunch[cls] * (notes_ + len(positions)) - near, 0.0), float(len(positions) - 1))
         return abs(rhythm.bunched(positions) - want) < 1.0
 
+    def riff_keeps(k: int, positions) -> bool:
+        """Whether a bar of these onsets, come back whole or in half, keeps the song's bunching and pickups as a new bar's
+        rhythm must (bunch_fits, pickup_fits): asked where bar k has its token song's own onsets."""
+        return own_onsets is None or (riff_bunch is None and riff_pickups is None) or (bunch_fits(k, positions) and pickup_fits(k, positions))
+
     def crossed_so_far(k: int) -> tuple:
-        """(bar lines, crossed, held) over the tune's bars before bar k (rhythm.pickups_of on the bars written)."""
-        return rhythm.pickups_of([cells[j].positions if j in cells else [] for j in range(k)], meters[k]) if k else (0, 0, 0)
+        """(bar lines, crossed, held) over the tune's bars before bar k, as rhythm.pickups_of counts them, a bar line
+        inside a part of the form that will be played again counted once more for each time."""
+        if ("lines", k) not in riff_memo:
+            lines = crossed = held = 0
+            for j in range(k - 1):
+                before, after = (cells[j].positions if j in cells else []), (cells[j + 1].positions if j + 1 in cells else [])
+                if before and after:
+                    times = times_from(j, k) if window_at.get(j) == window_at.get(j + 1) else 1
+                    lines += times
+                    if rhythm.leads_out(before, meters[j]) and rhythm.lands(after):
+                        crossed += times
+                        held += times * rhythm.lands_held(after)
+            riff_memo[("lines", k)] = (lines, crossed, held)
+        return riff_memo[("lines", k)]
 
     def pickup_fits(k: int, positions: list) -> bool:
         """Whether a bar of these onsets goes with the song's pickups (the tune_pickups word). After a bar that ends in a
@@ -1736,9 +1779,12 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
             if not g_lo <= off <= g_hi:                     # the grain from the first draw: a tune of few new rhythms is its first ones echoed
                 return False
             return len(new_strikes) < TIER_AFTER or lo <= n / (len(new_strikes) + 1) <= hi
-        plain = lambda f: manner.fits(f) and figures_mod.within(f, env) and tier_ok(f)   # noqa: E731
         riffed = own_env and (riff_bunch is not None or riff_pickups is not None)   # the song's own bunching and pickups, asked of a bar with
-        at_of = lambda f: [Fraction(t.partition(":")[0]) for t in rhythm._tokens(f)]   # noqa: E731 -- its own onsets (rhythm/riffs.py)
+                                                            # its own onsets (rhythm/riffs.py)
+        if riffed:                                          # (the count first: most of the rhythms the table knows are not of the bar's)
+            plain = lambda f: env[0] <= len(at_of(f)) <= env[1] and manner_ok(f) and figures_mod.within(f, env) and tier_ok(f)   # noqa: E731
+        else:
+            plain = lambda f: manner.fits(f) and figures_mod.within(f, env) and tier_ok(f)   # noqa: E731
         bunch_ok = lambda f: plain(f) and bunch_fits(k, at_of(f))   # noqa: E731
         fit = (lambda f: bunch_ok(f) and pickup_fits(k, at_of(f))) if riffed else plain   # noqa: E731
         kind = models["cell_rhythms"].draw((R.MELODY,), rng, floored=False) if "cell_rhythms" in models else "new"
@@ -1834,6 +1880,7 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
         cell = Cell(positions, pitches, chord[0] if chord else tonic, scale, chord=chord)
         figures[k] = " ".join(str(Fraction(p)) for p in positions)
         cells[k] = cell
+        riff_forget(k)
         before_of[k] = moves_seen[2]
         for m in pitches:
             if moves_seen[2] is not None:
@@ -2018,8 +2065,9 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
             lo = h * half
             shares = dict(raw)
             beside = len(all_pos) if h else sum(1 for p in positions if p >= half)   # the bar's notes beside this half: the half before's as
-            back = lambda kk: keeps(k, beside + len(pool[kk][0]))   # noqa: E731     # written, the half after's as drawn; a half comes back
-                                                                                      # where the bar stays within its own onsets (round 138)
+            others = list(all_pos) if h else [p for p in positions if p >= half]      # written, the half after's as drawn; a half comes back
+            back = lambda kk: (keeps(k, beside + len(pool[kk][0]))                    # noqa: E731 -- where the bar stays within its own onsets
+                               and riff_keeps(k, sorted(others + [lo + p for p in pool[kk][0]])))   # (round 138) and its song's bunching and pickups
             if sum(1 for p in positions if (p < half) == (h == 0)) < rhythm.HALF_CELL_NOTES:
                 shares = {"new": 1.0, "same": 0.0, "earlier": 0.0}   # a half the drawn rhythm gives fewer notes than a cell is no cell: it stays as
             if prev_key not in pool or not back(prev_key):            # drawn (round 47: the word counts halves of HALF_CELL_NOTES and more, and the urn
@@ -2194,6 +2242,7 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                 if options:
                     was = last.pitches[-1]
                     last.pitches[-1] = ending_pick(options, last, bars[live[-1]][0])
+                    riff_forget(live[-1])
                     recount_last(live[-1], last, was)
             end_phrase(phrase_cells)
             prev_phrase, prev_phrase_start = phrase_cells, a0
@@ -2295,6 +2344,8 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                                 with_said["left new"] += 1
                         same_cell = fitted(k, prev_cell) if choice == "same" and prev_cell is not None and not placed else None   # the bar before, with
                                                             # notes added or left out where this bar asks other onsets and the song has such returns
+                        if same_cell is not None and not riff_keeps(k, same_cell.positions):
+                            same_cell = None                # nor where it would put the tune off its song's bunching or pickups
                         if placed:
                             pass
                         elif choice == "same" and prev_cell is not None and same_cell is None:
@@ -2310,9 +2361,13 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
                                 source[k] = follow + 1
                             else:
                                 pool = by_source(k, [(j, c) for j, c in cells.items() if j < k and (prev_cell is None or c.key != prev_cell.key)
-                                                     and (keeps(k, len(c.positions)) or can_fit(k, len(c.positions)))])
+                                                     and ((keeps(k, len(c.positions)) and riff_keeps(k, c.positions)) or can_fit(k, len(c.positions)))])
                                 j, c = _weighted(rng, pool, [played.get(c.key, 1) * lag_weight(k - j) for j, c in pool]) if pool else (None, None)   # by how often, and how far back
-                                c = fitted(k, c) if c is not None else None   # with notes added or left out where the bar asks other onsets
+                                if c is not None and not keeps(k, len(c.positions)):   # with notes added or left out where the bar asks other onsets;
+                                    c = fitted(k, c)                                   # where no rhythm fits it, or the fitted bar is off the song's
+                                    if c is None or not riff_keeps(k, c.positions):    # bunching or pickups, a bar of the pool that keeps as it is
+                                        whole_ = [(j_, c_) for j_, c_ in pool if keeps(k, len(c_.positions))]
+                                        j, c = _weighted(riffs_rng, whole_, [played.get(c_.key, 1) * lag_weight(k - j_) for j_, c_ in whole_]) if whole_ else (None, None)
                                 if c is not None:
                                     cell = again(k, c)
                                     source[k] = j
@@ -2358,6 +2413,7 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
             if options:
                 was = last.pitches[-1]
                 last.pitches[-1] = min(options, key=lambda m: (abs(m - last.pitches[-1]), m))
+                riff_forget(live[-1])
                 last_midi = float(last.pitches[-1])
                 if last.pitches[-1] != was:                 # the move the phrase ends on is the ending's (round 182)
                     last_move = last_move_of(last.pitches, before_of.get(live[-1]))
@@ -2404,12 +2460,6 @@ def melody(song: rhythm.Song, voice_notes: list, register: tuple, models: dict, 
         cell = cells[k]
         after = cells.get(k + 1)
         nxt = bars[k + 1][0] + after.positions[0] if after is not None and after.positions and k + 1 < len(bars) else b
-        if after is None and k + 1 in riff_rests:           # the bars after are ones the song's own line strikes nothing in (the tune_bars
-            j = k + 1                                       # word's 0): the note is measured across them to the tune's next note, or to
-            while j in riff_rests and j not in cells:       # their end, and sounds what its token song's notes sound of such a gap
-                j += 1
-            later = cells.get(j)
-            nxt = bars[j][0] + later.positions[0] if later is not None and later.positions and j < len(bars) else bars[min(j, len(bars)) - 1][1]
         for i, (p, m) in enumerate(zip(cell.positions, cell.pitches)):
             t = a + p
             until = a + cell.positions[i + 1] if i + 1 < len(cell.positions) else nxt

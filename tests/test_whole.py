@@ -4302,7 +4302,7 @@ class SongsOwnAnswersTests(unittest.TestCase):
         self.assertEqual(len({o.split()[-1] for o in outcomes}), 68)
         own = getattr(vocabulary["song_answers"], "table", vocabulary["song_answers"])
         answers = [k for k in own.votes if len(k) == 3]
-        self.assertEqual(len(answers), 5296)
+        self.assertEqual(len(answers), 5293)
         self.assertEqual({k[1] for k in answers}, set(rhythm.OWN))
         many = {k[1] for k in answers if len(own.votes[k]) > 1}                                    # one answer a song, a word and a context, but for
         self.assertEqual(many, {"gap_sounds", "counter_intervals", "bar_returns", "return_lags"})  # the words counted a note at a time (rounds 174, 177), and a bar at a time
@@ -7548,7 +7548,7 @@ class RiffWordsTests(unittest.TestCase):
         self.assertEqual([(rhythm.lands(at(*ps)), rhythm.lands_held(at(*ps))) for ps in ((0,), (0, 1), (0, 0.5), (0.5, 1), ())],
                          [(True, True), (True, True), (True, False), (False, False), (False, False)])
         self.assertEqual([rhythm.lag_class(n) for n in (2, 3, 4, 6, 8, 12)], ["2", "3", "4", "5-7", "8", "9+"])
-        riff = {0: 60, 12: 62, 24: 64, 42: 65, 45: 67}
+        riff = {0: 60, 12: 62, 24: 64, 42: 65, 45: 67}                                              # (a bar: each onset's place -> its pitch)
         self.assertEqual(rhythm.bar_match(riff, dict(riff)), "")
         self.assertEqual(rhythm.bar_match(riff, {p: m + 5 for p, m in riff.items()}), "")           # moved whole: the same bar
         self.assertEqual(rhythm.bar_match(riff, {**riff, 6: 61}), "+")
@@ -7556,6 +7556,8 @@ class RiffWordsTests(unittest.TestCase):
         self.assertEqual(rhythm.bar_match(riff, {0: 60, 12: 62, 24: 64, 42: 70, 45: 72}), "~")     # three notes of five kept, the ending another
         self.assertIsNone(rhythm.bar_match(riff, {0: 72, 18: 71, 36: 69}))                          # one place shared: another bar
         self.assertIsNone(rhythm.bar_match(riff, {0: 60, 12: 67, 24: 61, 42: 70, 45: 60}))          # the rhythm alone
+        self.assertIsNone(rhythm.bar_match({0: 60, 24: 64}, {**riff, 6: 61}))                       # two notes are not a bar of six with notes added:
+        self.assertEqual(rhythm.bar_match({0: 60, 12: 62, 24: 64}, {**riff, 6: 61}), "+")           # half the bigger bar or more must be the other's
         rows = [riff, {0: 69}, dict(riff), {**riff, 6: 61}, {0: 60, 12: 62, 24: 64, 42: 70, 45: 72}]
         self.assertEqual([rhythm.bar_return(rows, i) for i in range(5)], [("new", 0), ("new", 0), ("earlier", 2), ("same+", 1), ("new", 0)])
         self.assertEqual(rhythm.bar_return(rows, 4, loose=True), ("same~", 1))                      # a looser variant of the bar before, said only on asking
@@ -7596,12 +7598,13 @@ class RiffWordsTests(unittest.TestCase):
         p = plan([(0, 4, None, "A"), (4, 4, None, "B"), (8, 4, 0, "A")])                             # A comes back: its statement's bars again
         laid(p)
         self.assertEqual(p.section_onsets[R.MELODY], [5.0, 1.0, 5.0, 1.0, 6.0, 2.0, 2.0, 3.0, 5.0, 1.0, 5.0, 1.0])
-        self.assertEqual((p.bars_own[R.MELODY], p.tune_rests), ([True] * 12, {R.MELODY: {7}}))       # B's last bar: struck in nowhere, its number left as it was
+        self.assertEqual((p.bars_own[R.MELODY], p.tune_rests), ([True] * 7 + [False] + [True] * 4, {R.MELODY: {7}}))   # B's last bar: struck in nowhere,
+                                                                                                     # its number the median's still, and not its own
         self.assertEqual(p.riffs[R.MELODY]["bunch"], {"1-4": 0.0, "5-8": 0.19})
         self.assertEqual(p.riffs[R.MELODY]["pickups"], {rhythm.CROSSED: 0.33, rhythm.HELD: 1.0})
         self.assertEqual(p.riffs[R.MELODY]["returns"], {"earlier": 0.125, "earlier+": 0.125, "earlier-": 0.125, "new": 0.375, "same": 0.25})
         self.assertEqual(p.riffs[R.MELODY]["lags"], {"2": 2 / 3, "4": 1 / 3})
-        self.assertEqual(P.riff_words(p, R.MELODY)["rests"], {7})
+        self.assertEqual(sorted(P.riff_words(p, R.MELODY)), ["bunch", "lags", "pickups", "returns"])
         self.assertIsNone(P.riff_words(p, R.BASS))
         self.assertEqual(P.tune_plays(p, R.MELODY), [True] * 7 + [False] + [True] * 4)
         self.assertEqual(p.plays[R.MELODY], [True] * 12)                                             # the plan's own bars for the part stand
@@ -7622,8 +7625,7 @@ class RiffWordsTests(unittest.TestCase):
 
     def test_a_written_tune_goes_by_them(self):
         """On the shipped vocabulary: a tune whose plan has its bars one by one strikes nothing in the bars its token song's
-        line rests in, a note before such a bar sounds past the bar line where the song's notes of that gap do, and the
-        tune's log says its bunching, its pickups and its returns against the song's."""
+        line strikes nothing in, and the tune's log says its bunching, its pickups and its returns against the song's."""
         def has(o):
             p = o["plan"]
             return R.MELODY in o["written"] and p.tune_rests.get(R.MELODY) and all(k in p.riffs.get(R.MELODY, {}) for k in ("bunch", "pickups", "returns"))
